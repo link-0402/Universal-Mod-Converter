@@ -53,6 +53,7 @@ internal static partial class GearConversionTests
         ("A version 5 model still converts to an accessory", AccessoryFromV5Model),
         ("A longer material name checks the LOD's edge geometry, not its polygon count", EdgeGeometryGuard),
         ("An option's own material folder comes along for the target", OptionMaterialFolders),
+        ("A model only an option ships is checked in that option's material folder", OptionModelUsesOptionFolder),
         ("Verification follows a swap to the mod's own file", VerifyFollowsSwaps),
         ("VFX options of an item that only an option gives a VFX come along, renamed for an accessory", OptionVfxComesAlong),
         ("Extra skeletons and decals the item's metadata loads come along into a new mod", MetadataLoadedFilesComeAlong),
@@ -158,6 +159,43 @@ internal static partial class GearConversionTests
         var keys = plan.Result.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.Normalize(e.Key)).ToHashSet();
         Assert.True(keys.Contains("chara/equipment/e0300/material/v0002/mt_c0201e0300_top_a.mtrl"),
             $"the Dark option's folder is there for the target: {string.Join(", ", keys)}");
+    }
+
+    /// <summary>
+    /// A model only an option ships, where that same option points the item at a material folder
+    /// of its own, is never shown with the item's default folder, so no material is missing there
+    /// (GitHub issue 2: stockings worn as feet, loading the top's material from v0003). The same
+    /// model in Default is shown with the default folder whenever the option is off.
+    /// </summary>
+    private static void OptionModelUsesOptionFolder()
+    {
+        const string root = "chara/equipment/e0100";
+        foreach (var inOption in new[] { true, false })
+        {
+            using var mod = new TempDir();
+            var model = $"\"{root}/model/c0201e0100_sho.mdl\":\"sho.mdl\"";
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Stockings",
+                 "DefaultData":{"Files":{{{{(inOption ? "" : model + ",")}}}
+                   "{{{root}}}/material/v0003/mt_c0201e0100_top_a.mtrl":"top.mtrl"} },
+                 "Groups":[{"Name":"Other pieces","Type":"Multi","Options":[
+                   {"Name":"Stockings","Files":{{{{(inOption ? model : "")}}}},"Manipulations":[{"Type":"Imc","Manipulation":{
+                     "Entry":{"MaterialId":3,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0},
+                     "PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Feet","BodySlot":"Unknown"}}]}]}]}
+                """);
+            mod.File("sho.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            mod.File("top.mtrl", Mtrl($"{root}/texture/v01_c0201e0100_top_d.tex"));
+
+            var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
+                new GearItem(GearSlot.Feet, 100, 1), new GearItem(GearSlot.Feet, 300, 1), ConversionOutputMode.NewMod));
+            var listed = string.Join("; ", plan.Diagnostics.Select(d => d.Message));
+            Assert.True(!plan.HasBlockers, listed);
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "missing_material") != inOption,
+                $"{(inOption ? "in the option" : "in Default")}: {listed}");
+            var keys = plan.Result.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+            Assert.True(keys.Contains("chara/equipment/e0300/material/v0003/mt_c0201e0300_top_sho_a.mtrl"),
+                $"the option's folder is there for the target: {string.Join(", ", keys)}");
+        }
     }
 
     /// <summary>A swapped material is checked the way the game loads it: the mod's own file at the swap's target.</summary>

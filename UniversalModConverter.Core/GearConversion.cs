@@ -609,7 +609,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             else if (!owned && provided) _dependencies.Add(path);
             else return; // Vanilla file the target can keep referencing unchanged.
 
-            foreach (var (origin, bytes) in ContentSources(path))
+            foreach (var (origin, bytes, container) in ContentSources(path))
             {
                 IReadOnlyList<string> references;
                 try
@@ -624,7 +624,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
                 if (path.EndsWith(".mdl", StringComparison.Ordinal))
                     foreach (var material in references)
-                        VisitMaterial(path, material, origin);
+                        VisitMaterial(path, material, origin, container);
                 else
                     foreach (var reference in references)
                         Enqueue(GamePath.Normalize(reference));
@@ -635,7 +635,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     Enqueue(GamePath.Normalize(swap.Target));
         }
 
-        private void VisitMaterial(string modelPath, string material, string origin)
+        /// <param name="container">The container shipping the model, or null for the game's own.</param>
+        private void VisitMaterial(string modelPath, string material, string origin, ModContainer? container)
         {
             if (ResourceReferences.IsSkinMaterial(material)) return;
             if (material.TrimStart('/').Contains('/'))
@@ -654,13 +655,15 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             folders.UnionWith(_optionMaterialIds);
             if (_materialFolders.TryGetValue(name, out var supplied)) folders.UnionWith(supplied);
 
+            var ownFolder = OwnMaterialFolder(container);
             foreach (var folder in folders)
             {
                 var path = $"{_srcRoot}/material/v{folder:D4}/{name}";
-                // The default folder must work whatever the options say; one an option switches to
-                // only needs the game's copy when no container of the mod supplies it.
+                // The default folder must work whatever the options say, unless the model comes with
+                // an option that switches away from it; one an option switches to only needs the
+                // game's copy when no container of the mod supplies it.
                 var needed = folder == _sourceEntry.MaterialId
-                    ? !ProvidedIn(path, _mod.Default)
+                    ? ownFolder == null && !ProvidedIn(path, _mod.Default)
                     : _optionMaterialIds.Contains(folder) && !_files.ContainsKey(path) && !_swaps.ContainsKey(path);
                 if (needed && !_generated.ContainsKey(path))
                 {
@@ -679,16 +682,33 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
         }
 
-        /// <summary>Every byte source the game could load for a path (all options, swaps, vanilla copies).</summary>
-        private IEnumerable<(string Origin, byte[] Bytes)> ContentSources(string path)
+        /// <summary>
+        /// The material folder a model <paramref name="container"/> ships is always shown with: an
+        /// option that also gives the source variant an IMC entry with a folder other than the
+        /// default one, which no other option and no IMC group sets differently. Null otherwise.
+        /// </summary>
+        private int? OwnMaterialFolder(ModContainer? container)
+        {
+            if (container is not { Address.IsDefault: false }) return null;
+            if (_mod.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, _sourceVariant))) return null;
+            int[] Folders(ModContainer c) => (c.Manipulations?.OfType<JsonObject>() ?? [])
+                .Where(m => GearManipulations.IsImcFor(m, _src, _sourceVariant))
+                .Select(m => ImcEntry.FromJson(m["Manipulation"]?["Entry"])).OfType<ImcEntry>()
+                .Select(e => (int)e.MaterialId).Distinct().ToArray();
+            if (Folders(container) is not [var own] || own <= 0 || own == _sourceEntry.MaterialId) return null;
+            return _mod.Containers.Where(c => !c.Address.IsDefault).All(c => Folders(c).All(f => f == own)) ? own : null;
+        }
+
+        /// <summary>Every byte source the game could load for a path (all options, swaps, vanilla copies), with the container that ships it.</summary>
+        private IEnumerable<(string Origin, byte[] Bytes, ModContainer? Container)> ContentSources(string path)
         {
             if (!ResourceReferences.CanContainReferences(path)) yield break;
             if (_files.TryGetValue(path, out var files))
                 foreach (var file in files.DistinctBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase))
                     if (Local(file.FullPath) is { } bytes)
-                        yield return ($"{file.Container.Label}: {file.Local}", bytes);
+                        yield return ($"{file.Container.Label}: {file.Local}", bytes, file.Container);
             if (_generated.TryGetValue(path, out var generated))
-                yield return ($"game file {path}", generated);
+                yield return ($"game file {path}", generated, null);
             if (_swaps.TryGetValue(path, out var swaps))
                 foreach (var swap in swaps)
                 {
@@ -697,10 +717,10 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     {
                         foreach (var file in swapped)
                             if (Local(file.FullPath) is { } bytes)
-                                yield return ($"{swap.Container.Label}: swap to {target}", bytes);
+                                yield return ($"{swap.Container.Label}: swap to {target}", bytes, swap.Container);
                     }
                     else if (Game(target) is { } vanilla)
-                        yield return ($"{swap.Container.Label}: swap to game file {target}", vanilla);
+                        yield return ($"{swap.Container.Label}: swap to game file {target}", vanilla, swap.Container);
                 }
         }
 
