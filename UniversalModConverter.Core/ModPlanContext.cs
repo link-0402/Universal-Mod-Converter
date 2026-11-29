@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace UniversalModConverter.Core;
 
 /// <summary>
@@ -15,7 +17,7 @@ public sealed class ModPlanContext
 {
     private readonly Dictionary<string, Action<PenumbraMod>> _finalizers = new(StringComparer.Ordinal);
     private readonly List<string> _finalizerOrder = [];
-    private readonly Dictionary<string, string> _unchangedCopies = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _copies = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string Group, string GamePath)> _keptGroups = [];
     private bool _finalized;
 
@@ -56,17 +58,31 @@ public sealed class ModPlanContext
     /// copy; a second copy under another name would map one game path to two files. A copy
     /// whose conversion was rolled back is no longer referenced by the result and does not count.
     /// </summary>
-    internal string? UnchangedCopy(string fullPath)
+    internal string? UnchangedCopy(string fullPath) => CopyOf(fullPath, null);
+
+    /// <summary>Records that <paramref name="local"/> is an unchanged copy of <paramref name="fullPath"/>.</summary>
+    internal void NoteUnchangedCopy(string fullPath, string local) => NoteCopy(fullPath, null, local);
+
+    /// <summary>
+    /// Like <see cref="UnchangedCopy"/>, for a copy of the mod file at <paramref name="fullPath"/>
+    /// holding <paramref name="content"/> (null: the file's own bytes). Slots of one set going to
+    /// one target set rewrite a material they share into the same bytes under the same game path,
+    /// so they share the one copy as well.
+    /// </summary>
+    internal string? CopyOf(string fullPath, byte[]? content)
     {
-        if (!_unchangedCopies.TryGetValue(fullPath, out var local)) return null;
+        if (!_copies.TryGetValue(CopyKey(fullPath, content), out var local)) return null;
         var normalized = GamePath.NormalizeLocal(local);
         return Result.Containers.Any(c => c.FileEntries().Any(e => GamePath.NormalizeLocal(e.Local) == normalized))
             ? local
             : null;
     }
 
-    /// <summary>Records that <paramref name="local"/> is an unchanged copy of <paramref name="fullPath"/>.</summary>
-    internal void NoteUnchangedCopy(string fullPath, string local) => _unchangedCopies[fullPath] = local;
+    /// <summary>Records that <paramref name="local"/> is a copy of <paramref name="fullPath"/> holding <paramref name="content"/>.</summary>
+    internal void NoteCopy(string fullPath, byte[]? content, string local) => _copies[CopyKey(fullPath, content)] = local;
+
+    private static string CopyKey(string fullPath, byte[]? content)
+        => (content == null ? string.Empty : Convert.ToHexString(SHA256.HashData(content))) + "|" + fullPath;
 
     /// <summary>
     /// Records that a new mod keeps the group <paramref name="group"/> (as <see cref="PenumbraMod.Serialize"/>

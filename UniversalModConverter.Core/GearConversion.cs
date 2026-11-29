@@ -983,8 +983,15 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var files = container.GetOrCreateFiles();
                     if (GamePath.FindKey(files, target) is { } existing && !_map.ContainsKey(GamePath.Normalize(existing)))
                     {
-                        Block("target_conflict", $"{original.Label} already redirects {target}.");
-                        continue;
+                        // The same file there already, from another slot of the set converted
+                        // earlier in the run, say, is no conflict.
+                        if (!string.Equals(GamePath.NormalizeLocal(Json.GetString(files[existing]) ?? string.Empty),
+                                GamePath.NormalizeLocal(newLocal), StringComparison.Ordinal))
+                        {
+                            Block("target_conflict", $"{original.Label} already redirects {target}.");
+                            continue;
+                        }
+                        target = existing;
                     }
 
                     var moves = !KeepsSource && exclusive.Contains(path);
@@ -1001,14 +1008,19 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var path = GamePath.Normalize(key);
                     if (!_map.TryGetValue(path, out var target) || target == path) continue;
                     var swaps = container.GetOrCreateFileSwaps();
+                    var swapTo = _map.GetValueOrDefault(GamePath.Normalize(value), value);
                     if (GamePath.FindKey(swaps, target) is { } existing && !_map.ContainsKey(GamePath.Normalize(existing)))
                     {
-                        Block("target_conflict", $"{original.Label} already swaps {target}.");
-                        continue;
+                        if (GamePath.Normalize(Json.GetString(swaps[existing]) ?? string.Empty) != GamePath.Normalize(swapTo))
+                        {
+                            Block("target_conflict", $"{original.Label} already swaps {target}.");
+                            continue;
+                        }
+                        target = existing;
                     }
 
                     if (!KeepsSource && exclusive.Contains(path)) swaps.Remove(key);
-                    swaps[target] = _map.GetValueOrDefault(GamePath.Normalize(value), value);
+                    swaps[target] = swapTo;
                     _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, target));
                 }
             }
@@ -1037,8 +1049,10 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         {
             if (_before == null || _request.ConvertedOption is not { } request) return false;
             // Adding to the mod writes only new files: converted copies and files taken from the game.
+            // A copy an earlier conversion of the run made is as new to this one as its own.
             var written = _plan.Files.Where(f => f.Operation is LocalFileOperation.Write or LocalFileOperation.Copy)
                 .Select(f => GamePath.NormalizeLocal(f.Destination))
+                .Concat(_reusedCopies.Select(GamePath.NormalizeLocal))
                 .ToHashSet(StringComparer.Ordinal);
             var outcome = Core.ConvertedOption.Move(_before, result, written, request.Name, request.Description);
             if (outcome.Refusal is { } reason)
@@ -1088,6 +1102,12 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Write, null, destination, content,
                         "references retargeted"));
             }
+            else if (content != null && SharesAcrossRun(provider.FullPath) && _context.CopyOf(provider.FullPath, content) is { } shared)
+            {
+                // An earlier conversion of the run made this very copy (a material two slots share).
+                destination = shared;
+                _reusedCopies.Add(shared);
+            }
             else if (content != null)
             {
                 // Still used unchanged elsewhere: the converted copy gets its own file.
@@ -1095,6 +1115,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     ? AppendSuffix(relative, CopySuffix) : renamed, null);
                 _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Write, null, destination, content,
                     "converted copy of a shared file"));
+                _context.NoteCopy(provider.FullPath, content, destination);
             }
             else destination = relative;
 
@@ -1278,8 +1299,10 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 var slot = (provider.FullPath, content != null);
                 if (assigned.TryGetValue(slot, out var known)) return known;
                 _plan.InputFiles.Add(provider.FullPath);
-                var unchanged = !rename && content == null;
-                if (unchanged && _context.UnchangedCopy(provider.FullPath) is { } shared)
+                // One copy per file and content for the whole run: slots of one set going to one
+                // target set map a file they share to the same game path.
+                if ((!rename && content == null || SharesAcrossRun(provider.FullPath)) &&
+                    _context.CopyOf(provider.FullPath, content) is { } shared)
                     return assigned[slot] = shared;
 
                 var relative = Path.GetRelativePath(_root, provider.FullPath);
@@ -1288,7 +1311,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     ? new PlannedFileOperation(LocalFileOperation.Write, relative, destination, content, "references retargeted")
                     : new PlannedFileOperation(LocalFileOperation.Copy, relative, destination, null,
                         rename ? "converted resource" : "shared dependency"));
-                if (unchanged) _context.NoteUnchangedCopy(provider.FullPath, destination);
+                _context.NoteCopy(provider.FullPath, content, destination);
                 assigned[slot] = destination;
                 return destination;
             }
@@ -1322,6 +1345,15 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 : GearPaths.RewriteGamePath(slashed, _srcEp, _tgtEp);
             return GamePath.ToLocal(rewritten);
         }
+
+        /// <summary>Copies of shared files this conversion takes from an earlier conversion of the run.</summary>
+        private readonly HashSet<string> _reusedCopies = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Whether a converted copy may serve several conversions of a run. A model's may not: the
+        /// Mesh groups tab edits each conversion's own model.
+        /// </summary>
+        private static bool SharesAcrossRun(string fullPath) => !fullPath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>What a converted copy kept beside its original is told apart by.</summary>
         private string CopySuffix => _race is { } race ? $"_c{race.Target:D4}" : "_" + _tgtEp.Token;

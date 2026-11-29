@@ -28,6 +28,8 @@ internal static partial class GearConversionTests
         ("A run answers for every file it read and lets go of what it wrote", MergedPlanInputsAndContents),
         ("A conversion that overlaps another is rejected and rolled back", MergeRejectsOverlap),
         ("A run keeps every conversion's metadata, IMC group and shared files", RunKeepsEveryConversion),
+        ("Slots of one set converted together share a texture named for no item", RunSharesUntaggedTexture),
+        ("Slots of one set converted together share a material named for no item", RunSharesUntaggedMaterial),
         ("Accessory to equipment conversion", AccessoryToEquipment),
         ("A body that becomes a necklace renames its part tags to the necklace's", BodyToNeckPartTags),
         ("An earring that becomes a top renames its part tags to the top's", AccessoryToGearPartTags),
@@ -1302,6 +1304,147 @@ internal static partial class GearConversionTests
             if (mode.IsNewMod())
                 Assert.Equal(1, merged.Files.Count(f => f.Source?.Replace('\\', '/') == "shared/n.tex"));
         }
+    }
+
+    /// <summary>
+    /// A top, legs and so on of one set whose materials load the same texture, under a game path
+    /// with no item in its name (GitHub issue 2), all go to one target set in one run. The first
+    /// conversion adds the target's path for that texture; the next ones add the very same
+    /// redirect, which is no conflict.
+    /// </summary>
+    private static void RunSharesUntaggedTexture()
+    {
+        const string root = "chara/equipment/e0100";
+        using var mod = new TempDir();
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Shared texture","DefaultData":{"Files":{
+              "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+              "{{{root}}}/model/c0201e0100_dwn.mdl":"dwn.mdl",
+              "{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"material\\top.mtrl",
+              "{{{root}}}/material/v0001/mt_c0201e0100_dwn_a.mtrl":"material\\dwn.mtrl",
+              "{{{root}}}/texture/doggo_n.tex":"textures\\doggo_n.tex"} } }
+            """);
+        mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+        mod.File("dwn.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_dwn_a.mtrl"));
+        mod.File("material/top.mtrl", Mtrl($"{root}/texture/doggo_n.tex"));
+        mod.File("material/dwn.mtrl", Mtrl($"{root}/texture/doggo_n.tex"));
+        mod.File("textures/doggo_n.tex", [1]);
+
+        var files = RunTwoSlots(mod, StandardGame());
+        Assert.Equal("textures\\doggo_n.tex", files["chara/equipment/e0300/texture/doggo_n.tex"]);
+    }
+
+    /// <summary>
+    /// The same with a material: the models name it with no item in it, so both slots look it up
+    /// under the one path, and each conversion makes the same converted copy of it.
+    /// </summary>
+    private static void RunSharesUntaggedMaterial()
+    {
+        const string root = "chara/equipment/e0100";
+        using var mod = new TempDir();
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Shared material","DefaultData":{"Files":{
+              "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+              "{{{root}}}/model/c0201e0100_dwn.mdl":"dwn.mdl",
+              "{{{root}}}/material/v0001/mt_doggo_a.mtrl":"material\\main.mtrl",
+              "{{{root}}}/texture/doggo_n.tex":"textures\\doggo_n.tex"} } }
+            """);
+        mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_doggo_a.mtrl"));
+        mod.File("dwn.mdl", TestAssets.CreateMdl(material: "/mt_doggo_a.mtrl"));
+        mod.File("material/main.mtrl", Mtrl($"{root}/texture/doggo_n.tex"));
+        mod.File("textures/doggo_n.tex", [1]);
+
+        var files = RunTwoSlots(mod, StandardGame());
+        var material = File.ReadAllBytes(Path.Combine(mod.Path,
+            GamePath.ToLocal(files["chara/equipment/e0300/material/v0001/mt_doggo_a.mtrl"])));
+        Assert.Equal(new[] { "chara/equipment/e0300/texture/doggo_n.tex" }, MtrlFile.ReadTexturePaths(material).ToArray());
+
+        // Each in an option of its own (which needs models the conversion changes): the second
+        // one's redirect to the shared copy goes into its option too, not into Default where it
+        // would stay with both options off.
+        using var own = new TempDir();
+        own.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Shared material","DefaultData":{"Files":{
+              "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+              "{{{root}}}/model/c0201e0100_dwn.mdl":"dwn.mdl",
+              "{{{root}}}/material/v0001/mt_doggo_a.mtrl":"material\\main.mtrl",
+              "{{{root}}}/material/v0001/mt_c0201e0100_top_b.mtrl":"material\\top.mtrl",
+              "{{{root}}}/material/v0001/mt_c0201e0100_dwn_b.mtrl":"material\\dwn.mtrl",
+              "{{{root}}}/texture/doggo_n.tex":"textures\\doggo_n.tex"} } }
+            """);
+        own.File("top.mdl", TestAssets.CreateMultiMeshMdl(["/mt_doggo_a.mtrl", "/mt_c0201e0100_top_b.mtrl"]));
+        own.File("dwn.mdl", TestAssets.CreateMultiMeshMdl(["/mt_doggo_a.mtrl", "/mt_c0201e0100_dwn_b.mtrl"]));
+        own.File("material/main.mtrl", Mtrl($"{root}/texture/doggo_n.tex"));
+        own.File("material/top.mtrl", Mtrl($"{root}/texture/doggo_n.tex"));
+        own.File("material/dwn.mtrl", Mtrl($"{root}/texture/doggo_n.tex"));
+        own.File("textures/doggo_n.tex", [1]);
+        var game = StandardGame();
+        var context = new ModPlanContext(own.Path, ConversionOutputMode.AddToMod, shared: true);
+        var merger  = new ModPlanMerger(context);
+        foreach (var slot in new[] { GearSlot.Body, GearSlot.Legs })
+        {
+            var request = new GearConversionRequest(new GearItem(slot, 100, 1), new GearItem(slot, 300, 1), ConversionOutputMode.AddToMod)
+                { ConvertedOption = new ConvertedOptionRequest($"{slot}", "Converted.") };
+            var entry = merger.Add($"{slot}", [$"e0100 {slot}"], ctx => new GearConversionPlanner(game).Plan(ctx, request));
+            Assert.True(!entry.Rejected, $"{slot}: " + string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+        }
+        context.RunFinalizers();
+        const string converted = "chara/equipment/e0300/material/v0001/mt_doggo_a.mtrl";
+        Assert.True(context.Result.Default.FileEntries().All(e => GamePath.Normalize(e.Key) != converted),
+            "the converted material is not in Default: " + string.Join("; ", merger.Build().Entries.SelectMany(e => e.Diagnostics).Select(d => d.Message)));
+        var options = context.Result.Groups.Single(g => g.Name == ConvertedOption.GroupName).Containers;
+        Assert.True(options.Count == 2 && options.All(o => o.FileEntries().Any(e => GamePath.Normalize(e.Key) == converted)),
+            "each converted item's option loads the converted material");
+    }
+
+    /// <summary>
+    /// Converts the top and the legs of set 100 to set 300 in one run, in every output mode;
+    /// applies the in-place run and returns its Default files.
+    /// </summary>
+    private static Dictionary<string, string> RunTwoSlots(TempDir mod, FakeGame game)
+    {
+        var refused = new List<string>();
+        foreach (var mode in new[] { ConversionOutputMode.NewMod, ConversionOutputMode.AddToMod, ConversionOutputMode.InPlace })
+        {
+            var planned = new ModPlanContext(mod.Path, mode, shared: true);
+            var run = new ModPlanMerger(planned);
+            foreach (var slot in new[] { GearSlot.Body, GearSlot.Legs })
+            {
+                var entry = run.Add($"{slot}", [$"e0100 {slot}"], ctx => new GearConversionPlanner(game).Plan(ctx,
+                    new GearConversionRequest(new GearItem(slot, 100, 1), new GearItem(slot, 300, 1), mode)));
+                if (entry.Rejected)
+                    refused.Add($"{mode}, {slot}: " + string.Join("; ", entry.Diagnostics.Where(d => d.IsBlocker).Select(d => d.Message)));
+            }
+            planned.RunFinalizers();
+            var built = run.Build();
+            if (built.HasBlockers) refused.Add($"{mode}: " + string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+            // The second conversion writes no copy of its own: every file the new mod gets is one it loads.
+            if (mode.IsNewMod())
+            {
+                var used = built.Result.Containers.SelectMany(c => c.FileEntries())
+                    .Select(e => GamePath.NormalizeLocal(e.Local)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var written = built.Files.Where(f => f.Operation != LocalFileOperation.Delete)
+                    .Select(f => GamePath.NormalizeLocal(f.Destination)).ToList();
+                if (written.Count != written.Distinct(StringComparer.OrdinalIgnoreCase).Count() || !written.All(used.Contains))
+                    refused.Add($"{mode}: files written that nothing loads: {string.Join(", ", written.Where(w => !used.Contains(w)))}");
+            }
+        }
+        Assert.True(refused.Count == 0, string.Join(" | ", refused));
+
+        var context = new ModPlanContext(mod.Path, ConversionOutputMode.InPlace, shared: true);
+        var merger  = new ModPlanMerger(context);
+        foreach (var slot in new[] { GearSlot.Body, GearSlot.Legs })
+        {
+            var entry = merger.Add($"{slot}", [$"e0100 {slot}"],
+                ctx => new GearConversionPlanner(game).Plan(ctx, Swap(slot, 100, 300)));
+            Assert.True(!entry.Rejected, $"{slot}: " + string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+        }
+
+        context.RunFinalizers();
+        var merged = merger.Build();
+        Assert.True(!merged.HasBlockers, string.Join("; ", merged.Diagnostics.Select(d => d.Message)));
+        GearConversionExecutor.ApplyInPlace(merged, mod.Path);
+        return PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
     }
 
     /// <summary>
