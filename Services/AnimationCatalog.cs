@@ -31,6 +31,7 @@ public sealed record EmoteTimeline(int Index, string Key)
         2 => "ground sitting",
         3 => "chair sitting",
         4 => "upper body",
+        5 => "lying down",
         _ => $"timeline {position}",
     };
 

@@ -100,25 +100,28 @@ public sealed record IdleSlot(string Family, int Index, string LoopKey, string? 
 /// Idle families the player switches between with /cpose. Each family has numbered members
 /// under <c>emote/</c> (<c>pose03_loop.pap</c> with an optional <c>pose03_start.pap</c>) and one
 /// unnumbered base member elsewhere: <c>resident/idle.pap</c> for standing, <c>sit</c> for
-/// chair sitting and <c>jmn</c> for ground sitting. The base member is slot 0 and swaps like
+/// chair sitting, <c>jmn</c> for ground sitting and /Sleep's <c>bed_liedown_loop</c> (with its
+/// <c>bed_liedown_start</c>) for lying in bed. The base member is slot 0 and swaps like
 /// any other. Swaps between idles never cross families: a standing idle cannot become a sitting
 /// one. An idle of any family and a looped emote swap into each other (see <see cref="LoopRoles"/>).
 /// </summary>
 public static partial class IdleSlots
 {
-    public sealed record Family(string Key, string Label, string Prefix, string BaseName);
+    /// <param name="BaseStartName">The base member's start, when it has one (only lying does).</param>
+    public sealed record Family(string Key, string Label, string Prefix, string BaseName, string? BaseStartName = null);
 
     public static ImmutableArray<Family> Families { get; } =
     [
         new("standing", "Standing idle", "pose", "idle"),
         new("chair", "Chair sitting idle", "s_pose", "sit"),
         new("ground", "Ground sitting idle", "j_pose", "jmn"),
+        new("lying", "Lying idle", "l_pose", "bed_liedown_loop", "bed_liedown_start"),
     ];
 
     /// <summary>Numbered members are probed up to here.</summary>
     public const int MaxIndex = 30;
 
-    [GeneratedRegex(@"^emote/(?<prefix>[sj]_pose|pose)(?<slot>\d{2})_(?<state>loop|start)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^emote/(?<prefix>[sjl]_pose|pose)(?<slot>\d{2})_(?<state>loop|start)$", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedKeyRegex();
 
     public static Family? GetFamily(string key) => Families.FirstOrDefault(f => f.Key == key);
@@ -137,17 +140,24 @@ public static partial class IdleSlots
             return index is > 0 and <= MaxIndex;
         }
         foreach (var candidate in Families)
-            if (BaseKeys(candidate).Contains(key))
+        {
+            isStart = BaseStartKeys(candidate).Contains(key);
+            if (isStart || BaseKeys(candidate).Contains(key))
             {
                 family = candidate.Key;
                 return true;
             }
+        }
         return false;
     }
 
     /// <summary>Where a family's base member may live; the game data decides which one exists.</summary>
     public static IEnumerable<string> BaseKeys(Family family)
         => [$"resident/{family.BaseName}", $"emote/{family.BaseName}"];
+
+    /// <summary>Where a family's base member's start may live, next to the base member.</summary>
+    private static IEnumerable<string> BaseStartKeys(Family family)
+        => family.BaseStartName is { } name ? [$"resident/{name}", $"emote/{name}"] : [];
 
     public static string NumberedKey(Family family, int index, bool start)
         => $"emote/{family.Prefix}{index:D2}_{(start ? "start" : "loop")}";
@@ -160,7 +170,10 @@ public static partial class IdleSlots
     {
         var slots = ImmutableArray.CreateBuilder<IdleSlot>();
         if (BaseKeys(family).FirstOrDefault(exists) is { } baseKey)
-            slots.Add(new IdleSlot(family.Key, 0, baseKey, null));
+        {
+            var baseStart = family.BaseStartName == null ? null : $"{baseKey[..(baseKey.IndexOf('/') + 1)]}{family.BaseStartName}";
+            slots.Add(new IdleSlot(family.Key, 0, baseKey, baseStart != null && exists(baseStart) ? baseStart : null));
+        }
         for (var index = 1; index <= MaxIndex; index++)
         {
             var loop = NumberedKey(family, index, false);

@@ -160,6 +160,20 @@ internal static class AnimationTests
         Assert.Equal([0, 1, 2], slots.Select(s => s.Index));
         Assert.Equal("emote/pose01_start", slots[1].StartKey);
         Assert.Equal(null, slots[2].StartKey);
+
+        // Lying in bed (game files of c0101, 2026-11-29): /Sleep's loop and start are the base slot.
+        Assert.True(IdleSlots.TryDescribe("emote/l_pose01_loop", out family, out index, out start));
+        Assert.Equal(("lying", 1, false), (family, index, start));
+        Assert.True(IdleSlots.TryDescribe("emote/bed_liedown_start", out family, out index, out start));
+        Assert.Equal(("lying", 0, true), (family, index, start));
+        Assert.Equal(false, LoopRoles.IsStart("a0001/bt_common/emote/bed_liedown_loop"));
+        var lying = new HashSet<string> { "emote/bed_liedown_loop", "emote/bed_liedown_start", "emote/l_pose01_loop",
+            "emote/l_pose01_start", "emote/l_pose02_loop", "emote/l_pose02_start" };
+        slots = IdleSlots.Discover(IdleSlots.GetFamily("lying")!, lying.Contains);
+        Assert.Equal([0, 1, 2], slots.Select(s => s.Index));
+        Assert.Equal("emote/bed_liedown_start", slots[0].StartKey);
+        Assert.Equal("emote/l_pose02_start", slots[2].StartKey);
+        Assert.Equal(null, IdleSlots.Discover(IdleSlots.GetFamily("chair")!, new HashSet<string> { "emote/sit" }.Contains)[0].StartKey);
     }
 
     // ── Retarget math ───────────────────────────────────────────────────────
