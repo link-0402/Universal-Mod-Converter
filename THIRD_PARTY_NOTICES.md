@@ -13,4 +13,8 @@ No source files from the projects below are bundled wholesale. The conversion be
 - VFXEditor, the original reference for the PAP layout (`Formats/PapFormat`), timeline entry layouts (`Formats/TmbFormat`), Havok load/save and interleaved/spline animation construction (`Interop/Havok`), ranking the skeletons an animation may have been made for (`Interop/Havok/SkeletonMatcher.cs`), skeleton-mapper layout and emote path conventions, as adapted by XIV Instant Edit. Revision `cebfba38a0b09ef5318f1a86e90c6d96d41a2717` of the link-0402 fork. Upstream license: GPL-3.0. https://github.com/0ceal0t/Dalamud-VFXEditor
 - FFXIVClientStructs Havok declarations, consumed through the Dalamud SDK to copy loaded skeleton bone names and parent indices into managed data, and to sample, build and serialize animations. Repository revision: `d8633414de71407f9eb45da830472e6e0fe26a08`. Upstream license: MIT. https://github.com/aers/FFXIVClientStructs
 
+Bundled library:
+
+- LinkUi, the shared ImGui look and widgets of the window UI, included as the `LinkUi` git submodule and shipped as `LinkUi.dll` beside the plugin. Upstream license: GPL-3.0. https://github.com/link-0402/LinkUi
+
 Final Fantasy XIV and its data formats are property of Square Enix. This project is not affiliated with or endorsed by Square Enix.

@@ -41,6 +41,7 @@ public sealed class Plugin : IDalamudPlugin
     private int _maintenanceRunning;
 
     public   readonly WindowSystem WindowSystem = new("UniversalModConverter");
+    private  LinkUi.LinkUiHost     Host          { get; }
     private  ConfigWindow          ConfigWindow  { get; }
     private  MainWindow            MainWindow    { get; }
     private  MergeWindow           MergeWindow   { get; }
@@ -50,7 +51,11 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin()
     {
-        Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        // Before any window: LinkUi windows need the host, and every draw handler runs through it.
+        Host = new LinkUi.LinkUiHost(PluginInterface, Log,
+            new LinkUi.LinkUiOptions(Windows.Ui.Theme.AccentColour, Dalamud.Interface.FontAwesomeIcon.ExchangeAlt));
+
+        Configuration =PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         Configuration.Migrate();
 
         PenumbraIpc = new PenumbraIpcService(PluginInterface, Log);
@@ -86,7 +91,7 @@ public sealed class Plugin : IDalamudPlugin
         });
 
         // ── UI hooks ──────────────────────────────────────────────────────────
-        PluginInterface.UiBuilder.Draw          += WindowSystem.Draw;
+        Host.Draw                               += WindowSystem.Draw;
         PluginInterface.UiBuilder.OpenConfigUi  += ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi    += ToggleMainUi;
 
@@ -157,7 +162,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         Framework.Update -= OnFrameworkUpdate;
 
-        PluginInterface.UiBuilder.Draw         -= WindowSystem.Draw;
+        Host.Draw                              -= WindowSystem.Draw;
         PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigUi;
         PluginInterface.UiBuilder.OpenMainUi   -= ToggleMainUi;
 
@@ -174,6 +179,9 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.RemoveHandler(CommandName);
         CommandManager.RemoveHandler(CommandConfig);
+
+        // Last, after every draw handler and window is gone.
+        Host.Dispose();
     }
 
     // ── Command handlers ──────────────────────────────────────────────────────

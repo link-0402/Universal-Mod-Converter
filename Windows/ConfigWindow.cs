@@ -12,7 +12,7 @@ using Dalamud.Interface.Windowing;
 
 namespace UniversalModConverter.Windows;
 
-public sealed class ConfigWindow : Window, IDisposable
+public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
 {
     private readonly Plugin _plugin;
 
@@ -39,7 +39,7 @@ public sealed class ConfigWindow : Window, IDisposable
     /// <summary>Backups come and go while the window is closed, so their usage is measured afresh.</summary>
     public override void OnOpen() => Invalidate();
 
-    public override void Draw()
+    protected override void DrawContent()
     {
         var cfg = _plugin.Configuration;
 

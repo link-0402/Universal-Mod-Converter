@@ -21,11 +21,17 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Keep the plugin deployable as a single entry assembly. The same sources are
-         also built by the standalone Core project for offline tests. -->
+    <!-- The Core sources compile into the plugin assembly; the standalone Core project
+         builds the same sources for offline tests. -->
     <Compile Remove="UniversalModConverter.Core\**\*.cs" />
     <Compile Include="UniversalModConverter.Core\*.cs" />
     <Compile Remove="UniversalModConverter.Tests\**\*.cs" />
     <Compile Remove="TestData\**\*.cs" />
+    <!-- The LinkUi submodule builds as its own project; LinkUi.dll ships next to the plugin. -->
+    <Compile Remove="LinkUi\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="LinkUi\LinkUi\LinkUi.csproj" />
   </ItemGroup>
 </Project>

@@ -16,7 +16,7 @@ namespace UniversalModConverter.Windows;
 /// workspace (source → target, output, actions, result) above Plan / Log / History tabs.
 /// All state lives in <see cref="ConverterSession"/>; this class only lays things out.
 /// </summary>
-public sealed class MainWindow : Window, IDisposable
+public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
 {
     private const float MinBrowserWidth = 160f;
     private const float MaxBrowserWidth = 520f;
@@ -65,18 +65,9 @@ public sealed class MainWindow : Window, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
 
-        TitleBarButtons.Add(new TitleBarButton
-        {
-            Icon = FontAwesomeIcon.Heart,
-            Click = _ => OpenPage(KofiUrl, "Ko-fi"),
-            ShowTooltip = () => ImGui.SetTooltip("♥ Support me on Ko-fi"),
-        });
-        TitleBarButtons.Add(new TitleBarButton
-        {
-            Icon = FontAwesomeIcon.Comments,
-            Click = _ => OpenPage(DiscordUrl, "Discord"),
-            ShowTooltip = () => ImGui.SetTooltip("Join the Discord"),
-        });
+        HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Heart, "♥ Support me on Ko-fi", () => OpenPage(KofiUrl, "Ko-fi")));
+        HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Comments, "Join the Discord", () => OpenPage(DiscordUrl, "Discord")));
+        HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Cog, "Settings", plugin.ToggleConfigUi));
     }
 
     public void Dispose() { }
@@ -99,7 +90,7 @@ public sealed class MainWindow : Window, IDisposable
         _plugin.GameData.WarmUp();
     }
 
-    public override void Draw()
+    protected override void DrawContent()
     {
         _session.EnsureInitialized();
 
@@ -141,14 +132,11 @@ public sealed class MainWindow : Window, IDisposable
         float iconWidth;
         using (ImRaii.PushFont(UiBuilder.IconFont))
             iconWidth = ImGui.CalcTextSize(FontAwesomeIcon.ObjectGroup.ToIconString()).X;
-        var mergeWidth = iconWidth + ImGui.CalcTextSize(merge).X + ImGui.GetStyle().FramePadding.X * 2 + 5f * Theme.Scale;
-        ImGui.SameLine(ImGui.GetWindowContentRegionMax().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X - mergeWidth);
+        var style = ImGui.GetStyle();
+        Lu.AlignRight(iconWidth + style.ItemInnerSpacing.X + ImGui.CalcTextSize(merge).X + style.FramePadding.X * 2);
         if (Widgets.IconTextButton(FontAwesomeIcon.ObjectGroup, merge, null,
                 "Combine two modpacks into one new mod, e.g. a base mod and a separate pack of upscaled models."))
             _plugin.ToggleMergeUi();
-        ImGui.SameLine();
-        if (Widgets.IconButton("##Settings", FontAwesomeIcon.Cog, "Settings"))
-            _plugin.ToggleConfigUi();
         ImGui.Spacing();
     }
 

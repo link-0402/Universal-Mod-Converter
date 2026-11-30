@@ -17,7 +17,7 @@ namespace UniversalModConverter.Windows;
 /// and textures and a second one with only upscaled models — and neither works on its own.
 /// State lives in <see cref="MergeSession"/>; this window only lays it out.
 /// </summary>
-public sealed class MergeWindow : Window, IDisposable
+public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
 {
     private readonly MergeSession _merge;
     private readonly ConverterSession _session;
@@ -45,7 +45,7 @@ public sealed class MergeWindow : Window, IDisposable
 
     public override void OnOpen() => _session.EnsureInitialized();
 
-    public override void Draw()
+    protected override void DrawContent()
     {
         Widgets.MutedWrapped("Some mods come as several modpacks, for example a base mod with the materials and " +
                              "textures and a second pack with only upscaled models. Merging puts both into one new " +

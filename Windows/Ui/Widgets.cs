@@ -2,7 +2,6 @@ using System;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Components;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility.Raii;
 
@@ -11,12 +10,7 @@ namespace UniversalModConverter.Windows.Ui;
 /// <summary>Small reusable drawing helpers shared by the window components.</summary>
 internal static class Widgets
 {
-    public static void Icon(FontAwesomeIcon icon, Vector4? color = null)
-    {
-        using var font = ImRaii.PushFont(UiBuilder.IconFont);
-        if (color is { } c) ImGui.TextColored(c, icon.ToIconString());
-        else ImGui.TextUnformatted(icon.ToIconString());
-    }
+    public static void Icon(FontAwesomeIcon icon, Vector4? color = null) => Lu.Icon(icon, color ?? Theme.Text);
 
     /// <summary>Icon IDs the game has no file for; looking them up again would throw every frame.</summary>
     private static readonly HashSet<uint> MissingIcons = [];
@@ -47,7 +41,7 @@ internal static class Widgets
         ImGui.Dummy(new Vector2(size));
     }
 
-    public static void Muted(string text) => ImGui.TextColored(Theme.Muted, text);
+    public static void Muted(string text) => Lu.Muted(text);
 
     public static void MutedWrapped(string text)
     {
@@ -61,13 +55,28 @@ internal static class Widgets
         ImGui.TextWrapped(text);
     }
 
-    /// <summary>Tooltip for the last item that also shows while it is disabled.</summary>
+    /// <summary>
+    /// Tooltip for the last item that also shows while it is disabled, wrapped for paragraphs.
+    /// <see cref="LinkUi.Ui.Tooltip"/> does not wrap, so this keeps its own, in LinkUi's tooltip colours.
+    /// </summary>
     public static void Tooltip(string? text)
     {
         if (string.IsNullOrEmpty(text) || !ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
+        using var style = TooltipStyle();
         using var tooltip = ImRaii.Tooltip();
         using var wrap = ImRaii.TextWrapPos(ImGui.GetFontSize() * 30f);
         ImGui.TextUnformatted(text);
+    }
+
+    /// <summary>LinkUi's tooltip colours and padding, the same as <see cref="LinkUi.Ui.Tooltip"/> pushes.</summary>
+    private static LinkUi.StyleOverride TooltipStyle()
+    {
+        var p = LinkUi.Theme.Current.Palette;
+        return LinkUi.Style.Override()
+            .Colour(ImGuiCol.PopupBg, p.Tooltip)
+            .Colour(ImGuiCol.Border, p.TooltipBorder)
+            .Colour(ImGuiCol.Text, p.Text)
+            .Var(ImGuiStyleVar.WindowPadding, LinkUi.Theme.Current.Metrics.WindowPadding);
     }
 
     /// <summary>
@@ -91,17 +100,19 @@ internal static class Widgets
     }
 
     /// <summary>A button that is disabled with an explanation instead of silently doing nothing.</summary>
+    /// <summary>
+    /// A button that is disabled with an explanation instead of silently doing nothing. A primary
+    /// button is LinkUi's accent button, as wide as <paramref name="size"/>.X at least.
+    /// </summary>
     public static bool Button(string label, string? disabledReason, Vector2 size = default, bool primary = false, string? tooltip = null)
     {
         var enabled = disabledReason == null;
         bool clicked;
-        using (ImRaii.Disabled(!enabled))
-        {
-            using var color = ImRaii.PushColor(ImGuiCol.Button, Theme.Accent.WithAlpha(0.55f), primary && enabled)
-                .Push(ImGuiCol.ButtonHovered, Theme.Accent.WithAlpha(0.75f), primary && enabled)
-                .Push(ImGuiCol.ButtonActive, Theme.Accent.WithAlpha(0.95f), primary && enabled);
-            clicked = ImGui.Button(label, size);
-        }
+        if (primary)
+            clicked = Lu.PrimaryButton(label, null, enabled, size.X);
+        else
+            using (ImRaii.Disabled(!enabled))
+                clicked = ImGui.Button(label, size);
         Tooltip(enabled ? tooltip : disabledReason);
         return clicked && enabled;
     }
@@ -109,21 +120,17 @@ internal static class Widgets
     public static bool IconButton(string id, FontAwesomeIcon icon, string tooltip, string? disabledReason = null)
     {
         var enabled = disabledReason == null;
-        bool clicked;
-        using (ImRaii.Disabled(!enabled))
-            clicked = ImGuiComponents.IconButton(id, icon);
+        var clicked = Lu.IconButton(id, icon, null, enabled);
         Tooltip(enabled ? tooltip : disabledReason);
-        return clicked && enabled;
+        return clicked;
     }
 
     public static bool IconTextButton(FontAwesomeIcon icon, string text, string? disabledReason = null, string? tooltip = null)
     {
         var enabled = disabledReason == null;
-        bool clicked;
-        using (ImRaii.Disabled(!enabled))
-            clicked = ImGuiComponents.IconButtonWithText(icon, text);
+        var clicked = Lu.IconTextButton(icon, text, null, 0, enabled);
         Tooltip(enabled ? tooltip : disabledReason);
-        return clicked && enabled;
+        return clicked;
     }
 
     /// <summary>The space <see cref="Badge"/> leaves around its text.</summary>
@@ -249,6 +256,7 @@ internal static class Widgets
     {
         if (!ImGui.IsItemHovered()) return;
         if (ImGui.IsMouseClicked(ImGuiMouseButton.Right)) ImGui.SetClipboardText(value);
+        using var style = TooltipStyle();
         using var tooltip = ImRaii.Tooltip();
         if (showTooltip)
         {
