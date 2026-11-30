@@ -38,6 +38,7 @@ internal static class AnimationTests
         ("Idles and looped emotes pair by role: loop to loop, start to start", LoopRolesPair),
         ("An idle goes to a looped emote, its start left out where the emote has none", IdleToLoopedEmote),
         ("A looped emote goes into slot groups and keeps its own place as the output mode says", LoopedEmoteToSlotGroups),
+        ("A standing idle goes into chair sitting slots and keeps its own place as the output mode says", IdleToOtherFamily),
         ("A facial expression swaps to another, with its timeline in every option", FaceSwap),
         ("Attaching an expression names the face in the body's timeline", ExpressionAttach),
         ("Game expressions: one pose, read from the race's own face animations", GameExpressionDonor),
@@ -789,6 +790,67 @@ internal static class AnimationTests
         var added = Planner(BoxGame()).Plan(mod.Path, request.ForMode(ConversionOutputMode.AddToMod));
         Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
         Assert.Equal(new[] { BoxLoop, Loop3, Start3 }.Order(StringComparer.Ordinal).ToArray(), Keys(added));
+    }
+
+    private const string ChairLoop1 = "chara/human/c0101/animation/a0001/bt_common/emote/s_pose01_loop.pap";
+    private const string ChairStart1 = "chara/human/c0101/animation/a0001/bt_common/emote/s_pose01_start.pap";
+    private const string ChairLoop2 = "chara/human/c0101/animation/a0001/bt_common/emote/s_pose02_loop.pap";
+
+    /// <summary>A game with two chair sitting slots, the second without a start.</summary>
+    private static FakeGame ChairGame()
+    {
+        var game = Game();
+        game.Files[ChairLoop1] = BuildPap([("cbem_s_pose01_1lp", 0)]);
+        game.Files[ChairStart1] = BuildPap([("cbem_s_pose01_1st", 0)]);
+        game.Files[ChairLoop2] = BuildPap([("cbem_s_pose02_1lp", 0)]);
+        game.Files["chara/action/emote/s_pose01_loop.tmb"] = ActionTimeline("cbem_s_pose01_1lp");
+        game.Files["chara/action/emote/s_pose02_loop.tmb"] = ActionTimeline("cbem_s_pose02_1lp");
+        return game;
+    }
+
+    /// <summary>
+    /// A standing idle going to another family's slots pairs by role like a looped emote: its loop
+    /// to each slot's loop, its start to a slot's start where there is one. Its own slot is no
+    /// option there, so it stays or goes as the output mode says, alone or in slot groups.
+    /// </summary>
+    private static void IdleToOtherFamily()
+    {
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{Loop3}}}":"anim\\loop.pap","{{{Start3}}}":"anim\\start.pap"}}""");
+        mod.File("anim/loop.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+        mod.File("anim/start.pap", BuildPap([("cbem_pose03_1st", 0)]));
+        ImmutableArray<string> sources = [BodyLocation(Loop3), BodyLocation(Start3)];
+        var toOne = new AnimationConversionRequest(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, "test")
+        {
+            Variants = [LoopRoles.Variant("Chair sitting idle 1", sources, BodyLocation(ChairLoop1), BodyLocation(ChairStart1))],
+            SlotGroupName = "Chair sitting idle",
+        };
+        Assert.True(!toOne.InSlotGroups, "one slot of another family is a move");
+        Assert.True(!toOne.ForMode(ConversionOutputMode.AddToMod).InSlotGroups, "its own slot is no option, even added to the mod");
+
+        var moved = Planner(ChairGame()).Plan(mod.Path, toOne);
+        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { ChairLoop1, ChairStart1 }.Order(StringComparer.Ordinal).ToArray(), Keys(moved));
+        Assert.Equal("cbem_s_pose01_1lp", WrittenAt(moved, ChairLoop1).Entries.Single().Name);
+        Assert.Equal("cbem_s_pose01_1st", WrittenAt(moved, ChairStart1).Entries.Single().Name);
+
+        var added = Planner(ChairGame()).Plan(mod.Path, toOne.ForMode(ConversionOutputMode.AddToMod));
+        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { ChairLoop1, ChairStart1, Loop3, Start3 }.Order(StringComparer.Ordinal).ToArray(), Keys(added));
+
+        var toTwo = toOne with
+        {
+            Variants = [.. toOne.Variants, LoopRoles.Variant("Chair sitting idle 2", sources, BodyLocation(ChairLoop2), null)],
+        };
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            var plan = Planner(ChairGame()).Plan(mod.Path, toTwo.ForMode(mode));
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            var options = SlotOptions(plan.Result.Groups.Single());
+            Assert.Equal(new[] { "-", "Chair sitting idle 1", "Chair sitting idle 2" }, options.Keys.ToArray());
+            Assert.Equal(new[] { ChairLoop2 }, options["Chair sitting idle 2"].Keys.ToArray());
+            Assert.Equal(mode == ConversionOutputMode.AddToMod ? new[] { Loop3, Start3 } : [], Keys(plan));
+        }
     }
 
     /// <summary>

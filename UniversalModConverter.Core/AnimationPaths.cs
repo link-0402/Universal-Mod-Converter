@@ -102,8 +102,9 @@ public sealed record IdleSlot(string Family, int Index, string LoopKey, string? 
 /// unnumbered base member elsewhere: <c>resident/idle.pap</c> for standing, <c>sit</c> for
 /// chair sitting, <c>jmn</c> for ground sitting and /Sleep's <c>bed_liedown_loop</c> (with its
 /// <c>bed_liedown_start</c>) for lying in bed. The base member is slot 0 and swaps like
-/// any other. Swaps between idles never cross families: a standing idle cannot become a sitting
-/// one. An idle of any family and a looped emote swap into each other (see <see cref="LoopRoles"/>).
+/// any other. An idle goes to slots of its own family or of another (a standing idle to a sitting
+/// one), and an idle of any family and a looped emote swap into each other, all paired by role
+/// (see <see cref="LoopRoles"/>).
 /// </summary>
 public static partial class IdleSlots
 {

@@ -131,7 +131,8 @@ public sealed record AnimationConversionRequest(
     /// single-select option group of its own, "{SlotGroupName} ({race})", with an option per slot,
     /// so the player picks the slot each race plays it in. An idle then leaves the containers it
     /// was in for the groups, whatever the mode, its own slot being one of the options; a looped
-    /// emote, whose place is none of them, stays or goes as the mode says. Null places it at every
+    /// emote, or an idle going to another family's slots, whose place is none of them, stays or
+    /// goes as the mode says. Null places it at every
     /// destination.
     /// </summary>
     public string? SlotGroupName { get; init; }
@@ -402,8 +403,8 @@ public sealed class AnimationConversionPlanner(
         /// <summary>
         /// Whether the animation's own keys stay: a swap that keeps it, or one that also converts it
         /// where it is. In slot groups that include its own slot (an idle) they never do: they move
-        /// into the groups, whatever the mode. A looped emote's own place is no option of the
-        /// groups, so its keys stay or go as in any swap.
+        /// into the groups, whatever the mode. A looped emote's own place, or that of an idle going
+        /// to another family's slots, is no option of the groups, so its keys stay or go as in any swap.
         /// </summary>
         private bool Keeps => (_request.KeepOriginal || _request.StaysAtSource) &&
                               !(InSlotGroups && Variants.Any(AnimationConversionRequest.IsOwnSlot));

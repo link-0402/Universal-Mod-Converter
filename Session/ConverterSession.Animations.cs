@@ -65,7 +65,10 @@ public sealed partial class ConverterSession
     /// </summary>
     public bool AnimationAcrossKinds { get; private set; }
 
-    /// <summary>A looped emote swapped into idle slots: the family of those slots.</summary>
+    /// <summary>
+    /// The family of the idle slots the selection goes to: an idle's own family by default, or
+    /// another one (a standing idle to chair sitting, say); for a looped emote, the one chosen.
+    /// </summary>
     public string AnimationTargetFamily { get; private set; } = IdleSlots.Families[0].Key;
 
     public ushort AnimationSourceRace { get; private set; }
@@ -89,21 +92,24 @@ public sealed partial class ConverterSession
 
     private bool _emotesLoading;
 
-    /// <summary>
-    /// The slots the selection can go to, in slot order: those of the selected idle's family, or of
-    /// <see cref="AnimationTargetFamily"/> for a looped emote.
-    /// </summary>
+    /// <summary>The slots the selection can go to, those of <see cref="AnimationTargetFamily"/>, in slot order.</summary>
     public IReadOnlyList<IdleSlot> AnimationSlots
         => Source?.Animation is { } source && SlotFamily(source) is { } family
             ? GameData.Animations.IdleSlots(family)
             : [];
 
-    private string? SlotFamily(AnimationSource source) => source.Kind switch
-    {
-        AnimationSourceKind.Idle  => source.Family,
-        AnimationSourceKind.Emote => AnimationTargetFamily,
-        _                         => null,
-    };
+    private string? SlotFamily(AnimationSource source)
+        => source.Kind is AnimationSourceKind.Idle or AnimationSourceKind.Emote ? AnimationTargetFamily : null;
+
+    /// <summary>
+    /// The index of the idle's own slot among <see cref="AnimationSlots"/>, or -1: a looped emote
+    /// has none, and neither has an idle going to another family's slots.
+    /// </summary>
+    private int OwnSlotIndex(AnimationSource source)
+        => source.Kind == AnimationSourceKind.Idle && source.Family == AnimationTargetFamily ? source.SlotIndex : -1;
+
+    /// <summary>Whether the slot is where the idle plays now.</summary>
+    public bool IsCurrentSlot(AnimationSource source, IdleSlot slot) => slot.Index == OwnSlotIndex(source);
 
     /// <summary>Whether the swap can go to the other kind: any idle can, an emote only when it loops.</summary>
     public bool CanSwapAcrossKinds(AnimationSource source) => source.Kind switch
@@ -155,11 +161,11 @@ public sealed partial class ConverterSession
     // ── What the selection does ─────────────────────────────────────────────
 
     /// <summary>Whether the idle stays in its current slot.</summary>
-    private bool StaysInSlot(AnimationSource source) => TargetsSlots(source) && _animationOutputSlots.Contains(source.SlotIndex);
+    private bool StaysInSlot(AnimationSource source) => TargetsSlots(source) && _animationOutputSlots.Contains(OwnSlotIndex(source));
 
-    /// <summary>The ticked slots other than the idle's current one (a looped emote has none), in slot order.</summary>
+    /// <summary>The ticked slots other than the idle's current one (see <see cref="OwnSlotIndex"/>), in slot order.</summary>
     private List<IdleSlot> OtherOutputSlots(AnimationSource source)
-        => TargetsSlots(source) ? [.. AnimationSlots.Where(s => s.Index != source.SlotIndex && _animationOutputSlots.Contains(s.Index))] : [];
+        => TargetsSlots(source) ? [.. AnimationSlots.Where(s => s.Index != OwnSlotIndex(source) && _animationOutputSlots.Contains(s.Index))] : [];
 
     /// <summary>
     /// The slots the animation plays in once converted, in slot order: the ticked ones, and an
@@ -169,7 +175,7 @@ public sealed partial class ConverterSession
     private List<IdleSlot> PlayedSlots(AnimationSource source)
         => TargetsSlots(source)
             ? [.. AnimationSlots.Where(s => _animationOutputSlots.Contains(s.Index) ||
-                                           s.Index == source.SlotIndex && PlanOutputMode.KeepsSource())]
+                                           s.Index == OwnSlotIndex(source) && PlanOutputMode.KeepsSource())]
             : [];
 
     /// <summary>
@@ -236,7 +242,9 @@ public sealed partial class ConverterSession
         AnimationAlsoRetargets = false;
         AnimationTargetEmote = 0;
         AnimationAcrossKinds = false;
-        AnimationTargetFamily = IdleSlots.Families[0].Key;
+        AnimationTargetFamily = source.Kind == AnimationSourceKind.Idle && IdleSlots.GetFamily(source.Family ?? string.Empty) != null
+            ? source.Family!
+            : IdleSlots.Families[0].Key;
         AnimationSourceContainer = null;
         AttachExpression = false;
         AnimationIncludesSourceRace = true;
@@ -257,7 +265,7 @@ public sealed partial class ConverterSession
     public void SetAnimationOutputSlot(int index, bool ticked)
     {
         if (ticked && (Source?.Animation is not { } source || AnimationSlots.FirstOrDefault(s => s.Index == index) is not { } slot ||
-                       index != source.SlotIndex && !CanSwapToIdleSlot(source, slot))) return;
+                       index != OwnSlotIndex(source) && !CanSwapToIdleSlot(source, slot))) return;
         if (ticked ? !_animationOutputSlots.Add(index) : !_animationOutputSlots.Remove(index)) return;
         MarkDirty();
     }
@@ -275,7 +283,7 @@ public sealed partial class ConverterSession
         MarkDirty();
     }
 
-    /// <summary>A looped emote swapped into idle slots: the family to choose the slots from. Its ticks are cleared.</summary>
+    /// <summary>An idle, or a looped emote swapped into idle slots: the family to choose the slots from. Its ticks are cleared.</summary>
     public void SetAnimationTargetFamily(string family)
     {
         if (family == AnimationTargetFamily || IdleSlots.GetFamily(family) == null) return;
@@ -355,7 +363,7 @@ public sealed partial class ConverterSession
     /// </summary>
     private IReadOnlyList<string> IdleOutputLocations(AnimationSource source)
     {
-        var key = $"{string.Join(",", _animationOutputSlots)}/{PlanOutputMode}/{AnimationAcrossKinds}/{AnimationTargetEmote}";
+        var key = $"{AnimationTargetFamily}/{string.Join(",", _animationOutputSlots)}/{PlanOutputMode}/{AnimationAcrossKinds}/{AnimationTargetEmote}";
         if (!ReferenceEquals(source, _idleOutputsFor) || key != _idleOutputsKey)
         {
             _idleOutputsFor = source;
@@ -363,7 +371,7 @@ public sealed partial class ConverterSession
             _idleOutputs = IdleToEmote(source)
                 ? AnimationTargetEmote == 0 ? [] : EmoteVariant(source).AllDestinations.Distinct(StringComparer.Ordinal).ToList()
                 : PlayedSlots(source)
-                    .SelectMany(s => s.Index == source.SlotIndex ? source.Locations : SlotVariant(source, s).Locations.Values)
+                    .SelectMany(s => s.Index == OwnSlotIndex(source) ? source.Locations : SlotVariant(source, s).Locations.Values)
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
         }
@@ -437,8 +445,10 @@ public sealed partial class ConverterSession
             return AnimationAlsoRetargets ? RetargetBlockReason(source) : null;
         }
         if (_animationOutputSlots.Count == 0)
-            return "Tick the slots the animation should play in (its current one to keep or convert it there).";
-        if (_animationOutputSlots.All(index => index == source.SlotIndex) && !AnimationAlsoRetargets && !AttachExpression)
+            return OwnSlotIndex(source) < 0
+                ? "Tick the slots the animation should play in."
+                : "Tick the slots the animation should play in (its current one to keep or convert it there).";
+        if (_animationOutputSlots.All(index => index == OwnSlotIndex(source)) && !AnimationAlsoRetargets && !AttachExpression)
             return "It already plays in its current slot. Tick another slot, or retarget it or attach an expression.";
         if (AnimationAlsoRetargets && RetargetBlockReason(source) is { } reason) return reason;
         return SourceContainerBlockReason(source);
@@ -495,12 +505,13 @@ public sealed partial class ConverterSession
         // variants, leaving it where it is: whether it counts is decided when the plan is made,
         // in the output mode it is made in (see AnimationConversionRequest.PlayedSlots).
         // Swapped to a looped emote instead, it goes there alone, retargeted on the way all the same.
+        // Going to another family's slots, it has no slot of its own among them, like a looped emote.
         if (source.Kind == AnimationSourceKind.Idle)
             return request with
             {
                 Variants          = IdleToEmote(source)
                                         ? [EmoteVariant(source)]
-                                        : [.. AnimationSlots.Where(s => s.Index == source.SlotIndex || _animationOutputSlots.Contains(s.Index))
+                                        : [.. AnimationSlots.Where(s => s.Index == OwnSlotIndex(source) || _animationOutputSlots.Contains(s.Index))
                                             .Select(slot => SlotVariant(source, slot))],
                 StaysAtSource     = StaysInSlot(source),
                 SlotGroupName     = IdleToEmote(source) ? null : SlotGroupName(source),

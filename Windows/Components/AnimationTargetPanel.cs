@@ -106,19 +106,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     private void DrawEmoteSlots(AnimationSource source)
     {
         if (session.NeedsAnimationSourceContainer) DrawSourceContainer(source);
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted("Family");
-        ImGui.SameLine();
-        ImGui.SetNextItemWidth(-1);
-        var current = IdleSlots.GetFamily(session.AnimationTargetFamily);
-        using (var combo = ImRaii.Combo("##TargetFamily", current?.Label ?? session.AnimationTargetFamily))
-        {
-            if (combo.Success)
-                foreach (var family in IdleSlots.Families)
-                    if (ImGui.Selectable(family.Label, family == current))
-                        session.SetAnimationTargetFamily(family.Key);
-        }
-        Widgets.Tooltip("The kind of idle the emote becomes. Changing it clears the ticked slots.");
+        DrawTargetFamily(source);
         ImGui.Spacing();
 
         var slots = session.AnimationSlots;
@@ -128,6 +116,28 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             return;
         }
         DrawIdleSlots(source, slots);
+    }
+
+    /// <summary>The family of idle slots the idle or looped emote goes to, on one line.</summary>
+    private void DrawTargetFamily(AnimationSource source)
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("Family");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(-1);
+        var current = IdleSlots.GetFamily(session.AnimationTargetFamily);
+        using (var combo = ImRaii.Combo("##TargetFamily", current?.Label ?? session.AnimationTargetFamily))
+        {
+            if (combo.Success)
+                foreach (var family in IdleSlots.Families)
+                    if (ImGui.Selectable(family.Key == source.Family ? $"{family.Label} (current)" : family.Label, family == current))
+                        session.SetAnimationTargetFamily(family.Key);
+        }
+        Widgets.Tooltip(source.Kind == AnimationSourceKind.Idle
+            ? "The kind of idle the animation plays as: its own, or another (a standing idle as a sitting one, say). In " +
+              "another family it has no slot of its own, so it stays where it is as the output mode says: adding to this " +
+              "mod keeps it, converting in place moves it away. Changing it clears the ticked slots."
+            : "The kind of idle the emote becomes. Changing it clears the ticked slots.");
     }
 
     // ── Idles ───────────────────────────────────────────────────────────────
@@ -140,7 +150,9 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     {
         var toEmote = session.AnimationAcrossKinds;
         if (ImGui.RadioButton("To idle slots", !toEmote)) session.SetAnimationAcrossKinds(false);
-        Widgets.Tooltip($"Play the animation in other slots of the {IdleSlots.GetFamily(source.Family ?? string.Empty)?.Label.ToLowerInvariant() ?? "idle"} family.");
+        Widgets.Tooltip($"Play the animation in other slots of the {IdleSlots.GetFamily(source.Family ?? string.Empty)?.Label.ToLowerInvariant() ?? "idle"} " +
+                        "family, or in slots of another family (chair or ground sitting, lying...): its loop goes to each " +
+                        "ticked slot's loop and its start to the slot's start.");
         ImGui.SameLine(0, 20f * Theme.Scale);
         if (ImGui.RadioButton("To a looped emote", toEmote)) session.SetAnimationAcrossKinds(true);
         Widgets.Tooltip("Play the animation for a looped emote instead (a dance, Box, a cheer...): its loop goes to the emote's " +
@@ -158,6 +170,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         Widgets.Tooltip("The animation plays with the face of a game emote or of another mod, in every slot it plays in.");
         if (attach) DrawExpressionPicker();
         if (session.NeedsAnimationSourceContainer) DrawSourceContainer(source);
+        if (!toEmote) DrawTargetFamily(source);
         ImGui.Spacing();
 
         var slots = session.AnimationSlots;
@@ -181,14 +194,15 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
 
     private void DrawIdleSlots(AnimationSource source, IReadOnlyList<IdleSlot> slots)
     {
-        var idle = source.Kind == AnimationSourceKind.Idle;
+        // An idle has a slot of its own here only in its own family; in another it goes like a looped emote.
+        var idle = source.Kind == AnimationSourceKind.Idle && session.AnimationTargetFamily == source.Family;
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted("Output slots");
         Widgets.Tooltip((idle
                             ? "Tick every slot the animation should play in. Its current slot keeps it only while ticked: " +
                               "unticked, converting in place moves it away, while adding to this mod leaves it there as it is."
-                            : "Tick every slot the emote should play in. The emote itself keeps it as the output mode says: " +
-                              "adding to this mod keeps it, converting in place moves it away.") +
+                            : "Tick every slot the animation should play in. Where it plays now, it stays as the output mode " +
+                              "says: adding to this mod keeps it, converting in place moves it away.") +
                         "\n\nTicked in more than one slot, every race gets a single-select option group in Penumbra with an " +
                         "option for each ticked slot, starting on \"-\", so the slot each race plays it in is chosen there." +
                         (idle ? " The animation's own files move into those groups too, in every output mode." : string.Empty));
@@ -203,17 +217,17 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                                 ? "The animation's own files move out of the options they are in, into the option for its own " +
                                   "slot, in every output mode. Every group starts on \"-\", so the animation plays nowhere until " +
                                   "a slot is chosen in Penumbra."
-                                : "Every group starts on \"-\", so the emote plays in no slot until one is chosen in Penumbra.") +
+                                : "Every group starts on \"-\", so the animation plays in no slot until one is chosen in Penumbra.") +
                             " Tick only one slot to place the animation there directly.");
         }
 
-        var missing = slots.Count(s => s.Index != source.SlotIndex && !session.CanSwapToIdleSlot(source, s));
+        var missing = slots.Count(s => !session.IsCurrentSlot(source, s) && !session.CanSwapToIdleSlot(source, s));
         using var list = ImRaii.Child("##Slots", new Vector2(-1, -1), true);
         if (!list.Success) return;
         var hidden = new List<string>();
         foreach (var slot in slots)
         {
-            var current = slot.Index == source.SlotIndex;
+            var current = session.IsCurrentSlot(source, slot);
             var ticked = session.AnimationOutputSlots.Contains(slot.Index);
             if (!current && !ticked && !session.CanSwapToIdleSlot(source, slot)) continue;
             // The current slot stays for orientation, whoever changes it.
