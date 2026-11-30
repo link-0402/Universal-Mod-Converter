@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Components;
@@ -41,6 +42,7 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
     private int  _lastLogCount;
     private Tab  _selectTab = Tab.None;
     private object? _lastTask;
+    private string? _lastBlockedPlan;
 
     public MainWindow(Plugin plugin) : base(
         "Universal Mod Converter###UMCMain",
@@ -228,6 +230,15 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
             _lastTask = _session.Task;
             if (_session.PlanIsCrossSlot && _meshes.ModelCount > 0) _selectTab = Tab.Meshes;
         }
+
+        // A fresh preview that something stops opens the Plan tab, where the problem is listed
+        // ("See the plan below"); otherwise the window stays on the last run's log.
+        var task = _session.Task;
+        var blocked = _session.PlanIsCurrent && task.HasBlockers
+            ? task.PlanFingerprint + "\n" + string.Join("\n", task.Diagnostics.Where(d => d.IsBlocker).Select(d => d.Message))
+            : null;
+        if (blocked != null && blocked != _lastBlockedPlan) _selectTab = Tab.Plan;
+        _lastBlockedPlan = blocked;
 
         using var bar = ImRaii.TabBar("##Tabs");
         if (!bar.Success) return;

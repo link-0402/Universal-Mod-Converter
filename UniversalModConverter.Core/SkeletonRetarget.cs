@@ -85,43 +85,61 @@ public sealed record SkeletonDescription(string Name, ImmutableArray<SkeletonBon
 }
 
 /// <summary>
-/// Moves a pose from one skeleton onto another with the same bone names but different
-/// proportions (another race). Bones are matched by exact name.
+/// Moves a pose from one skeleton onto another with the same bone names (XIV Instant Edit's
+/// AnimationRetarget at f0de8cf7). Bones are matched by exact name.
 /// <list type="bullet">
-/// <item>Rotation and scale are transferred relative to each skeleton's reference pose, so a
-/// bone at rest stays at the target's rest.</item>
-/// <item>Translation offsets from the rest pose are scaled by the ratio of the target's bone
-/// length to the source's (the skeleton-wide ratio for bones without length, such as the
-/// root), which is what rescales motion like hip sway and jumps for a smaller race.</item>
-/// <item>Bones the target does not have are dropped; their motion is folded into their
-/// children, which are measured from their nearest shared ancestor. Target bones the source
-/// does not have stay at their reference pose.</item>
+/// <item>A rebuild for another race (<c>convertsRace</c>) converts the clip as the game converts one
+/// borrowed from another race (<see cref="Convert"/>): local rotations copied, translations mapped by
+/// the rests' lengths, then the feet planted on the floor (<see cref="RaceFeet"/>).</item>
+/// <item>Otherwise rotation and scale are transferred relative to each skeleton's reference pose
+/// (<see cref="Transfer"/>), so a bone at rest stays at the target's rest.</item>
+/// <item>Bones the target does not have are dropped; their motion is folded into their children,
+/// which are measured from their nearest shared ancestor. Target bones the source does not have stay
+/// at their reference pose.</item>
+/// <item>Chains are composed as Havok composes them (<see cref="PoseMath"/>), so a folded chain with
+/// uneven scale never needs a shear the file cannot store.</item>
 /// </list>
 /// </summary>
 public sealed class SkeletonRetarget
 {
-    private const float Epsilon = 1e-4f;
-
     private readonly SkeletonDescription _source;
     private readonly SkeletonDescription _target;
+    private readonly bool _convertsRace;
+    private readonly RaceFeet? _feet;
+    private readonly bool[] _tracked;
     private readonly int[] _sourceAncestors;
     private readonly int[] _targetAncestors;
     private readonly BoneTransform[] _sourceRest;
     private readonly BoneTransform[] _targetRest;
-    private readonly Matrix4x4[] _targetHelpers;
-    private readonly float[] _translationScale;
+    private readonly BoneTransform[] _targetHelpers;
+    // How far each bone's move from rest is stretched by Transfer: the bones that place the body (the hips under n_root) by the
+    // ratio of the two rests' heights, every other bone 1 (IE: a lying pose of a taller race sank 7.8 cm otherwise).
+    private readonly float[] _placementScales;
     private readonly BoneTransform[] _sourceReferences;
     private readonly BoneTransform[] _targetReferences;
 
     /// <param name="floatSlots">Source float slot of each float track of the animation.</param>
     /// <param name="partitions">Source partitions the animation binding uses.</param>
+    /// <param name="tracks">Source bone of each transform track; empty when the binding lists none, which binds every bone.</param>
+    /// <param name="convertsRace">The pose is rebuilt for another race: converted as the game does, feet planted.</param>
     public SkeletonRetarget(SkeletonDescription source, SkeletonDescription target,
-        IReadOnlyList<short> floatSlots, IReadOnlyList<short> partitions)
+        IReadOnlyList<short> floatSlots, IReadOnlyList<short> partitions, IReadOnlyList<short>? tracks = null, bool convertsRace = false)
     {
         source.Validate();
         target.Validate();
         _source = source;
         _target = target;
+        _convertsRace = convertsRace;
+        // The rests of two races differ 6-9 degrees at the hips and legs: a rest-relative rebuild floated a standing clip's feet
+        // 5-8 cm and tilted them up to 15 degrees, the game's own conversion 1-2 cm (measured in game 2026-11-25).
+        _feet = convertsRace ? RaceFeet.For(source, target) : null;
+        // The game copies a tracked bone's rotation even where it is the source's rest, which is not the target's; only an
+        // untracked bone sits at the target's rest.
+        _tracked = new bool[source.Bones.Length];
+        if (tracks == null || tracks.Count == 0) Array.Fill(_tracked, true);
+        else
+            foreach (var bone in tracks)
+                if (bone >= 0 && bone < _tracked.Length) _tracked[bone] = true;
 
         var targetNames = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < target.Bones.Length; i++) targetNames[target.Bones[i].Name] = i;
@@ -135,13 +153,12 @@ public sealed class SkeletonRetarget
         _targetAncestors = new int[count];
         _sourceRest = new BoneTransform[count];
         _targetRest = new BoneTransform[count];
-        _targetHelpers = new Matrix4x4[count];
-        _translationScale = new float[count];
+        _targetHelpers = new BoneTransform[count];
+        _placementScales = new float[count];
         _sourceReferences = source.Bones.Select(b => b.Reference).ToArray();
         _targetReferences = target.Bones.Select(b => b.Reference).ToArray();
 
         var shared = BoneMap.Where(i => i >= 0).ToHashSet();
-        var globalScale = GlobalScale(source, target, BoneMap);
         for (var i = 0; i < count; i++)
         {
             if (BoneMap[i] < 0) continue;
@@ -153,18 +170,16 @@ public sealed class SkeletonRetarget
             _targetAncestors[i] = b;
             _sourceRest[i] = Collapse(source, _sourceReferences, i, a);
             _targetRest[i] = Collapse(target, _targetReferences, BoneMap[i], b);
-
-            var sourceLength = _sourceRest[i].Position.Length();
-            var targetLength = _targetRest[i].Position.Length();
-            _translationScale[i] = sourceLength > Epsilon && targetLength > Epsilon ? targetLength / sourceLength : globalScale;
+            _placementScales[i] = PlacementScale(a < 0 || source.Bones[a].Parent < 0, _sourceRest[i], _targetRest[i]);
 
             // Target bones between this bone and its shared ancestor stay at rest, so their
             // combined reference transform is divided out of the retargeted result.
-            var helper = Matrix4x4.Identity;
+            var helper = BoneTransform.Identity;
             for (var p = target.Bones[BoneMap[i]].Parent; p != b; p = target.Bones[p].Parent)
-                helper *= _targetReferences[p].ToMatrix();
-            if (!Matrix4x4.Invert(helper, out _targetHelpers[i]))
+                helper = PoseMath.Compose(_targetReferences[p], helper);
+            if (Math.Abs(helper.Scale.X * helper.Scale.Y * helper.Scale.Z) < 1e-12f)
                 throw new InvalidDataException($"A target bone above '{source.Bones[i].Name}' has a singular scale.");
+            _targetHelpers[i] = helper;
         }
 
         for (var p = 0; p < partitions.Count; p++)
@@ -223,7 +238,7 @@ public sealed class SkeletonRetarget
             var i = sourceForTarget[dest];
             if (i < 0) continue;
             var sample = Collapse(_source, values, i, _sourceAncestors[i]);
-            if (sample.Near(_sourceRest[i], 1e-6f)) continue;
+            if (sample.Near(_sourceRest[i], 1e-6f) && !(_convertsRace && _tracked[i])) continue;
 
             var mappedAncestor = _sourceAncestors[i] < 0 ? -1 : BoneMap[_sourceAncestors[i]];
             if (mappedAncestor != _targetAncestors[i])
@@ -232,42 +247,66 @@ public sealed class SkeletonRetarget
                 var sourceGlobal = Collapse(_source, values, i, -1);
                 var sourceGlobalRest = Collapse(_source, _sourceReferences, i, -1);
                 var targetGlobalRest = Collapse(_target, _targetReferences, dest, -1);
-                var targetGlobal = Transfer(sourceGlobal, sourceGlobalRest, targetGlobalRest, _translationScale[i]);
+                var targetGlobal = Transfer(sourceGlobal, sourceGlobalRest, targetGlobalRest);
                 var parent = _target.Bones[dest].Parent;
-                if (parent < 0)
-                {
-                    result[dest] = targetGlobal;
-                    continue;
-                }
-                var parentGlobal = Collapse(_target, result, parent, -1);
-                if (!Matrix4x4.Invert(parentGlobal.ToMatrix(), out var inverseParent))
-                    throw new InvalidDataException($"Bone '{_source.Bones[i].Name}' has a singular parent on the target skeleton.");
-                result[dest] = Decompose(targetGlobal.ToMatrix() * inverseParent);
+                result[dest] = parent < 0 ? targetGlobal : PoseMath.Relative(Collapse(_target, result, parent, -1), targetGlobal);
                 continue;
             }
 
-            var retargeted = Transfer(sample, _sourceRest[i], _targetRest[i], _translationScale[i]);
-            result[dest] = Decompose(retargeted.ToMatrix() * _targetHelpers[i]);
+            var retargeted = _convertsRace
+                ? Convert(sample, _sourceRest[i], _targetRest[i])
+                : Transfer(sample, _sourceRest[i], _targetRest[i], _placementScales[i]);
+            result[dest] = PoseMath.Relative(_targetHelpers[i], retargeted);
         }
+        _feet?.Plant(values, result);
         return result;
     }
 
     /// <summary>
-    /// Applies the source's offset from its rest pose to the target's rest pose. Rotation is
-    /// the rest-relative rotation in the bone's own frame; translation offsets are scaled.
+    /// The value the game plays on <paramref name="targetRest"/> for <paramref name="value"/>, a track of a clip made on
+    /// <paramref name="sourceRest"/>'s race (measured in game 2026-11-02 and, on the legs, 2026-11-25): the rotation copied, the
+    /// translation the target's rest plus the move off the source's rest, times the target's rest length over the source's
+    /// (unscaled when either is about 0 long).
     /// </summary>
-    public static BoneTransform Transfer(BoneTransform value, BoneTransform sourceRest, BoneTransform targetRest,
-        float translationScale)
+    public static BoneTransform Convert(BoneTransform value, BoneTransform sourceRest, BoneTransform targetRest)
     {
         if (Math.Abs(sourceRest.Scale.X * sourceRest.Scale.Y * sourceRest.Scale.Z) < 1e-12f)
             throw new InvalidDataException("Cannot retarget from a reference pose with zero scale.");
-        return new BoneTransform(
-            targetRest.Position + (value.Position - sourceRest.Position) * translationScale,
-            Quaternion.Normalize(targetRest.Rotation * Quaternion.Inverse(sourceRest.Rotation) * value.Rotation),
+        var (from, to) = (sourceRest.Position.Length(), targetRest.Position.Length());
+        var ratio = from < 1e-5f || to < 1e-5f ? 1 : to / from;
+        return new BoneTransform(targetRest.Position + (value.Position - sourceRest.Position) * ratio, value.Rotation,
             targetRest.Scale * (value.Scale / sourceRest.Scale));
     }
 
-    /// <summary>Encodes a complete pose for an additive binding (Havok blend hint 1 or 2).</summary>
+    /// <summary>
+    /// For a bone at the top of the skeleton (<paramref name="placement"/>) that stands above the root at rest, the ratio of
+    /// the target's rest height to the source's; otherwise 1. Bones at the root itself (n_throw) have no height to compare.
+    /// </summary>
+    public static float PlacementScale(bool placement, BoneTransform sourceRest, BoneTransform targetRest) =>
+        placement && sourceRest.Position.Y > .01f && targetRest.Position.Y > .01f ? targetRest.Position.Y / sourceRest.Position.Y : 1;
+
+    /// <summary>
+    /// The value that moves <paramref name="targetRest"/> as <paramref name="value"/> moves <paramref name="sourceRest"/>: the
+    /// rest-relative rotation and scale, and the move from rest turned into the target rest's frame and stretched by
+    /// <paramref name="placementScale"/> (<see cref="PlacementScale"/>).
+    /// </summary>
+    public static BoneTransform Transfer(BoneTransform value, BoneTransform sourceRest, BoneTransform targetRest, float placementScale = 1)
+    {
+        if (Math.Abs(sourceRest.Scale.X * sourceRest.Scale.Y * sourceRest.Scale.Z) < 1e-12f)
+            throw new InvalidDataException("Cannot retarget from a reference pose with zero scale.");
+        var alignment = Quaternion.Normalize(targetRest.Rotation * Quaternion.Inverse(sourceRest.Rotation));
+        return new BoneTransform(
+            targetRest.Position + Vector3.Transform(value.Position - sourceRest.Position, alignment) * placementScale,
+            Quaternion.Normalize(alignment * value.Rotation),
+            targetRest.Scale * (value.Scale / sourceRest.Scale));
+    }
+
+    /// <summary>
+    /// The track value that gives <paramref name="pose"/> on <paramref name="reference"/> under Havok blend hint
+    /// <paramref name="blendHint"/>. The game applies a deprecated-additive track (1) as delta * reference, a QS product: position
+    /// delta.t + delta.r * reference.t, rotation delta.r * reference.r, scale delta.s * reference.s (fitted in game by Instant Edit,
+    /// 2026-10-10). An additive track (2) adds its position and turns after the reference.
+    /// </summary>
     public static BoneTransform Encode(BoneTransform pose, BoneTransform reference, sbyte blendHint)
     {
         if (blendHint == 0) return pose;
@@ -275,39 +314,14 @@ public sealed class SkeletonRetarget
         if (Math.Abs(reference.Scale.X * reference.Scale.Y * reference.Scale.Z) < 1e-12f)
             throw new InvalidDataException("Cannot encode an additive animation against a reference pose with zero scale.");
         var inverse = Quaternion.Inverse(reference.Rotation);
-        return new BoneTransform(pose.Position - reference.Position,
-            Quaternion.Normalize(blendHint == 2 ? inverse * pose.Rotation : pose.Rotation * inverse),
-            pose.Scale / reference.Scale);
+        if (blendHint == 2)
+            return new BoneTransform(pose.Position - reference.Position, Quaternion.Normalize(inverse * pose.Rotation), pose.Scale / reference.Scale);
+        var rotation = Quaternion.Normalize(pose.Rotation * inverse);
+        return new BoneTransform(pose.Position - Vector3.Transform(reference.Position, rotation), rotation, pose.Scale / reference.Scale);
     }
 
     public static float MapFloat(float value, float sourceReference, float targetReference, sbyte blendHint)
         => blendHint == 0 ? value : value - sourceReference + targetReference;
-
-    /// <summary>Average model-space distance ratio of the shared bones: how much larger the target is.</summary>
-    private static float GlobalScale(SkeletonDescription source, SkeletonDescription target, int[] map)
-    {
-        var sourceModel = ModelPositions(source);
-        var targetModel = ModelPositions(target);
-        double sourceSum = 0, targetSum = 0;
-        for (var i = 0; i < map.Length; i++)
-        {
-            if (map[i] < 0) continue;
-            sourceSum += sourceModel[i].Length();
-            targetSum += targetModel[map[i]].Length();
-        }
-        return sourceSum > Epsilon && targetSum > Epsilon ? (float)(targetSum / sourceSum) : 1f;
-    }
-
-    private static Vector3[] ModelPositions(SkeletonDescription skeleton)
-    {
-        var matrices = new Matrix4x4[skeleton.Bones.Length];
-        for (var i = 0; i < matrices.Length; i++)
-        {
-            var local = skeleton.Bones[i].Reference.ToMatrix();
-            matrices[i] = skeleton.Bones[i].Parent < 0 ? local : local * matrices[skeleton.Bones[i].Parent];
-        }
-        return matrices.Select(m => m.Translation).ToArray();
-    }
 
     private static string SourceName(ImmutableArray<string> names, short index)
         => index >= 0 && index < names.Length ? names[index] : throw new InvalidDataException("An animation channel is outside its source skeleton.");
@@ -319,26 +333,12 @@ public sealed class SkeletonRetarget
         return checked((short)matches[0].i);
     }
 
-    /// <summary>The transform of <paramref name="bone"/> relative to <paramref name="ancestor"/> (-1: model space).</summary>
+    /// <summary>The transform of <paramref name="bone"/> relative to <paramref name="ancestor"/> (-1: model space), composed as Havok does.</summary>
     private static BoneTransform Collapse(SkeletonDescription skeleton, IReadOnlyList<BoneTransform> values, int bone, int ancestor)
     {
-        var matrix = values[bone].ToMatrix();
+        var value = values[bone];
         for (var p = skeleton.Bones[bone].Parent; p != ancestor; p = skeleton.Bones[p].Parent)
-            matrix *= values[p].ToMatrix();
-        return Decompose(matrix);
-    }
-
-    private static BoneTransform Decompose(Matrix4x4 m)
-    {
-        if (!Matrix4x4.Decompose(m, out var scale, out var rotation, out var position))
-            throw new InvalidDataException("Retargeting produced a transform that cannot be decomposed.");
-        var value = new BoneTransform(position, Quaternion.Normalize(rotation), scale);
-        var rebuilt = value.ToMatrix();
-        var error = Math.Abs(m.M11 - rebuilt.M11) + Math.Abs(m.M12 - rebuilt.M12) + Math.Abs(m.M13 - rebuilt.M13) +
-                    Math.Abs(m.M21 - rebuilt.M21) + Math.Abs(m.M22 - rebuilt.M22) + Math.Abs(m.M23 - rebuilt.M23) +
-                    Math.Abs(m.M31 - rebuilt.M31) + Math.Abs(m.M32 - rebuilt.M32) + Math.Abs(m.M33 - rebuilt.M33);
-        if (error > 0.0001f)
-            throw new InvalidDataException("Retargeting would need shear, which Havok transforms cannot store.");
+            value = PoseMath.Compose(values[p], value);
         return value;
     }
 }

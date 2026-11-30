@@ -1134,8 +1134,10 @@ public sealed partial class ConverterSession
                       $"{planned.Entries.Sum(e => e.Task.PlannedJsonChanges.Sum(j => j.Changes.Count))} metadata change(s)"
                     : $"{planned.PlannedRenames.Count(r => !r.KeepsOriginal)} rename(s), {planned.PlannedRenames.Count(r => r.KeepsOriginal)} file(s) copied, {planned.PlannedJsonChanges.Sum(j => j.Changes.Count)} metadata change(s), " +
                       $"{planned.PlannedBinaryPatches.Sum(b => b.Patches.Count)} binary patch(es), {planned.PlannedMdlChanges.Count} model rewrite(s)";
-                Log.Add(planned.HasBlockers ? LogLevel.Warning : LogLevel.Info,
-                    $"Preview {description}: {counts}{(planned.HasBlockers ? ", has problems" : string.Empty)}.");
+                Log.Add(LogLevel.Info, $"Preview {description}: {counts}.");
+                // The Plan tab lists them too, but the log is where a failed run is looked for.
+                foreach (var blocker in planned.Diagnostics.Where(d => d.IsBlocker))
+                    Log.Add(LogLevel.Error, $"Problem: {blocker.Message}");
             }
             else
                 Log.Add(LogLevel.Error, $"Preview failed: {planned.ErrorMessage}");

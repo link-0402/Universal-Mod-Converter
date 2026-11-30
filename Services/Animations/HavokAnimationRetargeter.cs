@@ -50,13 +50,17 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
         var live = skeletons.LivePaths(GenderRaces.Playable);
         var source = FindSource(request, channels, live);
 
-        var job = Run(() => new Job(havok, pap, bindings, source.Candidate.Skeleton));
+        // A rebuild for another race converts the clip as the game converts a borrowed one and plants the feet.
+        var job = Run(() => new Job(havok, pap, bindings, source.Candidate.Skeleton, request.SourceRace != request.TargetRace));
         try
         {
             Run(job.CheckRoundTrip);
             while (!Tick(job.ScanBatch)) { }
             var (target, standards, unportable) = FindTarget(request, job.MovingBones(), live);
-            Run(() => job.Target(target.Candidate.Skeleton, unportable));
+            // No game file tracks n_root, and with a track the races that play the file converted lose n_hara's
+            // translation: a sitting pose floats (Instant Edit, measured in game 2026-11-20). The game plays the
+            // track at weight 0, so leaving it out changes nothing else.
+            Run(() => job.Target(target.Candidate.Skeleton, unportable.Add(Root)));
             while (!Tick(job.SampleBatch)) { }
             if (job.HeldAtRest.Count > 0)
                 job.Notes.Add($"{Capitalized(List(job.HeldAtRest, 3))} {(job.HeldAtRest.Count == 1 ? "stays" : "stay")} at rest: " +
@@ -98,6 +102,8 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
             });
         }
     }
+
+    private const string Root = "n_root";
 
     private T Run<T>(Func<T> action) => framework.RunOnFrameworkThread(action).GetAwaiter().GetResult();
 
@@ -273,6 +279,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
         private readonly HavokAnimation.Arena _arena = new();
         private readonly HavokAnimation.Document _document;
         private readonly SkeletonDescription _source;
+        private readonly bool _convertsRace;
         private readonly hkaSkeleton* _sourceSkeleton;
         private SkeletonDescription? _target;
         private hkaSkeleton* _targetSkeleton;
@@ -282,10 +289,11 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
         private HavokAnimation.Document? _verification;
         private int _clip;
 
-        public Job(HavokAnimation havok, PapFile pap, IReadOnlyList<int> bindings, SkeletonDescription source)
+        public Job(HavokAnimation havok, PapFile pap, IReadOnlyList<int> bindings, SkeletonDescription source, bool convertsRace)
         {
             _havok = havok;
             _source = source;
+            _convertsRace = convertsRace;
             _moving = new bool[source.Bones.Length];
             try
             {
@@ -336,7 +344,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
         /// <summary>Target bones the rebuilt animation leaves without a track, at rest (see <see cref="SkeletonMatcher.UnportableBones"/>).</summary>
         private readonly HashSet<int> _untracked = [];
 
-        /// <summary>The untracked target bones some frame would have moved, by name.</summary>
+        /// <summary>The untracked target bones whose source bone moves, by name; n_root, which the game never plays, is not one.</summary>
         public SortedSet<string> HeldAtRest { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
@@ -348,6 +356,12 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
             _target = target;
             _untracked.Clear();
             _untracked.UnionWith(Enumerable.Range(0, target.Bones.Length).Where(i => untracked.Contains(target.Bones[i].Name)));
+            // Measured on the source (see ScanBatch): a race conversion leaves tracked bones off the target's rest even where
+            // the source never moves them, so the rebuilt pose can't tell.
+            HeldAtRest.Clear();
+            foreach (var i in _untracked)
+                if (target.Bones[i].Name is var name && name != Root && _source.IndexOf(name) is var s and >= 0 && _moving[s])
+                    HeldAtRest.Add(name);
             _targetSkeleton = HavokAnimation.Materialize(target, _arena);
             foreach (var clip in _clips) clip.Target();
             _clip = 0;
@@ -485,7 +499,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
             public void Target()
             {
                 var target = _job._target!;
-                Retarget = new SkeletonRetarget(_job._source, target, _floatSlots, _partitions);
+                Retarget = new SkeletonRetarget(_job._source, target, _floatSlots, _partitions, _tracks, _job._convertsRace);
                 var perFrame = (long)target.Bones.Length * sizeof(hkQsTransformf) + (target.FloatNames.Length + _floatSlots.Length) * 4L;
                 if (_frames * perFrame > PapFile.MaxFileSize) throw new InvalidDataException("The animation is too long to rebuild.");
             }
@@ -504,11 +518,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
                 for (var i = 0; i < pose.Length; i++)
                 {
                     if (!pose[i].IsFinite) throw new InvalidDataException($"Retargeting produced an invalid pose for {target.Bones[i].Name}.");
-                    if (_job._untracked.Contains(i))
-                    {
-                        if (!pose[i].Near(target.Bones[i].Reference, 1e-6f)) _job.HeldAtRest.Add(target.Bones[i].Name);
-                        pose[i] = target.Bones[i].Reference;
-                    }
+                    if (_job._untracked.Contains(i)) pose[i] = target.Bones[i].Reference;
                     // Keep quaternions on one hemisphere so interpolation takes the short way.
                     if (_frame > 0 && Quaternion.Dot(_expected[^1][i].Rotation, pose[i].Rotation) < 0)
                         pose[i] = pose[i] with { Rotation = Quaternion.Negate(pose[i].Rotation) };
@@ -534,7 +544,9 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
                 tracks.AddRange(_affected.Order().Where(i => !tracks.Contains((short)i)).Select(i => (short)i));
                 // A track at one of these indices would move another bone on most players' skeletons.
                 tracks.RemoveAll(t => _job._untracked.Contains(t));
-                if (tracks.Count == 0) tracks.Add(0);
+                // A binding needs a track; never n_root's (see Root).
+                if (tracks.Count == 0)
+                    tracks.Add((short)Enumerable.Range(0, target.Bones.Length).First(i => !_job._untracked.Contains(i)));
 
                 var arena = _job._arena;
                 var interleaved = arena.Alloc<HavokAnimation.Interleaved>();
