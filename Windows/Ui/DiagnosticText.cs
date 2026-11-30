@@ -70,6 +70,8 @@ internal static class DiagnosticText
         ["est_unavailable"]        = "Extra skeleton data unavailable",
         ["extra_skeleton_missing"] = "Extra skeleton missing",
         ["race_skeleton_copied"]   = "Extra skeleton copied from the source race",
+        ["race_skeleton_rebuilt"]  = "Extra skeleton rebuilt for the target race",
+        ["hair_physics_copied"]    = "Hair physics copied from the source race",
         ["face_skeleton_replaced"] = "Face skeleton swapped for the target's",
         ["tail_bones_on_ear"]      = "Tail bones on an ear",
         ["hair_skeleton_mismatch"] = "Hair physics bones not on the target",

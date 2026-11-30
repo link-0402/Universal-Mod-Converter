@@ -12,7 +12,7 @@ using Dalamud.Plugin.Services;
 namespace UniversalModConverter.Services;
 
 internal sealed partial class CustomizationPlanner(GameDataService? gameData, IPluginLog log,
-    SkeletonHierarchyService? skeletons = null)
+    SkeletonHierarchyService? skeletons = null, HavokHairSkeletons? hairSkeletons = null)
 {
     private static readonly HashSet<string> StructuredExtensions =
         new([".mdl", ".mtrl", ".avfx", ".atex", ".sklb", ".pap", ".tmb"],
@@ -52,9 +52,11 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
 
         var target = new CustomizationPathEndpoint(targetKind, targetRace, newId);
         var resources = ReadResources(root);
-        var skeletonCopies = HairSkeletonCopies(task, mod, CustomizationPaths.Owner(source), CustomizationPaths.Owner(target), resources);
+        var raceRoute = ResolveRoute(task, sourceRace, targetRace, source, resources, out var routeBlocked);
+        var skeletonCopies = HairSkeletonCopies(task, mod, CustomizationPaths.Owner(source), CustomizationPaths.Owner(target), resources,
+            raceRoute);
         var keys = new KeyRules(source, target, resources,
-            path => gameData is IGameFileProvider files && files.FileExists(path), skeletonCopies.Keys);
+            path => gameData is IGameFileProvider files && files.FileExists(path), skeletonCopies.Keys, skeletonCopies.Built);
         var references = new References();
         // The index keeps one file per game path, the last option's; every option's file is converted.
         var optionFiles = new List<(string GamePath, string Local)>();
@@ -126,7 +128,7 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
         }
 
         var materialDependencies = PlanMaterialDependencies(task, source, target, resources, keys);
-        PlanDeformation(task, sourceRace, targetRace, source, resources);
+        if (!routeBlocked) PlanDeformation(task, sourceRace, targetRace, source, raceRoute);
         // Adding to the mod keeps the source working: what the conversion changes is changed in
         // copies, and the target's paths are added beside the source's rather than moved.
         var keepSource = task.PlanMode.KeepsSource();
@@ -634,6 +636,16 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
                         foreach (var (dictKey, dictValue) in dict.ToList())
                         {
                             var newKey = keys.Target(dictKey);
+                            // A hair skeleton rebuilt for the target race: its key loads the new file, beside the source's.
+                            if (newKey != null && key == "Files" && dictValue is JsonValue sourceValue &&
+                                sourceValue.TryGetValue<string>(out var sourceLocal) && !Path.IsPathRooted(sourceLocal) &&
+                                keys.BuiltFor(dictKey, PathSafety.ResolveRelative(root, GamePath.ToLocal(sourceLocal))) is { } built)
+                            {
+                                produced.Add(Normalize(newKey));
+                                task.CustomizationOutputKeys.Add(Normalize(newKey));
+                                added[newKey] = built;
+                                continue;
+                            }
                             if (newKey != null)
                             {
                                 if (staying.Contains(Normalize(newKey))) occupied.Add(Normalize(newKey));
@@ -916,27 +928,37 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
         });
     }
 
-    private sealed record SkeletonCopies(IReadOnlyDictionary<string, string> Keys, IReadOnlySet<ushort> Skeletons);
+    /// <param name="Keys">Each source key with the target race's key it is copied to.</param>
+    /// <param name="Built">The source keys whose target key loads a file made for the target race (see <see cref="BuiltFile"/>).</param>
+    /// <param name="Skeletons">The skeletons the target race gets.</param>
+    private sealed record SkeletonCopies(IReadOnlyDictionary<string, string> Keys, IReadOnlyDictionary<string, BuiltFile> Built,
+        IReadOnlySet<ushort> Skeletons);
+
+    /// <summary>A file made for the target from the mod's file <paramref name="Source"/>, at <paramref name="Local"/> in the mod folder.</summary>
+    private sealed record BuiltFile(string Source, string Local);
 
     private static string HairSkeletonFile(ushort race, ushort skeleton)
         => $"chara/human/c{race:D4}/skeleton/hair/h{skeleton:D4}/skl_c{race:D4}h{skeleton:D4}.sklb";
 
+    private static string HairPhysicsFile(ushort race, ushort skeleton)
+        => $"chara/human/c{race:D4}/skeleton/hair/h{skeleton:D4}/phy_c{race:D4}h{skeleton:D4}.phyb";
+
     /// <summary>
     /// A hair skeleton the mod ships for the source race and names in an EST entry (Instant Edit's
-    /// custom hair skeletons, h1000-h9999), which the target race has none of: its files are copied
-    /// as they are to the target race's folder, under keys added beside the source's, so the
-    /// converted hair keeps its physics bones. The bones keep the source race's places around the
-    /// head, and the physics file the collision shapes made for the source's body.
+    /// custom hair skeletons, h1000-h9999), which the target race has none of: the target race gets
+    /// it under keys added beside the source's, so the converted hair keeps its physics bones. The
+    /// skeleton and its physics file are rebuilt for the target race (see <see cref="RebuildHairSkeleton"/>);
+    /// where that cannot be done, and for the folder's other files, the source's files are loaded as they are.
     /// </summary>
-    /// <returns>Each source key with the target key it is copied to, and the skeletons copied.</returns>
     private SkeletonCopies HairSkeletonCopies(ConversionTask task, PenumbraMod mod, CustomizationPathEndpoint source,
-        CustomizationPathEndpoint target, ModResourceIndex resources)
+        CustomizationPathEndpoint target, ModResourceIndex resources, RaceRoute? route)
     {
         var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var built = new Dictionary<string, BuiltFile>(StringComparer.OrdinalIgnoreCase);
         var skeletons = new SortedSet<ushort>();
         if (source.Kind != AssetKind.Hair || target.Kind != AssetKind.Hair || source.GenderRace == target.GenderRace ||
             gameData is not IGameFileProvider files)
-            return new(keys, skeletons);
+            return new(keys, built, skeletons);
 
         var shipped = resources.Files.Keys.Concat(resources.FileSwaps.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var skeleton in mod.Containers.Select(c => FindEst(c, source)).OfType<ushort>().Where(id => id != 0).Distinct())
@@ -951,12 +973,125 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
             if (!moved.Any(m => string.Equals(m.Target, targetFile, StringComparison.Ordinal))) continue;
             foreach (var (key, copy) in moved) keys[Normalize(key)] = copy!;
             skeletons.Add(skeleton);
-            task.Diagnostics.Add(new PlanDiagnostic("race_skeleton_copied",
-                $"{RaceNames.Describe(target.GenderRace)} has no hair skeleton h{skeleton:D4}, so the mod's " +
-                $"{RaceNames.Describe(source.GenderRace)} one is copied for it as it is: the hair's physics bones keep their " +
-                "places around the head, and its physics keeps the collision shapes made for the source race's body.", false));
+            var problem = route == null ? "the racial deformation is unavailable" : RebuildHairSkeleton(task, skeleton, source, target, resources, route, built);
+            task.Diagnostics.Add(problem == null
+                ? new PlanDiagnostic("race_skeleton_rebuilt",
+                    $"{RaceNames.Describe(target.GenderRace)} has no hair skeleton h{skeleton:D4}, so the mod's " +
+                    $"{RaceNames.Describe(source.GenderRace)} one is rebuilt for it: the physics bones rest around the " +
+                    $"{RaceNames.Describe(target.GenderRace)} head where the converted hair is. The physics file keeps the " +
+                    "collision shapes made for the source race's body.", false)
+                : new PlanDiagnostic("race_skeleton_copied",
+                    $"{RaceNames.Describe(target.GenderRace)} has no hair skeleton h{skeleton:D4}, and the mod's " +
+                    $"{RaceNames.Describe(source.GenderRace)} one could not be rebuilt for it ({problem}), so it is copied as it is: " +
+                    "the parts of the hair that move with physics will sit where the source race's head is, off the " +
+                    "converted hair.", false));
         }
-        return new(keys, skeletons);
+        return new(keys, built, skeletons);
+    }
+
+    /// <summary>
+    /// Makes the target race's own files of a hair skeleton the mod ships for the source race. The
+    /// game binds the physics bones at the rest places the skeleton file gives them, measured from
+    /// its first bone, the race's head in model space: the source race's file would bind them
+    /// around the source race's head, off the reshaped model. So the skeleton takes the head bone
+    /// and header of one of the target race's own hair skeletons, and each physics bone moves the
+    /// way the racial deformation moves the model's vertices weighted to it. The physics file's
+    /// tips, attracts and pins move the same way (see <see cref="HairPhysicsRace"/>).
+    /// </summary>
+    /// <param name="built">Receives the source keys the target loads a rebuilt file for.</param>
+    /// <returns>Why the skeleton cannot be rebuilt, or null when it was.</returns>
+    private string? RebuildHairSkeleton(ConversionTask task, ushort skeleton, CustomizationPathEndpoint source,
+        CustomizationPathEndpoint target, ModResourceIndex resources, RaceRoute route, Dictionary<string, BuiltFile> built)
+    {
+        if (hairSkeletons == null || gameData == null) return "the game's skeleton reader is unavailable";
+        var sourceKey = HairSkeletonFile(source.GenderRace, skeleton);
+        if (!resources.Files.TryGetValue(sourceKey, out var sourceFile)) return "the mod loads it through a file swap";
+
+        SkeletonDescription described;
+        ImmutableArray<SkeletonBone> bones;
+        Func<string, System.Numerics.Matrix4x4> deform;
+        try
+        {
+            var template = HairSkeletonTemplate(target.GenderRace)
+                ?? throw new InvalidDataException($"the game has no hair skeleton of {RaceNames.Describe(target.GenderRace)} to build it on");
+            var head = hairSkeletons.Describe(template).Bones[0];
+            if (head is not { Name: HairSkeletonRace.Root, Parent: -1 })
+                throw new InvalidDataException($"the game's {RaceNames.Describe(target.GenderRace)} hair skeleton starts with {head.Name}");
+            var bytes = File.ReadAllBytes(sourceFile);
+            described = hairSkeletons.Describe(bytes);
+            deform = HairDeformation(route, described);
+            bones = HairSkeletonRace.Convert(described, head.Reference, deform);
+            Build(sourceKey, sourceFile, HairSkeletonFile(target.GenderRace, skeleton), hairSkeletons.Write(bytes, template, bones));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+
+        var physicsKey = HairPhysicsFile(source.GenderRace, skeleton);
+        if (!resources.Files.TryGetValue(physicsKey, out var physicsFile)) return null;
+        try
+        {
+            var sourceRests = Rests(source.GenderRace, described);
+            var targetRests = Rests(target.GenderRace, described with { Bones = bones });
+            var physics = HairPhysicsRace.Convert(File.ReadAllBytes(physicsFile), sourceRests, targetRests, deform, out _);
+            Build(physicsKey, physicsFile, HairPhysicsFile(target.GenderRace, skeleton), physics);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            task.Diagnostics.Add(new PlanDiagnostic("hair_physics_copied",
+                $"The physics file of hair skeleton h{skeleton:D4} could not be adjusted for {RaceNames.Describe(target.GenderRace)} " +
+                $"({ex.Message}), so it is copied as it is: what holds the hair in place is where it was on the source race.", false));
+        }
+        return null;
+
+        void Build(string key, string file, string gamePath, byte[] bytes)
+        {
+            task.PlannedGeneratedFiles.Add(new PlannedGeneratedFile(PathSafety.ResolveRelative(task.ModDirectory, gamePath), gamePath,
+                bytes.ToImmutableArray()));
+            built[key] = new BuiltFile(Path.GetFullPath(file), gamePath);
+        }
+
+        // Where every bone rests on a race: its body's, then the hair skeleton's own.
+        Dictionary<string, BoneFrame> Rests(ushort race, SkeletonDescription hair)
+        {
+            var rests = new Dictionary<string, BoneFrame>(StringComparer.Ordinal);
+            var path = $"chara/human/c{race:D4}/skeleton/base/b0001/skl_c{race:D4}b0001.sklb";
+            var body = resources.Files.TryGetValue(path, out var local) ? File.ReadAllBytes(local) : gameData.GetRawFileBytes(path);
+            foreach (var skeletonOf in body == null ? [hair] : new[] { hairSkeletons.Describe(body), hair })
+            {
+                var frames = HairSkeletonRace.Frames(skeletonOf);
+                for (var i = 0; i < frames.Length; i++) rests[skeletonOf.Bones[i].Name] = frames[i];
+            }
+            return rests;
+        }
+    }
+
+    /// <summary>A hair skeleton the game has for <paramref name="race"/>, the lowest one: its header and head bone are the race's.</summary>
+    private byte[]? HairSkeletonTemplate(ushort race)
+    {
+        var est = gameData?.GetRawFileBytes("chara/xls/charadb/hairskeletontemplate.est");
+        if (est == null) return null;
+        // The table also names skeletons the game has no file of.
+        return ExtraSkeletonTable.Skeletons(est, race)
+            .Select(id => gameData!.GetRawFileBytes(HairSkeletonFile(race, id)))
+            .FirstOrDefault(bytes => bytes != null);
+    }
+
+    /// <summary>
+    /// How the racial deformation moves what is weighted to each bone of a hair skeleton: the
+    /// matrices the converted model's vertices get, one race step after the other. A bone the
+    /// skeleton does not have moves with the head.
+    /// </summary>
+    private static Func<string, System.Numerics.Matrix4x4> HairDeformation(RaceRoute route, SkeletonDescription skeleton)
+    {
+        var parents = skeleton.Bones.Where(b => b.Parent >= 0)
+            .ToDictionary(b => b.Name, b => (string?)skeleton.Bones[b.Parent].Name, StringComparer.Ordinal);
+        var plan = route.Route.Materialize(skeleton.Bones.Select(b => b.Name), route.Hierarchy.StepSkeletons,
+            new BoneHierarchy(parents).MergeMissing(route.Hierarchy.SourceSkeleton));
+        var matrices = skeleton.Bones.ToDictionary(b => b.Name, b => plan.Steps.Aggregate(System.Numerics.Matrix4x4.Identity,
+            (matrix, step) => matrix * step.BoneMatrices.GetValueOrDefault(b.Name, System.Numerics.Matrix4x4.Identity)), StringComparer.Ordinal);
+        return bone => matrices.TryGetValue(bone, out var matrix) ? matrix : matrices[HairSkeletonRace.Root];
     }
 
     /// <summary>
@@ -1132,13 +1267,17 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
         /// <summary>Hair skeleton keys copied to the target race's folder (see <see cref="HairSkeletonCopies"/>).</summary>
         private readonly IReadOnlyDictionary<string, string> _skeletonKeys;
 
+        /// <summary>The hair skeleton keys whose copy loads a file rebuilt for the target race.</summary>
+        private readonly IReadOnlyDictionary<string, BuiltFile> _builtFiles;
+
         public KeyRules(CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources,
-            Func<string, bool> inGame, IReadOnlyDictionary<string, string> skeletonKeys)
+            Func<string, bool> inGame, IReadOnlyDictionary<string, string> skeletonKeys, IReadOnlyDictionary<string, BuiltFile> builtFiles)
         {
             _source = source;
             _target = target;
             _inGame = inGame;
             _skeletonKeys = skeletonKeys;
+            _builtFiles = builtFiles;
             _otherClan = CustomizationPaths.OtherClan(target);
             // Hrothgar tails and skins keep the same material in up to five variant folders. A
             // target with a single folder receives one of them: the tail's own number when present.
@@ -1168,6 +1307,17 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
         }
 
         public bool IsSkipped(string key) => _skipped.Contains(Normalize(key));
+
+        /// <summary>
+        /// The file made for the target that the copy of <paramref name="key"/> loads, as a path in the
+        /// mod folder, when the key loads <paramref name="file"/>: the file it was made from. An option
+        /// loading another file there (other physics, say) gets a copy of its own file as it is.
+        /// </summary>
+        public string? BuiltFor(string key, string file)
+            => _builtFiles.TryGetValue(Normalize(key), out var built) &&
+               string.Equals(built.Source, Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase)
+                ? built.Local
+                : null;
 
         /// <summary>
         /// Whether this key is added rather than moved: material keys under a root other
@@ -1206,40 +1356,53 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
                                   int.Parse(m.Groups["v"].Value) == _source.ModelId ? 0 : 1).ToArray();
     }
 
-    private void PlanDeformation(ConversionTask task, ushort sourceRace, ushort targetRace,
-        CustomizationPathEndpoint source, ModResourceIndex resources)
+    /// <summary>The racial deformation from the source race to the target's, and the skeletons its bones are looked up in.</summary>
+    private sealed record RaceRoute(RacialDeformationPlan Route, SkeletonResolution Hierarchy);
+
+    /// <summary>
+    /// The deformation a conversion to another race applies; null within one race.
+    /// <paramref name="blocked"/> says it could not be worked out, which the plan reports as a blocker.
+    /// </summary>
+    private RaceRoute? ResolveRoute(ConversionTask task, ushort sourceRace, ushort targetRace,
+        CustomizationPathEndpoint source, ModResourceIndex resources, out bool blocked)
     {
-        RacialDeformationPlan? route = null;
-        var hierarchy = new SkeletonResolution(new Dictionary<ushort, BoneHierarchy>(), BoneHierarchy.Empty, []);
-        if (sourceRace != targetRace)
+        blocked = false;
+        if (sourceRace == targetRace) return null;
+        blocked = true;
+        var bytes = gameData?.GetHumanPbdBytes();
+        if (bytes == null)
         {
-            var bytes = gameData?.GetHumanPbdBytes();
-            if (bytes == null)
-            {
-                task.Diagnostics.Add(new PlanDiagnostic("pbd_missing", "human.pbd could not be read; cross-race conversion is blocked.", true));
-                return;
-            }
-            HumanPbd pbd;
-            try
-            {
-                pbd = new HumanPbd(bytes);
-                route = RacialDeformationPlan.Create(pbd, sourceRace, targetRace);
-            }
-            catch (Exception ex)
-            {
-                task.Diagnostics.Add(new PlanDiagnostic("pbd_invalid", ex.Message, true));
-                return;
-            }
-
-            if (skeletons == null)
-                hierarchy = new SkeletonResolution(new Dictionary<ushort, BoneHierarchy>(), BoneHierarchy.Empty,
-                    ["Skeleton hierarchy service is unavailable; bones absent from human.pbd will remain unchanged."]);
-            else
-                hierarchy = skeletons.Resolve(pbd, route, source, resources);
-
-            foreach (var warning in hierarchy.Warnings)
-                task.Diagnostics.Add(new PlanDiagnostic("skeleton_warning", warning, false));
+            task.Diagnostics.Add(new PlanDiagnostic("pbd_missing", "human.pbd could not be read; cross-race conversion is blocked.", true));
+            return null;
         }
+        HumanPbd pbd;
+        RacialDeformationPlan route;
+        try
+        {
+            pbd = new HumanPbd(bytes);
+            route = RacialDeformationPlan.Create(pbd, sourceRace, targetRace);
+        }
+        catch (Exception ex)
+        {
+            task.Diagnostics.Add(new PlanDiagnostic("pbd_invalid", ex.Message, true));
+            return null;
+        }
+        blocked = false;
+
+        var hierarchy = skeletons == null
+            ? new SkeletonResolution(new Dictionary<ushort, BoneHierarchy>(), BoneHierarchy.Empty,
+                ["Skeleton hierarchy service is unavailable; bones absent from human.pbd will remain unchanged."])
+            : skeletons.Resolve(pbd, route, source, resources);
+        foreach (var warning in hierarchy.Warnings)
+            task.Diagnostics.Add(new PlanDiagnostic("skeleton_warning", warning, false));
+        return new RaceRoute(route, hierarchy);
+    }
+
+    private void PlanDeformation(ConversionTask task, ushort sourceRace, ushort targetRace,
+        CustomizationPathEndpoint source, RaceRoute? raceRoute)
+    {
+        var route = raceRoute?.Route;
+        var hierarchy = raceRoute?.Hierarchy ?? new SkeletonResolution(new Dictionary<ushort, BoneHierarchy>(), BoneHierarchy.Empty, []);
 
         // A face's neck has to meet the target race's bodies, which the deformation alone can miss.
         var neck = route != null && source.Kind == AssetKind.Face && (task.TargetCustomizationKind ?? task.Kind) == AssetKind.Face

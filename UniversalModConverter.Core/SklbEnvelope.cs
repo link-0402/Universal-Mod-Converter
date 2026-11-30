@@ -53,4 +53,19 @@ public static class ExtraSkeletonTable
         }
         return false;
     }
+
+    /// <summary>The skeletons the table names for <paramref name="race"/>, lowest first.</summary>
+    public static IReadOnlyList<ushort> Skeletons(ReadOnlySpan<byte> bytes, ushort race)
+    {
+        if (bytes.Length < 4) throw new InvalidDataException("EST header is truncated.");
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        if (count > 1_000_000 || 4UL + count * 6UL > (ulong)bytes.Length)
+            throw new InvalidDataException("EST entry table is truncated or invalid.");
+        var skeletons = new SortedSet<ushort>();
+        for (var index = 0; index < count; index++)
+            if (BinaryPrimitives.ReadUInt16LittleEndian(bytes[(4 + index * 4 + 2)..]) == race)
+                skeletons.Add(BinaryPrimitives.ReadUInt16LittleEndian(bytes[(4 + (int)count * 4 + index * 2)..]));
+        skeletons.Remove(0);
+        return [.. skeletons];
+    }
 }

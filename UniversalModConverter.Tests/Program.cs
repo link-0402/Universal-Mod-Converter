@@ -69,7 +69,7 @@ var tests = new (string Name, Action Run)[]
     ("TexTools-style equipment/accessory path retargeting", TestGearPaths),
     ("Hair material sharing and skin references", TestCharacterMaterialPaths),
     ("Plan fingerprint is deterministic", TestFingerprint),
-}.Concat(GearConversionTests.All).Concat(CustomizationRuleTests.All).Concat(AnimationTests.All).Concat(SkeletonMatchingTests.All).Concat(ModMergerTests.All).Concat(MeshPartTests.All).Concat(TextureFanOutTests.All).Concat(ChangedItemKeyTests.All).Concat(ConvertedOptionRunTests.All).Concat(FreeSetTests.All).Concat(GearLookTests.All).ToArray();
+}.Concat(GearConversionTests.All).Concat(CustomizationRuleTests.All).Concat(AnimationTests.All).Concat(SkeletonMatchingTests.All).Concat(ModMergerTests.All).Concat(MeshPartTests.All).Concat(TextureFanOutTests.All).Concat(ChangedItemKeyTests.All).Concat(ConvertedOptionRunTests.All).Concat(FreeSetTests.All).Concat(GearLookTests.All).Concat(HairRaceConversionTests.All).ToArray();
 
 var failures = 0;
 foreach (var test in tests)

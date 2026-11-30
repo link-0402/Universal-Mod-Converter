@@ -53,7 +53,8 @@ public sealed class ModConverterService
         var skeletons = gameData == null || framework == null
             ? null
             : new SkeletonHierarchyService(gameData, new HavokSkeletonHierarchyReader(framework), log);
-        _customizationPlanner = new CustomizationPlanner(gameData, log, skeletons);
+        _customizationPlanner = new CustomizationPlanner(gameData, log, skeletons,
+            framework == null ? null : new HavokHairSkeletons(framework));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
