@@ -390,9 +390,10 @@ public sealed partial class ConverterSession
     private IReadOnlyList<ushort> _retargetRaces = [];
 
     /// <summary>
-    /// The races a retarget can give the source's animation: those the game has a file to load
-    /// for, their own or a race's they borrow from, at one of the locations it writes at least
-    /// (see <see cref="RetargetLocations"/>). The planner writes each race's copy to that file.
+    /// The races a retarget can give the source's animation: those that load a file at their own
+    /// path, at one of the locations it writes at least (see <see cref="RetargetLocations"/>).
+    /// A race that borrows another race's file plays whatever that race's copy becomes, so it is
+    /// not listed; the plan names it among the races each new file covers.
     /// </summary>
     public IReadOnlyList<ushort> RetargetRaces(AnimationSource source)
     {
@@ -403,7 +404,10 @@ public sealed partial class ConverterSession
             _retargetRacesFor = source;
             _retargetRacesKey = key;
             _retargetRaces = GenderRaces.Playable
-                .Where(race => locations.Any(location => GameData.Animations.FileExists(LoadedPapPath(race, location))))
+                .Where(race => locations.Any(location =>
+                    LoadedPapPath(race, location) is var loaded &&
+                    loaded.StartsWith($"chara/human/c{race:D4}/", StringComparison.OrdinalIgnoreCase) &&
+                    GameData.Animations.FileExists(loaded)))
                 .ToList();
         }
         return _retargetRaces;
