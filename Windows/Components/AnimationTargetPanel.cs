@@ -581,7 +581,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         using (var table = ImRaii.Table("##RaceTable", columns, ImGuiTableFlags.SizingStretchSame))
         {
             if (!table.Success) return;
-            DrawSourceRace(sourceRace);
+            DrawSourceRace(source, sourceRace);
             foreach (var race in targets)
             {
                 var included = session.AnimationTargetRaces.Contains(race);
@@ -606,6 +606,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                     ImGui.SameLine();
                     Widgets.Badge("in mod", Theme.Warning);
                 }
+                DrawBorrowers(source, race);
             }
         }
         if (hidden.Count > 0)
@@ -620,7 +621,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     /// to the user: adding to this mod always keeps it, and converting in place moves it to the
     /// ticked races, unless the idle goes into slot groups, where it keeps a group of its own.
     /// </summary>
-    private void DrawSourceRace(ushort race)
+    private void DrawSourceRace(AnimationSource source, ushort race)
     {
         ImGui.TableNextColumn();
         using var id = ImRaii.PushId("source");
@@ -647,5 +648,22 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             _                             => $"{RaceNames.Describe(race)}, the race it is retargeted from. Ticked, the new mod holds " +
                                              "its animation too; untick it to leave it out.",
         });
+        DrawBorrowers(source, race);
+    }
+
+    /// <summary>
+    /// Under a race's entry, the races that borrow its file and are not listed themselves: they
+    /// play whatever that file holds.
+    /// </summary>
+    private void DrawBorrowers(AnimationSource source, ushort lender)
+    {
+        var borrowers = session.RetargetBorrowers(source, lender);
+        if (borrowers.Count == 0) return;
+        var indent = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X;
+        ImGui.Indent(indent);
+        Widgets.MutedWrapped($"Also plays for {string.Join(", ", borrowers.Select(ConverterSession.RaceLabel))}");
+        ImGui.Unindent(indent);
+        Widgets.Tooltip("These races have no file of their own for this animation and play this race's, so they get " +
+                        "whatever it holds.");
     }
 }

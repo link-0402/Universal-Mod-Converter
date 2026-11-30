@@ -403,14 +403,36 @@ public sealed partial class ConverterSession
         {
             _retargetRacesFor = source;
             _retargetRacesKey = key;
-            _retargetRaces = GenderRaces.Playable
-                .Where(race => locations.Any(location =>
-                    LoadedPapPath(race, location) is var loaded &&
-                    loaded.StartsWith($"chara/human/c{race:D4}/", StringComparison.OrdinalIgnoreCase) &&
-                    GameData.Animations.FileExists(loaded)))
-                .ToList();
+            var own = new List<ushort>();
+            var borrowers = new Dictionary<ushort, SortedSet<ushort>>();
+            foreach (var race in GenderRaces.Playable)
+            foreach (var location in locations)
+            {
+                var loaded = LoadedPapPath(race, location);
+                if (!GameData.Animations.FileExists(loaded) || !PapPath.TryParse(loaded, out var path)) continue;
+                if (path.Race == race)
+                {
+                    if (own.LastOrDefault() != race) own.Add(race);
+                }
+                else if (borrowers.TryGetValue(path.Race, out var set)) set.Add(race);
+                else borrowers[path.Race] = [race];
+            }
+            _retargetRaces = own;
+            _retargetBorrowers = borrowers.ToDictionary(p => p.Key, p => (IReadOnlyList<ushort>)[.. p.Value]);
         }
         return _retargetRaces;
+    }
+
+    private Dictionary<ushort, IReadOnlyList<ushort>> _retargetBorrowers = new();
+
+    /// <summary>
+    /// The races that play <paramref name="lender"/>'s file where a retarget writes, and so get its
+    /// copy: they borrow it, and are not listed themselves (see <see cref="RetargetRaces"/>).
+    /// </summary>
+    public IReadOnlyList<ushort> RetargetBorrowers(AnimationSource source, ushort lender)
+    {
+        RetargetRaces(source);
+        return _retargetBorrowers.TryGetValue(lender, out var races) ? races : [];
     }
 
     public void SetAnimationTargetRace(ushort race, bool included)
