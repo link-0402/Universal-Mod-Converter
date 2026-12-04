@@ -32,6 +32,7 @@ internal static class AnimationTests
         ("Slot groups give every race written its own options, only where the game has its file", IdleSlotGroupsRetargeted),
         ("Slot groups added to this mod take the original out of its option too", IdleSlotGroupsAdded),
         ("Slot groups hold the version of the idle chosen among several options", IdleSlotGroupsVersions),
+        ("An option chosen for one race stands for its group for the other races", IdleSlotGroupsVersionsPerRace),
         ("Slot groups count the idle's own slot while it stays there, as adding to the mod does", IdleSlotGroupsCountTheOwnSlot),
         ("Swapped files follow game-path layouts and reuse unchanged files", SwapLocalNames),
         ("A swap writes nothing for a race without the destination of its own", SwapSkipsRaceWithoutFile),
@@ -1697,6 +1698,37 @@ internal static class AnimationTests
         Assert.True(style.Containers.All(c => c.FileEntries().All(e => GamePath.Normalize(e.Key) != Loop3)), "the options no longer play it");
         Assert.Equal("b.pap", SlotOptions(plan.Result.Groups.Single(g => g.Name == "Standing idle (Midlander Male)"))["Standing idle 3"][Loop3]);
         Assert.True(plan.Files.Any(f => f.Operation == LocalFileOperation.Delete && f.Destination == "a.pap"), "the unused version is removed");
+    }
+
+    /// <summary>
+    /// A mod with an option per race in each of two groups has no option holding every race: the
+    /// option chosen stands for its group, so the other races take that group's version too.
+    /// </summary>
+    private static void IdleSlotGroupsVersionsPerRace()
+    {
+        using var mod = new TempDir();
+        var lala3 = Loop3.Replace("c0101", "c1101");
+        string Group(string name, string folder)
+            => $$$"""{"Name":"{{{name}}}","Type":"Multi","Options":[{"Name":"Hyur","Files":{"{{{Loop3}}}":"{{{folder}}}\\hyur.pap"} },{"Name":"Lalafell","Files":{"{{{lala3}}}":"{{{folder}}}\\lala.pap"} } ] }""";
+        Definition(mod, """{"Files":{}}""", $"[{Group("Idle on", "on")},{Group("No IVCS", "plain")}]");
+        mod.File("on/hyur.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+        mod.File("on/lala.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1101));
+        mod.File("plain/hyur.pap", BuildPap([("cbem_pose03_1lp", 0)], havokSize: 24));
+        mod.File("plain/lala.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1101, havokSize: 24));
+        var game = Game();
+        game.Files[lala3] = BuildPap([("cbem_pose03_1lp", 0)], model: 1101);
+        game.Files[Loop5.Replace("c0101", "c1101")] = BuildPap([("cbem_pose05_1lp", 0)], model: 1101);
+        var request = SlotGroupRequest(ConversionOutputMode.InPlace) with { SourceContainer = new ContainerAddress(0, 0) };
+
+        var plan = Planner(game).Plan(mod.Path, request);
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(plan.Diagnostics.Any(d => d.Code == "versions_left_out" && d.Message.Contains("'No IVCS / Lalafell'")),
+            "the other group's version is named as left out");
+        var held = plan.Result.Groups.Where(g => g.Name.StartsWith("Standing idle (", StringComparison.Ordinal))
+            .SelectMany(g => SlotOptions(g)["Standing idle 3"])
+            .ToDictionary(e => e.Key, e => e.Value);
+        Assert.Equal(@"on\hyur.pap", held[Loop3]);
+        Assert.Equal(@"on\lala.pap", held[lala3]);
     }
 
     private static void SwapSkipsRaceWithoutFile()

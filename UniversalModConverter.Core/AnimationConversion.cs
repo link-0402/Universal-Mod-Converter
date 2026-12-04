@@ -177,7 +177,8 @@ public sealed record AnimationConversionRequest(
     /// An expression attached where the animation is, added to this mod (see
     /// <see cref="ExpressionAtSource"/>): where several containers of the mod hold their own
     /// version of the animation, the one its option group uses. One group can hold only one
-    /// version per location.
+    /// version per location. A location this container does not fill takes the version of its
+    /// group (see <see cref="AnimationConversionPlanner"/>'s OneSourcePerPath).
     /// </summary>
     public ContainerAddress? SourceContainer { get; init; }
 
@@ -754,13 +755,19 @@ public sealed class AnimationConversionPlanner(
         /// One provider per game path, for an option group, whose options hold one file per game
         /// path. Where the mod fills a location with a different file in each of several
         /// containers, the chosen container's version is used; without a choice the plan asks for one.
+        /// A location the chosen container does not fill takes the version of its group: a mod
+        /// that has an option per race in each of several groups has no option holding every
+        /// race, so the option chosen stands for its group.
         /// </summary>
         private List<Provider> OneSourcePerPath(List<Provider> providers)
         {
+            static bool OneFile(IEnumerable<Provider> candidates)
+                => candidates.Select(p => GamePath.NormalizeLocal(p.Local)).Distinct(StringComparer.Ordinal).Count() == 1;
+
             var sources = new List<Provider>();
             foreach (var same in providers.GroupBy(p => p.Path.GamePath))
             {
-                if (same.Select(p => GamePath.NormalizeLocal(p.Local)).Distinct(StringComparer.Ordinal).Count() == 1)
+                if (OneFile(same))
                 {
                     sources.Add(same.First());
                     continue;
@@ -768,6 +775,12 @@ public sealed class AnimationConversionPlanner(
                 if (same.FirstOrDefault(p => p.Container.Address == _request.SourceContainer) is { } chosen)
                 {
                     sources.Add(chosen);
+                    continue;
+                }
+                var inGroup = same.Where(p => !p.Container.Address.IsDefault && p.Container.Address.Group == _request.SourceContainer?.Group).ToList();
+                if (OneFile(inGroup))
+                {
+                    sources.Add(inGroup[0]);
                     continue;
                 }
                 Block("several_sources", $"{string.Join(", ", same.Select(p => $"'{p.Container.Label}'").Distinct())} each have " +
