@@ -1,0 +1,76 @@
+namespace UniversalModConverter.Core;
+
+/// <summary>
+/// Plain swaps of one animation to different places, planned together in a run: rather than
+/// overlapping (both convert the same animation), they become one swap whose destinations are
+/// the options of a single-select group per race (see
+/// <see cref="AnimationConversionRequest.SlotGroupName"/>), so the player picks which one plays it.
+/// </summary>
+public static class AnimationSwapChoices
+{
+    /// <summary>
+    /// Whether a request can join such a group: a body animation swapped to one other place,
+    /// neither kept converted where it is nor already in slot groups. A face can only move, to one
+    /// place, so it never joins.
+    /// </summary>
+    public static bool CanJoin(AnimationConversionRequest? request)
+        => request is { Operation: AnimationOperation.Swap, SlotGroupName: null, StaysAtSource: false } &&
+           !request.Variants.IsDefault && request.Variants.Length == 1 &&
+           !AnimationConversionRequest.IsOwnSlot(request.Variants[0]) &&
+           !request.SourceLocations.IsDefaultOrEmpty &&
+           !request.SourceLocations.Any(location => location.StartsWith('f'));
+
+    /// <summary>
+    /// Whether two joinable requests convert the same animation the same way, but for where it
+    /// goes. A version chosen for one (see <see cref="AnimationConversionRequest.SourceContainer"/>)
+    /// serves the other when it has none.
+    /// </summary>
+    public static bool SameConversion(AnimationConversionRequest a, AnimationConversionRequest b)
+        => a.SourceLocations.Order(StringComparer.Ordinal).SequenceEqual(b.SourceLocations.Order(StringComparer.Ordinal)) &&
+           a.Mode == b.Mode && a.KeepOriginal == b.KeepOriginal && Equals(a.Expression, b.Expression) &&
+           a.SourceRace == b.SourceRace && a.IncludeSourceRace == b.IncludeSourceRace &&
+           Races(a).SequenceEqual(Races(b)) &&
+           (a.SourceContainer == null || b.SourceContainer == null || a.SourceContainer == b.SourceContainer);
+
+    private static IEnumerable<ushort> Races(AnimationConversionRequest request)
+        => request.TargetRaces.IsDefault ? [] : request.TargetRaces.Distinct().Order();
+
+    /// <summary>
+    /// The requests of a run in groups, each listed by position: those that go into one choice
+    /// together, and every other on its own. Groups keep the run's order, by their first member.
+    /// <paramref name="requests"/> are taken as planned in <paramref name="mode"/>; null stands for
+    /// a conversion that is no animation.
+    /// </summary>
+    public static List<List<int>> Group(IReadOnlyList<AnimationConversionRequest?> requests, ConversionOutputMode mode)
+    {
+        var planned = requests.Select(r => r?.ForMode(mode)).ToList();
+        var groups = new List<List<int>>();
+        for (var i = 0; i < planned.Count; i++)
+        {
+            var group = CanJoin(planned[i])
+                ? groups.FirstOrDefault(g => CanJoin(planned[g[0]]) && g.All(j => SameConversion(planned[i]!, planned[j]!)))
+                : null;
+            if (group != null) group.Add(i);
+            else groups.Add([i]);
+        }
+        return groups;
+    }
+
+    /// <summary>
+    /// One swap to every destination of <paramref name="requests"/> (a group from <see cref="Group"/>),
+    /// in their order, each the option of a group per race named after <paramref name="groupName"/>.
+    /// </summary>
+    public static AnimationConversionRequest Combine(IReadOnlyList<AnimationConversionRequest> requests,
+        ConversionOutputMode mode, string groupName)
+    {
+        var first = requests[0].ForMode(mode);
+        return first with
+        {
+            Variants        = [.. requests.Select(r => r.Variants[0])],
+            SlotGroupName   = groupName,
+            ChoosesEmote    = true,
+            SourceContainer = requests.Select(r => r.SourceContainer).FirstOrDefault(c => c != null),
+            Description     = string.Join(" + ", requests.Select(r => r.Description)),
+        };
+    }
+}

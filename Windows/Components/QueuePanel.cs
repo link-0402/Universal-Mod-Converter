@@ -77,8 +77,17 @@ internal sealed class QueuePanel(ConverterSession session)
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 // Left out for overlapping another conversion, or for a problem of its own.
                 Widgets.Badge(entry.Diagnostics.Any(d => d.Code == "queue_conflict") ? "Overlaps another" : "Left out", Theme.Danger);
-                if (entry.Diagnostics.FirstOrDefault(d => d.IsBlocker) is { } blocker)
-                    Widgets.Tooltip(blocker.Message);
+                if ((entry.Diagnostics.FirstOrDefault(d => d.IsBlocker) ?? entry.Diagnostics.FirstOrDefault()) is { } reason)
+                    Widgets.Tooltip(reason.Message);
+            }
+            else if (session.SwapChoiceGroup(entry) is { Count: > 1 } group)
+            {
+                ImGui.SameLine();
+                ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
+                Widgets.Badge("Emote choice", Theme.Accent);
+                Widgets.Tooltip($"{entry.Source.Name} goes to {string.Join(", ", group.Select(e => e.Task.AnimationRequest!.Variants[0].Label))} as the options of " +
+                                "a single-select option group per race, so one of them plays it at a time. Each group starts " +
+                                "on \"-\"; choose one in Penumbra.");
             }
 
             if (session.NeedsSourceChoice(entry))
@@ -119,7 +128,7 @@ internal sealed class QueuePanel(ConverterSession session)
                     if (ImGui.Selectable(provider.Label)) session.ChooseQueueEntrySource(entry.Id, provider);
                 }
         }
-        Widgets.Tooltip("Several options of this mod have their own version of this animation, and the expression's " +
+        Widgets.Tooltip("Several options of this mod have their own version of this animation, and the new " +
                         "option group can hold only one of them. Choose the one to use; the options themselves stay " +
                         "as they are.");
     }

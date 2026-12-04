@@ -137,6 +137,13 @@ public sealed record AnimationConversionRequest(
     /// </summary>
     public string? SlotGroupName { get; init; }
 
+    /// <summary>
+    /// Slot groups whose options are emotes rather than idle slots: plain swaps of one animation to
+    /// several emotes, planned together (see <see cref="AnimationSwapChoices"/>). Only their
+    /// description says so.
+    /// </summary>
+    public bool ChoosesEmote { get; init; }
+
     /// <summary>Swap: keep the animation where it is, as it is, instead of moving it away.</summary>
     public bool KeepOriginal { get; init; }
 
@@ -685,7 +692,10 @@ public sealed class AnimationConversionPlanner(
                 }
                 if (options.Count == 1) continue;
                 _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
-                    $"Choose the slot {RaceNames.Name(race)} plays this animation in; \"-\" picks none. Created by Universal Mod Converter.",
+                    (_request.ChoosesEmote
+                        ? $"Choose the emote {RaceNames.Name(race)} plays this animation as"
+                        : $"Choose the slot {RaceNames.Name(race)} plays this animation in") +
+                    "; \"-\" picks none. Created by Universal Mod Converter.",
                     priority, "Single", 0, options));
             }
         }

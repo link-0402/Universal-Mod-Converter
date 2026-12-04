@@ -89,9 +89,32 @@ public sealed partial class ConverterSession
     /// in more than one slot (slot groups), while several options have their own version of it.
     /// </summary>
     public bool NeedsSourceChoice(QueuedConversion entry)
-        => entry.SourceChoices.Length > 1 && entry.Task.AnimationRequest is { SourceContainer: null } request &&
-           (EffectiveOutputMode == ConversionOutputMode.AddToMod && request.ExpressionAtSource ||
-            request.ForMode(PlanOutputMode).InSlotGroups);
+    {
+        if (entry.SourceChoices.Length <= 1 || entry.Task.AnimationRequest is not { SourceContainer: null } request) return false;
+        if (EffectiveOutputMode == ConversionOutputMode.AddToMod && request.ExpressionAtSource ||
+            request.ForMode(PlanOutputMode).InSlotGroups)
+            return true;
+        // Swaps to several emotes become slot groups too; a version chosen on one row serves them all.
+        var group = SwapChoiceGroup(entry);
+        return group.Count > 1 && group.All(e => e.Task.AnimationRequest!.SourceContainer == null);
+    }
+
+    /// <summary>
+    /// The ticked entries planned together with <paramref name="entry"/>, itself included: swaps of
+    /// one animation to different emotes, which become one choice (see
+    /// <see cref="AnimationSwapChoices"/>). Just the entry when it goes alone.
+    /// </summary>
+    public IReadOnlyList<QueuedConversion> SwapChoiceGroup(QueuedConversion entry)
+        => entry.Enabled && ModConverterService.SwapChoiceGroups([.. RunEntries], PlanOutputMode)
+               .FirstOrDefault(g => g.Contains(entry)) is { } group
+            ? group
+            : [entry];
+
+    /// <summary>The request a group of <see cref="SwapChoiceGroup"/> is planned as: its entries' combined, or the one's own.</summary>
+    private AnimationConversionRequest? RunRequest(IReadOnlyList<QueuedConversion> group)
+        => group.Count > 1
+            ? AnimationSwapChoices.Combine([.. group.Select(e => e.Task.AnimationRequest!)], PlanOutputMode, group[0].Source.Name)
+            : group[0].Task.AnimationRequest;
 
     /// <summary>Chooses the version a queued expression's option group uses; see <see cref="NeedsSourceChoice"/>.</summary>
     public void ChooseQueueEntrySource(Guid id, AnimationProvider provider)
@@ -124,9 +147,10 @@ public sealed partial class ConverterSession
             Target        = TargetSide(source),
             Task          = task,
             // The output mode may still change to one that puts the expression, or the idle's slots,
-            // into an option group.
+            // into an option group, and a swap to an emote may meet one to another emote.
             SourceChoices = source.Animation is { HasVariants: true } animation &&
-                            (ExpressionAtSource(animation) || TargetsSlots(animation))
+                            (ExpressionAtSource(animation) || TargetsSlots(animation) ||
+                             AnimationSwapChoices.CanJoin(task.AnimationRequest))
                 ? animation.Providers
                 : [],
         });

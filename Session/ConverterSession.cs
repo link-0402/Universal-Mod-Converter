@@ -842,7 +842,8 @@ public sealed partial class ConverterSession
     /// </summary>
     public PlanContents OutputContents
         => _queue.Count > 0
-            ? RunEntries.Aggregate(PlanContents.None, (all, e) => all | ContentsOf(e.Kind, e.Task.AnimationRequest))
+            ? ModConverterService.SwapChoiceGroups([.. RunEntries], PlanOutputMode)
+                .Aggregate(PlanContents.None, (all, g) => all | ContentsOf(g[0].Kind, RunRequest(g)))
             : Source is { } source
                 ? source.Animation is { } animation ? SelectionContents(animation) : ContentsOf(source.Kind, null)
                 : PlanContents.None;

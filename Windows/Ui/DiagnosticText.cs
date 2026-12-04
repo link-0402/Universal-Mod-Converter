@@ -32,6 +32,7 @@ internal static class DiagnosticText
 
         // Animations: option groups
         ["several_sources"]        = "Choose which version",
+        ["swap_choice_group"]      = "One emote choice",
 
         // Animations: retargeting
         ["authored_race"]          = "Built for another race",

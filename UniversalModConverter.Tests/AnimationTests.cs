@@ -42,6 +42,7 @@ internal static class AnimationTests
         ("Idles and looped emotes pair by role: loop to loop, start to start", LoopRolesPair),
         ("An idle goes to a looped emote, its start left out where the emote has none", IdleToLoopedEmote),
         ("A looped emote goes into slot groups and keeps its own place as the output mode says", LoopedEmoteToSlotGroups),
+        ("Swaps of one animation to several emotes become one choice per race", SwapsToSeveralEmotesBecomeAChoice),
         ("A standing idle goes into chair sitting slots and keeps its own place as the output mode says", IdleToOtherFamily),
         ("A facial expression swaps to another, with its timeline in every option", FaceSwap),
         ("Attaching an expression names the face in the body's timeline", ExpressionAttach),
@@ -1036,6 +1037,59 @@ internal static class AnimationTests
                 GamePath.NormalizeLocal(f.Destination) == local).Content!).Entries.Single().Name;
             Assert.Equal("cbem_pose05_1lp", Played(options["Standing idle 5"][Loop5]));
             Assert.Equal("cbem_pose03_1st", Played(options["Standing idle 3"][Start3]));
+            Assert.Equal(mode == ConversionOutputMode.AddToMod ? new[] { BoxLoop, BoxStart } : [], Keys(plan));
+        }
+    }
+
+    /// <summary>
+    /// Plain swaps of one animation to different emotes, planned together, become one swap whose
+    /// destinations are the options of a group per race; anything else about them that differs,
+    /// another kind of conversion, slot groups or a face keeps them apart.
+    /// </summary>
+    private static void SwapsToSeveralEmotesBecomeAChoice()
+    {
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop), BodyLocation(BoxStart)];
+        AnimationConversionRequest Swap(string label, string loop, string start)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+            };
+        var toThree = Swap("/Three", Loop3, Start3);
+        var toFive = Swap("/Five", Loop5, Start5);
+        var face = new AnimationConversionRequest(["f0002/nonresident/smile"], AnimationOperation.Swap, ConversionOutputMode.InPlace, "face")
+        {
+            Variants = [new AnimationSwapVariant("/Grin", ImmutableDictionary<string, string>.Empty.Add("f0002/nonresident/smile", "f0002/nonresident/grin"))],
+        };
+        var retarget = new AnimationConversionRequest(sources, AnimationOperation.Retarget, ConversionOutputMode.InPlace, "retarget");
+        string Groups(params AnimationConversionRequest?[] requests)
+            => string.Join(" ", AnimationSwapChoices.Group(requests, ConversionOutputMode.InPlace).Select(g => string.Join(",", g)));
+
+        Assert.Equal("0,2 1", Groups(toThree, null, toFive));
+        Assert.Equal("0 1", Groups(toThree, toFive with { Expression = new ExpressionDonor("/Smile", "smile") }));
+        Assert.Equal("0 1", Groups(toThree, toFive with { TargetRaces = [201] }));
+        Assert.Equal("0 1", Groups(toThree, toFive with { SlotGroupName = "Standing idle" }));
+        Assert.Equal("0 1", Groups(toThree, retarget));
+        Assert.Equal("0 1", Groups(face, face with { Description = "face 2" }));
+        Assert.Equal("0,1", Groups(toThree, toFive with { SourceContainer = new ContainerAddress(0, 1) }));
+        Assert.Equal("0 1", Groups(toThree with { SourceContainer = new ContainerAddress(0, 2) }, toFive with { SourceContainer = new ContainerAddress(0, 1) }));
+
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{BoxLoop}}}":"anim\\loop.pap","{{{BoxStart}}}":"anim\\start.pap"}}""");
+        mod.File("anim/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        mod.File("anim/start.pap", BuildPap([("cbem_loop_emot14_1st", 0)]));
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
+            Assert.True(request.InSlotGroups, "two emotes make a choice");
+            var plan = Planner(BoxGame()).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            var group = plan.Result.Groups.Single();
+            Assert.Equal("Single", Json.GetString(group.Node["Type"]));
+            Assert.True(Json.GetString(group.Node["Name"])!.StartsWith("/Box ("), Json.GetString(group.Node["Name"]) ?? "no name");
+            Assert.True(Json.GetString(group.Node["Description"])!.StartsWith("Choose the emote "), Json.GetString(group.Node["Description"]) ?? "");
+            var options = SlotOptions(group);
+            Assert.Equal(new[] { "-", "/Three", "/Five" }, options.Keys.ToArray());
+            Assert.Equal(new[] { Loop5, Start5 }.Order().ToArray(), options["/Five"].Keys.Order().ToArray());
             Assert.Equal(mode == ConversionOutputMode.AddToMod ? new[] { BoxLoop, BoxStart } : [], Keys(plan));
         }
     }

@@ -175,14 +175,37 @@ public sealed class ModConverterService
         {
             entry.ResetPlan();
             if (!entry.Enabled) continue;
-
             entry.Task.OutputMode = task.OutputMode;
             entry.Task.KeepsWholeMod = task.KeepsWholeMod;
             entry.Task.UsesConvertedOption = task.UsesConvertedOption;
             entry.Task.ModDirectory = task.ModDirectory;
+        }
+
+        // Swaps of one animation to different emotes go into one choice instead of overlapping.
+        // The first of them carries the plan; the others share its outcome.
+        var enabled = task.Entries.Where(e => e.Enabled).ToList();
+        foreach (var members in SwapChoiceGroups(enabled, task.PlanMode))
+        {
+            var entry = members[0];
             MergedPlanEntry merged;
             GearConversionRequest? gear = null;
-            if (entry.Kind == AssetKind.Animation)
+            if (members.Count > 1)
+            {
+                var request = AnimationSwapChoices.Combine([.. members.Select(m => m.Task.AnimationRequest!)], task.PlanMode,
+                    entry.Source.Name);
+                merged = merger.Add(request.Description, members.SelectMany(AnimationRoots).Distinct(StringComparer.OrdinalIgnoreCase),
+                    ctx => new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter).Plan(ctx, request));
+                if (!merged.Rejected)
+                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group",
+                        $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: the animation goes " +
+                        $"to {string.Join(", ", request.Variants.Select(v => v.Label))} as the options of a single-select group " +
+                        "per race, so one of them plays it at a time. Each group starts on \"-\"; choose one in Penumbra.", false));
+                else
+                    foreach (var other in members.Skip(1))
+                        other.Diagnostics.Add(new PlanDiagnostic("swap_choice_group",
+                            $"Planned together with '{entry.Description}', which cannot be converted.", false));
+            }
+            else if (entry.Kind == AssetKind.Animation)
                 merged = merger.Add(entry.Description, AnimationRoots(entry),
                     ctx => new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter)
                         .Plan(ctx, ForMode(entry.Task.AnimationRequest
@@ -197,6 +220,7 @@ public sealed class ModConverterService
             entry.Plan = merged.Plan;
             entry.Rejected = merged.Rejected;
             entry.Diagnostics.AddRange(merged.Diagnostics);
+            foreach (var other in members.Skip(1)) other.Rejected = merged.Rejected;
             // The Mesh groups tab treats a run's conversions like single ones, so they say the same.
             if (gear != null && !merged.Rejected && CrossSlotDiagnostic(gear) is { } note) entry.Diagnostics.Add(note);
         }
@@ -380,6 +404,15 @@ public sealed class ModConverterService
     /// </summary>
     private static AnimationConversionRequest ForMode(AnimationConversionRequest request, ConversionOutputMode mode)
         => request.ForMode(mode);
+
+    /// <summary>
+    /// The enabled entries of a run in planning order, swaps of one animation to different emotes
+    /// together (see <see cref="AnimationSwapChoices"/>), every other entry on its own.
+    /// </summary>
+    internal static List<List<QueuedConversion>> SwapChoiceGroups(IReadOnlyList<QueuedConversion> entries, ConversionOutputMode mode)
+        => AnimationSwapChoices.Group([.. entries.Select(e => e.Kind == AssetKind.Animation ? e.Task.AnimationRequest : null)], mode)
+            .Select(group => group.Select(i => entries[i]).ToList())
+            .ToList();
 
     /// <summary>What a queued animation conversion claims: the animations it reads and writes.</summary>
     private static IEnumerable<string> AnimationRoots(QueuedConversion entry)
