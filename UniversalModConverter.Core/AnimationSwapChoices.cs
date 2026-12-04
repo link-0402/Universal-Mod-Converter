@@ -37,7 +37,8 @@ public static class AnimationSwapChoices
 
     /// <summary>
     /// The requests of a run in groups, each listed by position: those that go into one choice
-    /// together, and every other on its own. Groups keep the run's order, by their first member.
+    /// together, and every other on its own. Two going to the same place would be two options of
+    /// one name, so they stay apart. Groups keep the run's order, by their first member.
     /// <paramref name="requests"/> are taken as planned in <paramref name="mode"/>; null stands for
     /// a conversion that is no animation.
     /// </summary>
@@ -48,7 +49,8 @@ public static class AnimationSwapChoices
         for (var i = 0; i < planned.Count; i++)
         {
             var group = CanJoin(planned[i])
-                ? groups.FirstOrDefault(g => CanJoin(planned[g[0]]) && g.All(j => SameConversion(planned[i]!, planned[j]!)))
+                ? groups.FirstOrDefault(g => CanJoin(planned[g[0]]) && g.All(j => SameConversion(planned[i]!, planned[j]!) &&
+                      planned[i]!.Variants[0].Label != planned[j]!.Variants[0].Label))
                 : null;
             if (group != null) group.Add(i);
             else groups.Add([i]);

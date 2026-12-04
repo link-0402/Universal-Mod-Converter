@@ -1065,6 +1065,7 @@ internal static class AnimationTests
             => string.Join(" ", AnimationSwapChoices.Group(requests, ConversionOutputMode.InPlace).Select(g => string.Join(",", g)));
 
         Assert.Equal("0,2 1", Groups(toThree, null, toFive));
+        Assert.Equal("0,2 1", Groups(toThree, toThree with { Description = "again" }, toFive));
         Assert.Equal("0 1", Groups(toThree, toFive with { Expression = new ExpressionDonor("/Smile", "smile") }));
         Assert.Equal("0 1", Groups(toThree, toFive with { TargetRaces = [201] }));
         Assert.Equal("0 1", Groups(toThree, toFive with { SlotGroupName = "Standing idle" }));
