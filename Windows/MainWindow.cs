@@ -21,7 +21,7 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
 {
     private const float MinBrowserWidth = 160f;
     private const float MaxBrowserWidth = 520f;
-    private const string KofiUrl = "https://ko-fi.com/luci_xiv";
+    private const string SupportUrl = "https://buymeacoffee.com/luci_xiv";
     private const string DiscordUrl = "https://discord.gg/w5vzsPXsE7";
 
     private readonly Plugin           _plugin;
@@ -67,7 +67,7 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
 
-        HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Heart, "♥ Support me on Ko-fi", () => OpenPage(KofiUrl, "Ko-fi")));
+        HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Heart, "♥ Buy me a coffee", () => OpenPage(SupportUrl, "Buy Me a Coffee")));
         HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Comments, "Join the Discord", () => OpenPage(DiscordUrl, "Discord")));
         HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Cog, "Settings", plugin.ToggleConfigUi));
     }
