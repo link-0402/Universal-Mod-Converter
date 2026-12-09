@@ -381,6 +381,15 @@ public sealed class AnimationConversionPlanner(
         /// <summary>Version groups: the mod's own keys, per container, that went into at least one group.</summary>
         private readonly HashSet<(ContainerAddress Container, string Key)> _placedVersions = [];
 
+        /// <summary>Game paths some container of the result mapped before the swap: a follower leaves them alone.</summary>
+        private HashSet<string> _mapped = new(StringComparer.Ordinal);
+
+        /// <summary>Changes only followers account for: their placements, and groups that hold nothing else.</summary>
+        private int _followerChanges;
+
+        /// <summary>Placements for a provider's own race, which make a group more than its followers.</summary>
+        private int _ownPlacements;
+
         private PapLoadTable? _loadTable;
         private bool _loadTableRead;
 
@@ -545,6 +554,7 @@ public sealed class AnimationConversionPlanner(
             }
 
             var planned = _plan.Changes.Count;
+            _mapped = Result.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.Normalize(e.Key)).ToHashSet(StringComparer.Ordinal);
             if (_request.EveryVersion) PlanVersionGroups(sources);
             else if (InSlotGroups) PlanSlotGroups(sources);
             else
@@ -554,8 +564,9 @@ public sealed class AnimationConversionPlanner(
             }
             // Every destination may lack a game animation of its own to convert to (a race with no
             // file for the slot): the mod's animation would then go with nothing to take its place.
+            // Races that only followed a file there (see FollowerDestinations) do not count.
             var removes = !Keeps || targets.Count > 0 && !SourceRaceStays;
-            if (removes && _plan.Changes.Count == planned && _lentFiles.Count == 0 && !_plan.HasBlockers)
+            if (removes && _plan.Changes.Count - _followerChanges == planned && _lentFiles.Count == 0 && !_plan.HasBlockers)
             {
                 Block("nothing_written", "Nothing would be written for the chosen destinations, yet the mod's own animation would " +
                                          "be removed. Choose a destination or race the game has an animation for, or keep the original.");
@@ -598,7 +609,12 @@ public sealed class AnimationConversionPlanner(
             if (files != null && GamePath.FindKey(files, provider.Key) is { } key) files.Remove(key);
         }
 
-        /// <summary>Places the animation at one destination, renamed for it, in the containers it comes from.</summary>
+        /// <summary>
+        /// Places the animation at one destination, renamed for it, in the containers it comes from.
+        /// The races that played a file at the source go along to the file each plays at the
+        /// destination (see <see cref="FollowerDestinations"/>), after every race's own placement,
+        /// which they never replace, nor a file the mod already has there.
+        /// </summary>
         private void PlanDestination(AnimationSwapVariant variant, List<Provider> sources)
         {
             _destinationLabel = variant.Label;
@@ -623,19 +639,115 @@ public sealed class AnimationConversionPlanner(
                 if (!GameHas(destination, variant.Label, provider, _request.Mode.IsNewMod() ? "is left out there."
                         : Keeps ? "stays where it is." : "is removed from the mod with the rest.")) continue;
                 if (CopyPath(provider, own) == null) continue;
-                if (SwapContent(provider, destination) is not { } local) continue;
-                // Two target races may load the same file.
-                if (provider.RetargetedFrom != null && !_targetFiles.Add((provider.Container.Address, destination.GamePath))) continue;
-
-                var container = Result.GetContainer(provider.Container.Address);
-                var files = container.GetOrCreateFiles();
-                if (GamePath.FindKey(files, destination.GamePath) != null && !_sources.Contains(destination.Location))
-                    Warn("destination_replaced", $"{container.Label}: the mod's own {destination.GamePath} is replaced.");
-                if (GamePath.FindKey(files, destination.GamePath) is { } stale) Replace(files, stale);
-                files[destination.GamePath] = GamePath.ToLocal(local);
-                _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Game path" : "Retarget", container.Label,
-                    GamePath.Normalize(provider.Key), destination.GamePath));
+                PlaceSwapped(provider, destination);
             }
+
+            // Then the races that followed a file at the source, in race order: the first file to
+            // reach a destination keeps it.
+            var followed = new Dictionary<(ContainerAddress Container, string GamePath), Provider>();
+            foreach (var (provider, own) in placements.OrderBy(p => p.Provider.Path.Race))
+            foreach (var (destination, races) in FollowerDestinations(provider, own))
+            {
+                var place = (provider.Container.Address, destination.GamePath);
+                if (followed.TryGetValue(place, out var first))
+                {
+                    if (first != provider)
+                        Warn("shared_follower", $"{provider.Container.Label}: races that played this mod's {RaceNames.Name(first.Path.Race)} " +
+                                                $"{first.Path.Key} and races that played its {RaceNames.Name(provider.Path.Race)} {provider.Path.Key} " +
+                                                $"both play the {RaceNames.Name(destination.Race)} file for {destination.Key}, which gets the " +
+                                                $"{RaceNames.Name(first.Path.Race)} one.");
+                    continue;
+                }
+                // A race's own placement, or a file the mod already has there, stays.
+                if (KeepsModsOwn(provider, destination, races) ||
+                    Result.GetContainer(provider.Container.Address).Files is { } files && GamePath.FindKey(files, destination.GamePath) != null) continue;
+                if (!PlaceSwapped(provider, destination, follower: true)) continue;
+                followed[place] = provider;
+                NoteFollowers(provider, destination, races);
+            }
+        }
+
+        /// <summary>
+        /// Whether some container of the mod already had a file at a follower's
+        /// <paramref name="destination"/> before the swap: it stays, whatever option would outrank it, which is said.
+        /// </summary>
+        private bool KeepsModsOwn(Provider provider, PapPath destination, List<ushort> races)
+        {
+            if (!_mapped.Contains(destination.GamePath)) return false;
+            NoteFollowed($"{string.Join(", ", races.Select(RaceNames.Name))} played the {RaceNames.Name(provider.Path.Race)} file for " +
+                         $"{provider.Path.Key} and play the {RaceNames.Name(destination.Race)} file for {destination.Key}, where the mod " +
+                         "has its own file, which stays.");
+            return true;
+        }
+
+        /// <summary>Maps <paramref name="destination"/> to the provider's file, renamed for it, in the provider's container.</summary>
+        private bool PlaceSwapped(Provider provider, PapPath destination, bool follower = false)
+        {
+            if (SwapContent(provider, destination, follower: follower) is not { } local) return false;
+            // Two target races may load the same file.
+            if (provider.RetargetedFrom != null && !_targetFiles.Add((provider.Container.Address, destination.GamePath))) return false;
+            if (follower) _followerChanges++;
+
+            var container = Result.GetContainer(provider.Container.Address);
+            var files = container.GetOrCreateFiles();
+            if (GamePath.FindKey(files, destination.GamePath) != null && !_sources.Contains(destination.Location))
+                Warn("destination_replaced", $"{container.Label}: the mod's own {destination.GamePath} is replaced.");
+            if (GamePath.FindKey(files, destination.GamePath) is { } stale) Replace(files, stale);
+            files[destination.GamePath] = GamePath.ToLocal(local);
+            _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Game path" : "Retarget", container.Label,
+                GamePath.Normalize(provider.Key), destination.GamePath));
+            return true;
+        }
+
+        /// <summary>
+        /// Where the races that played <paramref name="provider"/>'s file at the source, besides its own
+        /// race, play <paramref name="own"/>'s location (the provider's own request there), each with
+        /// the races that play it. At the source the load table sends many races to one race's file;
+        /// at the destination it may send them to several, and each gets the animation. Left out: the
+        /// file the provider's own race plays, a file the game does not have, and one in another
+        /// folder (see <see cref="IsMoved"/>). A target race of a retarget and a face have none.
+        /// </summary>
+        private List<(PapPath Destination, List<ushort> Races)> FollowerDestinations(Provider provider, PapPath own)
+        {
+            var found = new List<(PapPath Destination, List<ushort> Races)>();
+            if (provider.RetargetedFrom != null || provider.Path.IsFacial || LoadTable == null) return found;
+            var direct = Loaded(own).GamePath;
+            foreach (var race in GenderRaces.Playable)
+            {
+                if (race == provider.Path.Race || Loaded(provider.Path.WithRace(race)).GamePath != provider.Path.GamePath) continue;
+                var request = own.WithRace(race);
+                var destination = Loaded(request);
+                if (destination.GamePath == direct || Game(destination.GamePath) == null) continue;
+                if (found.FindIndex(f => f.Destination.GamePath == destination.GamePath) is var index and >= 0)
+                {
+                    found[index].Races.Add(race);
+                    continue;
+                }
+                if (IsMoved(request, destination)) continue;
+                found.Add((destination, [race]));
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Says which races followed <paramref name="provider"/>'s file to <paramref name="destination"/>,
+        /// and which races play that file without having played the provider's: they get it too.
+        /// </summary>
+        private void NoteFollowers(Provider provider, PapPath destination, List<ushort> races)
+        {
+            string Names(IEnumerable<ushort> list) => string.Join(", ", list.OrderBy(r => r != destination.Race).ThenBy(r => r).Select(RaceNames.Name));
+            NoteFollowed($"{Names(races)} played the {RaceNames.Name(provider.Path.Race)} file for {provider.Path.Key}, " +
+                         $"so it also goes to the {RaceNames.Name(destination.Race)} file for {destination.Key}.");
+            var others = GenderRaces.Playable.Where(r => r != provider.Path.Race && !races.Contains(r) &&
+                                                         Loaded(destination.WithRace(r)).GamePath == destination.GamePath).ToList();
+            if (others.Count > 0)
+                NoteFollowed($"{Names(others)} play the {RaceNames.Name(destination.Race)} file for {destination.Key} as well, though they " +
+                             $"did not play the {RaceNames.Name(provider.Path.Race)} file for {provider.Path.Key}, so they get this animation there too.");
+        }
+
+        private void NoteFollowed(string message)
+        {
+            if (_borrowNotes.Add(message)) Note("followed_file", message);
         }
 
         /// <summary>
@@ -669,16 +781,19 @@ public sealed class AnimationConversionPlanner(
             var priority = ModGroupBuilder.TopPriority(Result) + 1;
             var groupRaces = chosen.Select(p => p.Path.Race).ToHashSet();
             var borrowedBy = new Dictionary<string, ushort>(StringComparer.Ordinal);
+            var directs = DirectDestinations(chosen);
             foreach (var race in chosen.Select(p => p.Path.Race).Distinct().Order())
             {
                 var name = ModGroupBuilder.UniqueName(Result, $"{_request.SlotGroupName} ({RaceNames.Name(race)})");
                 var options = new JsonArray { ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()) };
+                var ownBefore = _ownPlacements;
                 foreach (var variant in Variants)
                 {
                     _destinationLabel = variant.Label;
                     var files = new JsonObject();
                     foreach (var provider in chosen.Where(p => p.Path.Race == race))
-                        PlaceInOption(provider, variant, race, groupRaces, borrowedBy, files, $"{name} / {variant.Label}", skipFailed: false);
+                        PlaceInOption(provider, variant, race, groupRaces, borrowedBy, directs, directs, files, $"{name} / {variant.Label}",
+                            skipFailed: false);
                     if (files.Count > 0) options.Add(ModGroupBuilder.Option(variant.Label, string.Empty, files));
                 }
                 if (options.Count == 1) continue;
@@ -688,6 +803,7 @@ public sealed class AnimationConversionPlanner(
                         : $"Choose the slot {RaceNames.Name(race)} plays this animation in") +
                     ". Created by Universal Mod Converter.",
                     priority, "Single", 0, options));
+                if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
             }
         }
 
@@ -702,10 +818,20 @@ public sealed class AnimationConversionPlanner(
         /// <paramref name="claimed"/>, when given, holds the destination each game path was first
         /// placed for: two destinations that share a file would be two groups fighting over it, so the
         /// second leaves it to the first.
+        /// <para>
+        /// The races that played the provider's file at the source go along to the file each plays
+        /// at the destination (see <see cref="FollowerDestinations"/>), in the same option, so this
+        /// race's group chooses for them too. A file some race's own request plays
+        /// (<paramref name="directs"/>), or one of a race with a group of its own, is left to that
+        /// race; between groups, <paramref name="borrowedBy"/> decides. With versions, <paramref name="directs"/>
+        /// are those of this option's version and <paramref name="allDirects"/> those of every
+        /// version: a file only another version's own race plays stays with the followers here,
+        /// without being taken from that race's group. A file the mod had before the swap stays.
+        /// </para>
         /// </summary>
         private void PlaceInOption(Provider provider, AnimationSwapVariant variant, ushort race, ISet<ushort> groupRaces,
-            Dictionary<string, ushort> borrowedBy, JsonObject files, string option, bool skipFailed,
-            Dictionary<string, string>? claimed = null)
+            Dictionary<string, ushort> borrowedBy, ISet<string> directs, ISet<string> allDirects, JsonObject files, string option,
+            bool skipFailed, Dictionary<string, string>? claimed = null)
         {
             if (!variant.Locations.ContainsKey(provider.Path.Location))
             {
@@ -727,21 +853,73 @@ public sealed class AnimationConversionPlanner(
                         : $"{RaceNames.Name(race)} plays the {RaceNames.Name(destination.Race)} file for {destination.Key}, so it follows the {RaceNames.Name(holder)} group there.");
                     if (holder != race) continue;
                 }
+                Place(destination, follower: false);
+            }
+
+            foreach (var location in variant.Destinations(provider.Path.Location))
+            {
+                if (FromLocation(race, location) is not { } own) continue;
+                foreach (var (destination, races) in FollowerDestinations(provider, own))
+                {
+                    if (directs.Contains(destination.GamePath) || files.ContainsKey(destination.GamePath) ||
+                        KeepsModsOwn(provider, destination, races)) continue;
+                    // A file another version's own race plays is that race's where it has the version
+                    // chosen; where this version is chosen, the followers keep it, without taking it over.
+                    if (!allDirects.Contains(destination.GamePath))
+                    {
+                        var holder = groupRaces.Contains(destination.Race) ? destination.Race
+                            : borrowedBy.TryAdd(destination.GamePath, race) ? race : borrowedBy[destination.GamePath];
+                        if (holder != race)
+                        {
+                            NoteFollowed($"{string.Join(", ", races.Select(RaceNames.Name))} played the {RaceNames.Name(provider.Path.Race)} file for " +
+                                         $"{provider.Path.Key} and play the {RaceNames.Name(destination.Race)} file for {destination.Key}, so they " +
+                                         $"follow the {RaceNames.Name(holder)} group there.");
+                            continue;
+                        }
+                    }
+                    if (Place(destination, follower: true)) NoteFollowers(provider, destination, races);
+                }
+            }
+
+            bool Place(PapPath destination, bool follower)
+            {
                 if (claimed != null)
                 {
                     if (!claimed.TryAdd(destination.GamePath, variant.Label) && claimed[destination.GamePath] != variant.Label)
                     {
                         Warn("shared_destination", $"{variant.Label} plays the same {destination.Key} as {claimed[destination.GamePath]}, " +
                                                    $"so it is left to the {claimed[destination.GamePath]} group, which chooses it for both.");
-                        continue;
+                        return false;
                     }
                 }
-                if (SwapContent(provider, destination, skipFailed) is not { } local) continue;
-                if (claimed != null) _placedVersions.Add((provider.Container.Address, GamePath.Normalize(provider.Key)));
+                if (SwapContent(provider, destination, skipFailed, follower) is not { } local) return false;
+                // Only the provider's own race placed takes its version out of its option.
+                if (follower) _followerChanges++;
+                else
+                {
+                    _ownPlacements++;
+                    if (claimed != null) _placedVersions.Add((provider.Container.Address, GamePath.Normalize(provider.Key)));
+                }
                 files[destination.GamePath] = GamePath.ToLocal(local);
                 _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Option" : "Retarget",
                     option, GamePath.Normalize(provider.Key), destination.GamePath));
+                return true;
             }
+        }
+
+        /// <summary>
+        /// Every file some provider's own race plays at a destination of the swap: the races that only
+        /// followed a file there leave it to that race (see <see cref="PlaceInOption"/>).
+        /// </summary>
+        private HashSet<string> DirectDestinations(IEnumerable<Provider> providers)
+        {
+            var directs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var provider in providers)
+            foreach (var variant in Variants)
+            foreach (var location in variant.Destinations(provider.Path.Location))
+                if (PapPath.TryParse($"chara/human/c{provider.Path.Race:D4}/animation/{location}.pap", out var own))
+                    directs.Add(Loaded(own).GamePath);
+            return directs;
         }
 
         /// <summary>
@@ -779,6 +957,10 @@ public sealed class AnimationConversionPlanner(
             var races = sources.Select(p => p.Path.Race).ToHashSet();
             var borrowedBy = new Dictionary<string, ushort>(StringComparer.Ordinal);
             var claimed = new Dictionary<string, string>(StringComparer.Ordinal);
+            // The files each version's own races play (with Default's, which every option takes), and every version's.
+            var allDirects = DirectDestinations(sources);
+            var directs = versions.ToDictionary(v => v.Address,
+                v => DirectDestinations(sources.Where(p => p.Container.Address == v.Address).Concat(fallback)));
             var priority = ModGroupBuilder.TopPriority(Result) + 1;
             var written = _plan.Files.Count;
             foreach (var variant in Variants)
@@ -788,20 +970,22 @@ public sealed class AnimationConversionPlanner(
                 {
                     var name = ModGroupBuilder.UniqueName(Result, $"{variant.Label} ({RaceNames.Name(race)})");
                     var options = new JsonArray { ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()) };
+                    var ownBefore = _ownPlacements;
                     foreach (var version in versions)
                     {
                         var own = sources.Where(p => p.Container.Address == version.Address && p.Path.Race == race).ToList();
                         if (own.Count == 0) continue;
                         var files = new JsonObject();
                         foreach (var provider in own.Concat(fallback.Where(p => p.Path.Race == race && own.All(o => o.Path.GamePath != p.Path.GamePath))))
-                            PlaceInOption(provider, variant, race, races, borrowedBy, files, $"{name} / {names[version.Address]}",
-                                skipFailed: true, claimed);
+                            PlaceInOption(provider, variant, race, races, borrowedBy, directs[version.Address], allDirects, files,
+                                $"{name} / {names[version.Address]}", skipFailed: true, claimed);
                         if (files.Count > 0) options.Add(ModGroupBuilder.Option(names[version.Address], string.Empty, files));
                     }
                     if (options.Count == 1) continue;
                     _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
                         $"Choose the version {RaceNames.Name(race)} plays as {variant.Label}. " +
                         "Created by Universal Mod Converter.", priority, "Single", 0, options));
+                    if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
                 }
             }
             var copies = _plan.Files.Skip(written).Where(f => f.Content != null).ToList();
@@ -1074,9 +1258,11 @@ public sealed class AnimationConversionPlanner(
         /// <summary>
         /// Writes the source PAP renamed for <paramref name="destination"/>; returns its local path.
         /// One that cannot be renamed blocks the plan, or with <paramref name="skipFailed"/> is left
-        /// out with a warning.
+        /// out with a warning. For the races that followed the file (<paramref name="follower"/>, see
+        /// <see cref="FollowerDestinations"/>), one that cannot be renamed or given the expression is left out with a warning,
+        /// and the same content as one already written from this file shares that file.
         /// </summary>
-        private string? SwapContent(Provider provider, PapPath destination, bool skipFailed = false)
+        private string? SwapContent(Provider provider, PapPath destination, bool skipFailed = false, bool follower = false)
         {
             if (_written.TryGetValue((provider.FullPath, destination.GamePath), out var known)) return known;
             if (Content(provider, destination.Race) is not { } bytes) return null;
@@ -1088,37 +1274,49 @@ public sealed class AnimationConversionPlanner(
             }
             catch (InvalidDataException ex)
             {
-                if (skipFailed)
+                if (follower)
+                    Warn("follower_skipped", $"{provider.Container.Label}: {GamePath.Normalize(provider.Key)} cannot be renamed for " +
+                                             $"{RaceNames.Name(destination.Race)}'s {destination.Key} ({ex.Message}), so the races that " +
+                                             "play that file keep the game's animation there.");
+                else if (skipFailed)
                     Warn("version_skipped", $"{provider.Container.Label}: {GamePath.Normalize(provider.Key)} cannot be renamed for " +
                                             $"{_destinationLabel ?? destination.Key} ({ex.Message}), so it is left out there." +
                                             (_request.Mode.EditsSourceMod() ? " A version no emote takes stays in its option." : string.Empty));
                 else Block("swap_failed", $"{GamePath.Normalize(provider.Key)}: {ex.Message}");
                 return null;
             }
-            if (WithExpression(content, destination) is not { } expressed) return null;
+            if (WithExpression(content, destination, follower) is not { } expressed) return null;
             content = expressed;
 
-            var wanted = SwapLocal(provider, destination);
+            var hash = AnimationConversionPlan.Hash(content);
+            var wanted = SwapLocal(provider, destination, follower);
             string local;
-            if (provider.RetargetedFrom == null && _request.Mode.EditsSourceMod() && content.AsSpan().SequenceEqual(bytes) &&
+            if (follower && _contentLocals.TryGetValue((provider.FullPath, hash), out var same))
+                local = same; // Usually so: every race's file names the animations alike.
+            else if (provider.RetargetedFrom == null && _request.Mode.EditsSourceMod() && content.AsSpan().SequenceEqual(bytes) &&
                 string.Equals(GamePath.NormalizeLocal(wanted), GamePath.NormalizeLocal(provider.Local), StringComparison.Ordinal))
                 local = GamePath.ToLocal(provider.Local); // The slot keeps its own, unchanged file.
             else
                 local = Write(content, wanted, provider, provider.RetargetedFrom == null
                     ? $"renamed for {destination.Key}"
                     : $"{RebuiltReason(provider, destination.Race)}, renamed for {destination.Key}");
+            _contentLocals.TryAdd((provider.FullPath, hash), local);
             _written[(provider.FullPath, destination.GamePath)] = local;
-            _plan.Outputs.Add(new AnimationOutput(provider.Container.Label, destination.GamePath, local, AnimationConversionPlan.Hash(content)));
+            _plan.Outputs.Add(new AnimationOutput(provider.Container.Label, destination.GamePath, local, hash));
             return local;
         }
+
+        /// <summary>The file written for each content of a source file, which the races that followed it share.</summary>
+        private readonly Dictionary<(string File, string Hash), string> _contentLocals = new();
 
         /// <summary>
         /// Where a swapped file goes. A mod that lays its files out like the game paths
         /// (<c>…/chara/human/c0101/animation/…/emote/pose03_loop.pap</c>) gets the destination's
         /// game path under the same prefix; otherwise the file stays next to the source, named
-        /// after the destination, in a race folder when several races would share that name.
+        /// after the destination, in a race folder when several races would share that name: when
+        /// the mod has several, or for a race that followed the file (<paramref name="follower"/>).
         /// </summary>
-        private string SwapLocal(Provider provider, PapPath destination)
+        private string SwapLocal(Provider provider, PapPath destination, bool follower = false)
         {
             // Where it already is (a slot group's option for its own slot), it keeps its own name.
             if (provider.RetargetedFrom == null && destination.GamePath == provider.Path.GamePath) return GamePath.ToLocal(provider.Local);
@@ -1136,7 +1334,7 @@ public sealed class AnimationConversionPlanner(
                 folder.EndsWith(sourceFolder, StringComparison.OrdinalIgnoreCase) &&
                 (folder.Length == sourceFolder.Length || folder[folder.Length - sourceFolder.Length - 1] == '\\'))
                 folder = folder[..^sourceFolder.Length] + destinationFolder;
-            if (_races > 1 || destination.IsFacial) folder = Path.Combine(folder, $"c{destination.Race:D4}");
+            if (_races > 1 || destination.IsFacial || follower) folder = Path.Combine(folder, $"c{destination.Race:D4}");
             // A race has a pack per face animation set, all named after the pose.
             if (destination.IsFacial) folder = Path.Combine(folder, destination.Set);
             return Path.Combine(folder, Path.GetFileName(destination.Key) + ".pap");
@@ -1626,11 +1824,21 @@ public sealed class AnimationConversionPlanner(
         /// <summary>
         /// The face <paramref name="race"/> plays, found once. A game expression is looked up in
         /// that race's own face animations, or the nearest skeleton parent's when the race has
-        /// none; another mod's face is played by name. Null (and reported) when there is none.
+        /// none; another mod's face is played by name. Null when there is none, which blocks the
+        /// plan, unless it is only wanted for races that followed a file (<paramref name="follower"/>).
         /// </summary>
-        private FacialAnimation? Face(ushort race)
+        private FacialAnimation? Face(ushort race, bool follower = false)
         {
-            if (_faces.TryGetValue(race, out var known)) return known;
+            if (!_faces.TryGetValue(race, out var face)) face = FindFace(race);
+            if (face == null && !follower && _facesMissing.Add(race))
+                Block("expression_missing", $"The expression {_request.Expression!.Label} could not be found for {RaceNames.Describe(race)}.");
+            return face;
+        }
+
+        private readonly HashSet<ushort> _facesMissing = [];
+
+        private FacialAnimation? FindFace(ushort race)
+        {
             var expression = _request.Expression!;
             var face = expression.Face;
             if (expression.Pose is { } pose)
@@ -1651,9 +1859,7 @@ public sealed class AnimationConversionPlanner(
                 }
             }
 
-            if (face == null)
-                Block("expression_missing", $"The expression {expression.Label} could not be found for {RaceNames.Describe(race)}.");
-            else if (expression.Pose == null)
+            if (face != null && expression.Pose == null)
             {
                 if (_faces.Count == 0)
                     Note("expression_from_mod",
@@ -1674,12 +1880,19 @@ public sealed class AnimationConversionPlanner(
         /// <summary>
         /// The animation for <paramref name="path"/> with the chosen expression attached to what
         /// that path plays, or unchanged when none was chosen. Null when attaching failed, which
-        /// blocks the plan.
+        /// blocks the plan; for races that only followed a file there (<paramref name="follower"/>)
+        /// it is a warning, and they keep the game's animation.
         /// </summary>
-        private byte[]? WithExpression(byte[] content, PapPath path)
+        private byte[]? WithExpression(byte[] content, PapPath path, bool follower = false)
         {
             if (_request.Expression is not { } expression) return content;
-            if (Face(path.Race) is not { } face) return null;
+            if (Face(path.Race, follower) is not { } face)
+            {
+                if (follower)
+                    Warn("follower_skipped", $"The expression {expression.Label} could not be found for {RaceNames.Describe(path.Race)}, " +
+                                             $"so the races that play its {path.Key} keep the game's animation there.");
+                return null;
+            }
 
             try
             {
@@ -1691,7 +1904,10 @@ public sealed class AnimationConversionPlanner(
             }
             catch (InvalidDataException ex)
             {
-                Block("expression_failed", $"{path.Key}: attaching {expression.Label} failed: {ex.Message}");
+                if (follower)
+                    Warn("follower_skipped", $"{RaceNames.Name(path.Race)}'s {path.Key}: attaching {expression.Label} failed ({ex.Message}), " +
+                                             "so the races that play it keep the game's animation there.");
+                else Block("expression_failed", $"{path.Key}: attaching {expression.Label} failed: {ex.Message}");
                 return null;
             }
         }
