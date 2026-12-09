@@ -50,6 +50,7 @@ internal static class AnimationTests
         ("Every version's group holds every race's files, beside the group they came from", VersionGroupsHoldEveryRace),
         ("A borrowing race leaves the lender's file to the lender only where the lender placed it", VersionGroupsBorrowPerOption),
         ("Collection settings fit a changed mod by position only while its groups and options stay in place", GroupLayoutsKeepPositions),
+        ("Every version of an emote gets a group, the emotes its options, every race in each", EveryVersionGetsAGroupOfEmotes),
         ("A standing idle goes into chair sitting slots and keeps its own place as the output mode says", IdleToOtherFamily),
         ("A facial expression swaps to another, with its timeline in every option", FaceSwap),
         ("Attaching an expression names the face in the body's timeline", ExpressionAttach),
@@ -79,6 +80,7 @@ internal static class AnimationTests
         ("A plain swap into slot groups goes where each race loads the slot", SwapSlotGroupsGoWhereTheRaceLoads),
         ("Races that played the file at the source get it where they play the destination", SwapFollowersGoAlong),
         ("Every version's group takes the races that played it along, leaving other races their own", VersionGroupsTakeFollowersAlong),
+        ("A group per version takes the races that played it along in the same option", GroupPerVersionTakesFollowersAlong),
         ("A version only followers got stays in its option, and followers alone write nothing", FollowersDoNotTakeAVersionAway),
         ("Followers leave a file the mod has in any container alone", FollowersKeepTheModsOwnFiles),
         ("A version without a race's own file lets the followers keep that file", FollowersKeepAFileOtherVersionsHold),
@@ -1217,6 +1219,182 @@ internal static class AnimationTests
         Assert.True(shared.Result.Groups.All(g => !g.Name.StartsWith("/Alias")), "the second group would fight the first over the file");
         Assert.True(shared.Diagnostics.Any(d => d.Code == "shared_destination"), string.Join(" ", shared.Diagnostics.Select(d => d.Code)));
         Assert.True(shared.Diagnostics.Any(d => d.Code == "version_copies"), "the plan says how much it writes");
+    }
+
+    /// <summary><see cref="BoxGame"/> with Midlander females too: /Box, /Three and /Five for both races.</summary>
+    private static FakeGame TwoRaceBoxGame()
+    {
+        var game = BoxGame();
+        foreach (var path in new[] { BoxLoop, Loop3, Start3, Loop5, Start5 })
+            game.Files[Female(path)] = game.Files[path];
+        return game;
+    }
+
+    private static string Female(string path) => path.Replace("/c0101/", "/c0201/");
+
+    /// <summary>
+    /// Every version as an option, a group per version: each version gets one single-select group
+    /// for every race, named after its option, with "-" and an option per emote, all at one
+    /// priority above the mod's others. Sway's Midlander female has no start, so Default's fills in;
+    /// Spin has no Midlander female at all, so its group plays only the male's. Broken cannot be
+    /// renamed and gets no group. Converting in place empties what was placed; Broken keeps the
+    /// source group, named after its emote.
+    /// </summary>
+    private static void EveryVersionGetsAGroupOfEmotes()
+    {
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop), BodyLocation(BoxStart)];
+        AnimationConversionRequest Swap(string label, string loop, string start)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+                EveryVersion = true,
+                GroupPerVersion = true,
+            };
+        var toThree = Swap("/Three", Loop3, Start3);
+        var toFive = Swap("/Five", Loop5, Start5);
+        string Groups(params AnimationConversionRequest?[] requests)
+            => string.Join(" ", AnimationSwapChoices.Group(requests, ConversionOutputMode.InPlace).Select(g => string.Join(",", g)));
+        Assert.Equal("0,1", Groups(toThree, toFive));
+        Assert.Equal("0 1", Groups(toThree, toFive with { GroupPerVersion = false }));
+        Assert.Equal("0,1", Groups(toThree, toFive with { EveryVersion = false, GroupPerVersion = false }));
+        Assert.True(AnimationSwapChoices.Combine([toFive with { EveryVersion = false, GroupPerVersion = false }, toThree],
+            ConversionOutputMode.InPlace, "/Box").GroupPerVersion, "the layout carries over");
+        Assert.True(!AnimationSwapChoices.Combine([toThree with { EveryVersion = false }], ConversionOutputMode.InPlace, "/Box").GroupPerVersion,
+            "only every version has a layout");
+
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{Female(BoxStart)}}}":"Default\\start.pap"}}""", $$$"""
+            [{"Type":"Single","Name":"Dances","Priority":3,"Options":[
+              {"Name":"Off"},
+              {"Name":"Sway","Files":{"{{{BoxLoop}}}":"Dances\\Sway\\loop.pap","{{{Female(BoxLoop)}}}":"Dances\\Sway\\female.pap"}},
+              {"Name":"Spin","Files":{"{{{BoxLoop}}}":"Dances\\Spin\\loop.pap"}},
+              {"Name":"Broken","Files":{"{{{BoxLoop}}}":"Dances\\Broken\\loop.pap"}}]}]
+            """);
+        mod.File("Default/start.pap", BuildPap([("cbem_loop_emot14_1st", 0)]));
+        mod.File("Dances/Sway/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        mod.File("Dances/Sway/female.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 20));
+        mod.File("Dances/Spin/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+        mod.File("Dances/Broken/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 1)]));
+
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
+        {
+            var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
+            Assert.True(request is { EveryVersion: true, GroupPerVersion: true }, "the layout carries over");
+            var plan = Planner(TwoRaceBoxGame()).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped" && d.Message.Contains("Broken")),
+                string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_groups" && d.Message.Contains("lower in the list")),
+                string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_copies"), "the plan says how much it writes");
+
+            var created = plan.Result.Groups.Where(g => g.Name is "Sway" or "Spin").ToList();
+            Assert.Equal(new[] { "Sway", "Spin" }, created.Select(g => g.Name).ToArray());
+            Assert.True(plan.Result.Groups.All(g => !g.Name.StartsWith("Broken")), "a version no emote takes gets no group");
+            var priority = Json.GetInt(created[0].Node["Priority"], 0);
+            Assert.True(created.All(g => Json.GetInt(g.Node["Priority"], 0) == priority), "the version groups share one priority");
+            Assert.True(plan.Result.Groups.Except(created).All(g => Json.GetInt(g.Node["Priority"], 0) < priority),
+                $"{mode}: the version groups outrank the mod's others");
+            foreach (var group in created)
+            {
+                Assert.Equal("Single", group.Type);
+                Assert.Equal(0, Json.GetInt(group.Node["DefaultSettings"], -1));
+                Assert.True(Json.GetString(group.Node["Description"])!.StartsWith("Choose the emote "), Json.GetString(group.Node["Description"]) ?? "");
+                Assert.Equal(new[] { "-", "/Three", "/Five" }, SlotOptions(group).Keys.ToArray());
+            }
+            var sway = SlotOptions(created[0]);
+            var spin = SlotOptions(created[1]);
+            // One option spans every race the version has, Default filling in the Midlander female's start.
+            Assert.Equal(new[] { Loop3, Female(Loop3), Female(Start3) }.Order().ToArray(), sway["/Three"].Keys.Order().ToArray());
+            Assert.Equal(new[] { Loop5, Female(Loop5), Female(Start5) }.Order().ToArray(), sway["/Five"].Keys.Order().ToArray());
+            Assert.True(sway["/Three"][Loop3] != sway["/Three"][Female(Loop3)], "each race keeps a file of its own");
+            var start = plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
+                GamePath.NormalizeLocal(f.Destination) == sway["/Five"][Female(Start5)]);
+            Assert.Equal("cbem_pose05_1st", new PapFile(start.Content!).Entries.Single().Name);
+            // Spin has no Midlander female: its group plays the male's alone.
+            Assert.Equal(new[] { Loop3 }, spin["/Three"].Keys.ToArray());
+            Assert.Equal(new[] { Loop5 }, spin["/Five"].Keys.ToArray());
+            Assert.True(sway["/Three"][Loop3] != spin["/Three"][Loop3], "each version keeps a file of its own");
+
+            // The group the versions came from: Broken stays where it was, in place and added to the mod.
+            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "/Box");
+            Assert.True(plan.Result.Groups.All(g => g.Name != "Dances"), "the source group is renamed or gone");
+            var left = dances?.Containers.Where(c => !c.IsEmpty).Select(c => Json.GetString(c.Node["Name"])).ToArray() ?? [];
+            if (mode == ConversionOutputMode.AddToMod)
+            {
+                Assert.Equal(new[] { "Sway", "Spin", "Broken" }, left);
+                Assert.Equal(new[] { Female(BoxStart) }, Keys(plan));
+            }
+            else if (mode == ConversionOutputMode.InPlace)
+            {
+                Assert.Equal(new[] { "Broken" }, left);
+                Assert.Equal(Array.Empty<string>(), Keys(plan)); // Default's start went into Sway's group
+            }
+            else Assert.True(dances == null, "a new mod holds only the new groups");
+        }
+
+        // Every version placed, converting in place: the source group goes.
+        using var whole = new TempDir();
+        Definition(whole, "{}", $$$"""
+            [{"Type":"Single","Name":"Dances","Options":[
+              {"Name":"Sway","Files":{"{{{BoxLoop}}}":"Sway\\loop.pap"}},
+              {"Name":"Spin","Files":{"{{{BoxLoop}}}":"Spin\\loop.pap"}}]}]
+            """);
+        whole.File("Sway/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        whole.File("Spin/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+        var moved = Planner(TwoRaceBoxGame()).Plan(whole.Path, AnimationSwapChoices.Combine([toThree, toFive], ConversionOutputMode.InPlace, "/Box"));
+        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { "Sway", "Spin" }, moved.Result.Groups.Select(g => g.Name).ToArray());
+        Assert.True(moved.Changes.Any(c => c.Category == "Group" && c.To.StartsWith("removed")), "the plan says the group goes");
+
+        // One emote alone gets a group per version too.
+        var alone = Planner(TwoRaceBoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
+        Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { "-", "/Three" }, SlotOptions(alone.Result.Groups.Single(g => g.Name == "Sway")).Keys.ToArray());
+
+        // Two emotes that load the same file are two options of one group: both keep it.
+        var alias = Swap("/Alias", Loop3, Start3);
+        var shared = Planner(TwoRaceBoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine([toThree, alias], ConversionOutputMode.AddToMod, "/Box"));
+        Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));
+        Assert.True(!shared.Diagnostics.Any(d => d.Code == "shared_destination"), string.Join(" ", shared.Diagnostics.Select(d => d.Code)));
+        var both = SlotOptions(shared.Result.Groups.Single(g => g.Name == "Sway"));
+        Assert.Equal(new[] { "-", "/Three", "/Alias" }, both.Keys.ToArray());
+        Assert.Equal(both["/Three"][Loop3], both["/Alias"][Loop3]);
+    }
+
+    /// <summary>
+    /// A group per version takes the races that played the cheer along, in the same option. Green
+    /// has a Midlander female cheer of its own, whose dance request plays the Miqo'te female's file:
+    /// in Green that file is the Midlander female's; Blue has none, so the followers get it there.
+    /// </summary>
+    private static void GroupPerVersionTakesFollowersAlong()
+    {
+        var cheer = Pap(101, Cheer).GamePath;
+        var cheer201 = Pap(201, Cheer).GamePath;
+        var (midlander, miqote, aura) = (Pap(101, Dance).GamePath, Pap(801, Dance).GamePath, Pap(1301, Dance).GamePath);
+        using var mod = new TempDir();
+        Definition(mod, "{}", CheersGroup(cheer, second: cheer201));
+        mod.File("Green/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
+        mod.File("Green/second.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201));
+        mod.File("Blue/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
+        var request = CheerToDance(ConversionOutputMode.AddToMod).ForMode(ConversionOutputMode.AddToMod) with
+        {
+            EveryVersion = true,
+            GroupPerVersion = true,
+        };
+        var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        var green = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Green"));
+        var blue = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Blue"));
+        Assert.Equal(new[] { "-", "Bee's Knees" }, green.Keys.ToArray());
+        Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), green["Bee's Knees"].Keys.Order().ToArray());
+        Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), blue["Bee's Knees"].Keys.Order().ToArray());
+        PapFile At(string local) => new(plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
+            GamePath.NormalizeLocal(f.Destination) == local).Content!);
+        Assert.Equal((ushort)201, At(green["Bee's Knees"][miqote]).ModelId);
+        Assert.Equal(blue["Bee's Knees"][midlander], blue["Bee's Knees"][miqote]);
+        Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file"), "told");
+        Assert.True(!plan.Diagnostics.Any(d => d.Message.Contains(" group there")), "no race group to follow in this layout");
     }
 
     private static void UnpairedIsExplained()

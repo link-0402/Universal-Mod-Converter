@@ -196,7 +196,11 @@ public sealed class ModConverterService
                 merged = merger.Add(request.Description, members.SelectMany(AnimationRoots).Distinct(StringComparer.OrdinalIgnoreCase),
                     ctx => new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter).Plan(ctx, request));
                 if (!merged.Rejected)
-                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group", request.EveryVersion
+                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group", request is { EveryVersion: true, GroupPerVersion: true }
+                        ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: each version of the " +
+                          "animation gets a single-select group whose options are " +
+                          $"{string.Join(", ", request.Variants.Select(v => v.Label))}. Each group starts on \"-\"; choose in Penumbra."
+                        : request.EveryVersion
                         ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: " +
                           $"{string.Join(", ", request.Variants.Select(v => v.Label))} each get a single-select group " +
                           "whose options are the animation's versions. Each group starts on \"-\"; choose one in Penumbra."

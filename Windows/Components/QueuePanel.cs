@@ -71,15 +71,19 @@ internal sealed class QueuePanel(ConverterSession session)
                 if ((entry.Diagnostics.FirstOrDefault(d => d.IsBlocker) ?? entry.Diagnostics.FirstOrDefault()) is { } reason)
                     Widgets.Tooltip(reason.Message);
             }
-            else if (entry.Task.AnimationRequest is { EveryVersion: true })
+            else if (entry.Task.AnimationRequest is { EveryVersion: true } every)
             {
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 Widgets.Badge("Every version", Theme.Accent);
-                var targets = session.SwapChoiceGroup(entry).Select(e => e.Task.AnimationRequest!.Variants[0].Label);
-                Widgets.Tooltip($"{string.Join(", ", targets)} each get a single-select option group whose options are the " +
-                                $"versions of {entry.Source.Name} in the mod's options, so each emote plays the version picked " +
-                                "there. Each group starts on \"-\"; choose one in Penumbra.");
+                var targets = string.Join(", ", session.SwapChoiceGroup(entry).Select(e => e.Task.AnimationRequest!.Variants[0].Label));
+                Widgets.Tooltip(every.GroupPerVersion
+                    ? $"Each version of {entry.Source.Name} in the mod's options gets a single-select option group whose options " +
+                      $"are {targets}, so you pick the emote each version plays as. Each group starts on \"-\"; choose in " +
+                      "Penumbra. Where two versions pick the same emote, Penumbra takes each file from the group lower in the list."
+                    : $"{targets} each get a single-select option group whose options are the " +
+                      $"versions of {entry.Source.Name} in the mod's options, so each emote plays the version picked " +
+                      "there. Each group starts on \"-\"; choose one in Penumbra.");
             }
             else if (session.SwapChoiceGroup(entry) is { Count: > 1 } group)
             {

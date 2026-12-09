@@ -188,10 +188,19 @@ public sealed record AnimationConversionRequest(
     /// the animation: every version becomes an option, instead of one being chosen (see
     /// <see cref="SourceContainer"/>). Each destination gets a single-select group named after
     /// it, with "-" and an option per version named after the option it comes from, holding every
-    /// race's files, so every emote plays a version of its own. Moved away (converting in place),
-    /// the group the versions came from goes once it is empty.
+    /// race's files, so every emote plays a version of its own; with <see cref="GroupPerVersion"/>
+    /// it is the other way round. Moved away (converting in place), the group the versions came
+    /// from goes once it is empty.
     /// </summary>
     public bool EveryVersion { get; init; }
+
+    /// <summary>
+    /// With <see cref="EveryVersion"/>: each version gets one single-select group for every race,
+    /// named after the option it comes from, with "-" and an option per destination emote, so the
+    /// player picks the emote each version plays as. The groups share one priority: where two of
+    /// them pick the same emote, Penumbra takes each file from the one lower in the list.
+    /// </summary>
+    public bool GroupPerVersion { get; init; }
 
     /// <summary>Retarget, or a swap that retargets on the way: the race whose files are converted.</summary>
     public ushort SourceRace { get; init; }
@@ -379,7 +388,10 @@ public sealed class AnimationConversionPlanner(
 
         private readonly HashSet<string> _borrowNotes = new(StringComparer.Ordinal);
 
-        /// <summary>Version groups: the mod's own keys, per container, that went into at least one group.</summary>
+        /// <summary>
+        /// Option groups: the mod's own keys, per container, that a race's own placement put into at
+        /// least one group. Only version groups read it, to take those versions out of their options.
+        /// </summary>
         private readonly HashSet<(ContainerAddress Container, string Key)> _placedVersions = [];
 
         /// <summary>Game paths some container of the result mapped before the swap: a follower leaves them alone.</summary>
@@ -559,7 +571,11 @@ public sealed class AnimationConversionPlanner(
 
             var planned = _plan.Changes.Count;
             _mapped = Result.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.Normalize(e.Key)).ToHashSet(StringComparer.Ordinal);
-            if (_request.EveryVersion) PlanVersionGroups(sources);
+            if (_request.EveryVersion)
+            {
+                if (_request.GroupPerVersion) PlanGroupPerVersion(sources);
+                else PlanVersionGroups(sources);
+            }
             else if (InSlotGroups) PlanSlotGroups(sources);
             else
             {
@@ -975,7 +991,7 @@ public sealed class AnimationConversionPlanner(
                 else
                 {
                     _ownPlacements++;
-                    if (claimed != null) _placedVersions.Add((provider.Container.Address, GamePath.Normalize(provider.Key)));
+                    _placedVersions.Add((provider.Container.Address, GamePath.Normalize(provider.Key)));
                 }
                 files[destination.GamePath] = GamePath.ToLocal(local);
                 _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Option" : "Retarget",
@@ -1013,23 +1029,7 @@ public sealed class AnimationConversionPlanner(
         /// </summary>
         private void PlanVersionGroups(List<Provider> sources)
         {
-            var versions = sources.Where(p => !p.Container.Address.IsDefault).Select(p => p.Container)
-                .DistinctBy(c => c.Address).OrderBy(c => c.Address.Group).ThenBy(c => c.Address.Index).ToList();
-            if (versions.Count == 0)
-            {
-                Block("no_versions", "No option of this mod has its own version of this animation, so there is nothing to choose " +
-                                     "between. Swap it without \"every version\".");
-                return;
-            }
-            if (versions.Select(c => c.Address.Group).Distinct().Count() > 1)
-            {
-                Block("versions_in_several_groups",
-                    $"{string.Join(", ", versions.Select(c => $"'{c.Group?.Name}'").Distinct())} each have their own versions of this " +
-                    "animation. Every version can become an option only when they are all options of one group; choose one " +
-                    "version under \"Take it from\" instead.");
-                return;
-            }
-
+            if (Versions(sources) is not { } versions) return;
             var fallback = sources.Where(p => p.Container.Address.IsDefault).ToList();
             var names = OptionNames(versions);
             var races = sources.Select(p => p.Path.Race).ToHashSet();
@@ -1067,12 +1067,108 @@ public sealed class AnimationConversionPlanner(
                 added.Add(Result.Groups[^1].Node);
                 if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
             }
+            NoteVersionCopies(written, "Every version is written once per emote");
+            FinishVersionSource(versions, added);
+        }
+
+        /// <summary>
+        /// Every version of the animation that the options of one group hold gets a group of its own
+        /// (see <see cref="AnimationConversionRequest.GroupPerVersion"/>): one single-select group for
+        /// every race, named after the option the version comes from, "-" first, then an option per
+        /// destination in the order given, holding the version renamed for it for every race the
+        /// version has (see <see cref="PlaceForEveryRace"/>). A location the version does not fill
+        /// for a race takes Default's version, as with a group per emote; a race the version lacks
+        /// altogether is left out of its group. Two destinations that load the same file are two
+        /// options of one group, so both keep it. The groups share one priority above the mod's
+        /// other groups; where two of them play the same emote, Penumbra takes each file from the
+        /// one lower in the list. A version that cannot be renamed for a destination is left out of
+        /// that option with a warning, and the group the versions came from goes or stays as with a
+        /// group per emote (see <see cref="PlanVersionGroups"/>).
+        /// </summary>
+        private void PlanGroupPerVersion(List<Provider> sources)
+        {
+            if (Versions(sources) is not { } versions) return;
+            var fallback = sources.Where(p => p.Container.Address.IsDefault).ToList();
+            var names = OptionNames(versions);
+            var priority = ModGroupBuilder.TopPriority(Result) + 1;
+            var written = _plan.Files.Count;
+            var added = new List<JsonObject>();
+            foreach (var version in versions)
+            {
+                // Every race with a version of its own, in race order, each with Default's files it does not replace.
+                var providers = new List<Provider>();
+                foreach (var race in sources.Select(p => p.Path.Race).Distinct().Order())
+                {
+                    var own = sources.Where(p => p.Container.Address == version.Address && p.Path.Race == race).ToList();
+                    if (own.Count == 0) continue;
+                    providers.AddRange(own.Concat(fallback.Where(p => p.Path.Race == race && own.All(o => o.Path.GamePath != p.Path.GamePath))));
+                }
+                var directs = DirectDestinations(providers);
+                var name = ModGroupBuilder.UniqueName(Result, names[version.Address]);
+                var options = new JsonArray { ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()) };
+                var ownBefore = _ownPlacements;
+                foreach (var variant in Variants)
+                {
+                    _destinationLabel = variant.Label;
+                    var files = new JsonObject();
+                    // Without claims: two emotes that load the same file are two options here, and both keep it.
+                    PlaceForEveryRace(providers, variant, directs, directs, files, $"{name} / {variant.Label}", skipFailed: true, claimed: null);
+                    if (files.Count > 0) options.Add(ModGroupBuilder.Option(variant.Label, string.Empty, files));
+                }
+                if (options.Count == 1) continue;
+                _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
+                    "Choose the emote this version plays as. Created by Universal Mod Converter.", priority, "Single", 0, options));
+                added.Add(Result.Groups[^1].Node);
+                if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
+            }
+            NoteVersionCopies(written, "Every version is written once for each emote it can play as");
+            if (added.Count > 1)
+                Note("version_groups", $"The {added.Count} version groups share one priority, above the mod's other groups: where two of " +
+                                       "them play the same emote, Penumbra takes each file from the one lower in the list.");
+            FinishVersionSource(versions, added);
+        }
+
+        /// <summary>
+        /// The options with a version of the animation of their own, in the mod's order; null, with
+        /// a blocker, when there are none to choose between or they are options of several groups.
+        /// </summary>
+        private List<ModContainer>? Versions(List<Provider> sources)
+        {
+            var versions = sources.Where(p => !p.Container.Address.IsDefault).Select(p => p.Container)
+                .DistinctBy(c => c.Address).OrderBy(c => c.Address.Group).ThenBy(c => c.Address.Index).ToList();
+            if (versions.Count == 0)
+            {
+                Block("no_versions", "No option of this mod has its own version of this animation, so there is nothing to choose " +
+                                     "between. Swap it without \"every version\".");
+                return null;
+            }
+            if (versions.Select(c => c.Address.Group).Distinct().Count() > 1)
+            {
+                Block("versions_in_several_groups",
+                    $"{string.Join(", ", versions.Select(c => $"'{c.Group?.Name}'").Distinct())} each have their own versions of this " +
+                    "animation. Every version can become an option only when they are all options of one group; choose one " +
+                    "version under \"Take it from\" instead.");
+                return null;
+            }
+            return versions;
+        }
+
+        /// <summary>Says how much the version groups wrote: the files planned after the first <paramref name="written"/>.</summary>
+        private void NoteVersionCopies(int written, string what)
+        {
             var copies = _plan.Files.Skip(written).Where(f => f.Content != null).ToList();
             if (copies.Count > 0)
-                Note("version_copies", $"Every version is written once per emote: {copies.Count} files, about " +
-                                       $"{copies.Sum(f => (long)f.Content!.Length) / (1024 * 1024)} MB.");
+                Note("version_copies", $"{what}: {copies.Count} files, about {copies.Sum(f => (long)f.Content!.Length) / (1024 * 1024)} MB.");
+        }
 
-            // A new mod holds only the new groups; the source group, left empty, is pruned.
+        /// <summary>
+        /// Once the run has planned, the group the versions came from goes where moving them away
+        /// left it empty, or else is named as the source emote's own choice (see
+        /// <see cref="NameAsSourceChoice"/>), among the groups the run <paramref name="added"/>. A
+        /// new mod holds only the new groups: the source group, left empty, is pruned.
+        /// </summary>
+        private void FinishVersionSource(List<ModContainer> versions, List<JsonObject> added)
+        {
             if (!_request.Mode.EditsSourceMod()) return;
             var source = Result.Groups[versions[0].Address.Group].Node;
             // Swaps planned together carry the source emote's name; one alone says it first in its description.

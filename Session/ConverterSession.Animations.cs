@@ -67,9 +67,17 @@ public sealed partial class ConverterSession
     /// <summary>
     /// Emote swap to several ticked emotes, where options of one group each have their own version
     /// of the animation (see <see cref="OffersEveryVersion"/>): every version becomes an option of a
-    /// group per destination emote, rather than one being chosen. On by default.
+    /// group per destination emote, rather than one being chosen, or the other way round (see
+    /// <see cref="AnimationGroupPerVersion"/>). On by default.
     /// </summary>
     public bool AnimationEveryVersion { get; private set; } = true;
+
+    /// <summary>
+    /// With <see cref="AnimationEveryVersion"/>: each version gets a group whose options are the
+    /// destination emotes, rather than each emote a group per race whose options are the versions
+    /// (see <see cref="AnimationConversionRequest.GroupPerVersion"/>). Off by default.
+    /// </summary>
+    public bool AnimationGroupPerVersion { get; private set; }
 
     /// <summary>
     /// Whether the swap goes to the other kind: an idle to a looped emote (see
@@ -257,6 +265,7 @@ public sealed partial class ConverterSession
         AnimationTargetEmote = 0;
         _tickedEmotes.Clear();
         AnimationEveryVersion = true;
+        AnimationGroupPerVersion = false;
         AnimationAcrossKinds = false;
         AnimationTargetFamily = source.Kind == AnimationSourceKind.Idle && IdleSlots.GetFamily(source.Family ?? string.Empty) != null
             ? source.Family!
@@ -377,6 +386,13 @@ public sealed partial class ConverterSession
     {
         if (every == AnimationEveryVersion) return;
         AnimationEveryVersion = every;
+        MarkDirty();
+    }
+
+    public void SetAnimationGroupPerVersion(bool perVersion)
+    {
+        if (perVersion == AnimationGroupPerVersion) return;
+        AnimationGroupPerVersion = perVersion;
         MarkDirty();
     }
 
@@ -626,7 +642,12 @@ public sealed partial class ConverterSession
             };
 
         if (source.Kind == AnimationSourceKind.Emote)
-            return request with { Variants = [EmoteVariant(source)], EveryVersion = UsesEveryVersion(source) };
+            return request with
+            {
+                Variants        = [EmoteVariant(source)],
+                EveryVersion    = UsesEveryVersion(source),
+                GroupPerVersion = UsesEveryVersion(source) && AnimationGroupPerVersion,
+            };
         return GameData.Animations.FindExpression(AnimationTargetEmote) is { } expression
             ? request with { Variants = [FaceVariant(source, expression)] }
             : null;

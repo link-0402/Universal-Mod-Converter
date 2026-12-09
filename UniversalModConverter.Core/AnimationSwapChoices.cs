@@ -23,14 +23,16 @@ public static class AnimationSwapChoices
     /// <summary>
     /// Whether two joinable requests convert the same animation the same way, but for where it
     /// goes. A version chosen for one (see <see cref="AnimationConversionRequest.SourceContainer"/>)
-    /// serves the other when it has none.
+    /// serves the other when it has none, as does every version, laid out either way (see
+    /// <see cref="AnimationConversionRequest.GroupPerVersion"/>); the two layouts never meet.
     /// </summary>
     public static bool SameConversion(AnimationConversionRequest a, AnimationConversionRequest b)
         => a.SourceLocations.Order(StringComparer.Ordinal).SequenceEqual(b.SourceLocations.Order(StringComparer.Ordinal)) &&
            a.Mode == b.Mode && a.KeepOriginal == b.KeepOriginal && Equals(a.Expression, b.Expression) &&
            a.SourceRace == b.SourceRace && a.IncludeSourceRace == b.IncludeSourceRace &&
            Races(a).SequenceEqual(Races(b)) &&
-           (Unchosen(a) || Unchosen(b) || a.SourceContainer == b.SourceContainer && a.EveryVersion == b.EveryVersion);
+           (Unchosen(a) || Unchosen(b) ||
+            a.SourceContainer == b.SourceContainer && a.EveryVersion == b.EveryVersion && a.GroupPerVersion == b.GroupPerVersion);
 
     /// <summary>Whether neither a version nor every version was chosen for the request.</summary>
     private static bool Unchosen(AnimationConversionRequest request) => request is { SourceContainer: null, EveryVersion: false };
@@ -65,7 +67,8 @@ public static class AnimationSwapChoices
     /// One swap to every destination of <paramref name="requests"/> (a group from <see cref="Group"/>),
     /// in their order, each an option of one group named after <paramref name="groupName"/>.
     /// With every version chosen, each destination gets a group of its own instead, whose options are
-    /// the versions (see <see cref="AnimationConversionRequest.EveryVersion"/>).
+    /// the versions (see <see cref="AnimationConversionRequest.EveryVersion"/>), or each version a
+    /// group whose options are the destinations (see <see cref="AnimationConversionRequest.GroupPerVersion"/>).
     /// </summary>
     public static AnimationConversionRequest Combine(IReadOnlyList<AnimationConversionRequest> requests,
         ConversionOutputMode mode, string groupName)
@@ -78,6 +81,7 @@ public static class AnimationSwapChoices
             ChoosesEmote    = true,
             SourceContainer = requests.Select(r => r.SourceContainer).FirstOrDefault(c => c != null),
             EveryVersion    = requests.Any(r => r.EveryVersion),
+            GroupPerVersion = requests.Any(r => r.EveryVersion && r.GroupPerVersion),
             Description     = string.Join(" + ", requests.Select(r => r.Description)),
         };
     }

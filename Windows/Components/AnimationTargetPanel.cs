@@ -465,7 +465,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     private static readonly EmoteFilter[] EmoteKinds = Enum.GetValues<EmoteFilter>();
 
     /// <summary>
-    /// Above the emote list: whether every version of the animation becomes an option, and the
+    /// Above the emote list: whether every version of the animation becomes an option, and how, and the
     /// buttons that tick emotes and add a swap to each ticked one to the plan. <paramref name="emotes"/>
     /// are those the list shows.
     /// </summary>
@@ -479,11 +479,22 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                 ? label[..label.IndexOf(" / ", StringComparison.Ordinal)]
                 : "an option group";
             Widgets.Tooltip($"The options of '{group}' each have their own version of this animation. Ticked, adding two or more " +
-                            "ticked emotes gives each of them a single-select group in Penumbra, with \"-\" and an " +
-                            "option for each version, so each emote plays the version you pick there. Every version is " +
-                            "copied once per emote. A swap to a single emote is not affected.\n\n" +
+                            "ticked emotes turns every version into a choice in Penumbra, laid out as chosen below. Every " +
+                            "version is copied once per emote. A swap to a single emote is not affected.\n\n" +
                             "Converting in place, the versions leave their options, and the group goes once it is empty; " +
                             "adding to this mod keeps it as it is. Unticked, one version has to be chosen.");
+            if (every)
+            {
+                using var indent = ImRaii.PushIndent();
+                var perVersion = session.AnimationGroupPerVersion;
+                if (ImGui.RadioButton("A group per emote, its versions as options", !perVersion)) session.SetAnimationGroupPerVersion(false);
+                Widgets.Tooltip("Each ticked emote gets a single-select group, with \"-\" and an option for each version, " +
+                                "so each emote plays the version you pick there.");
+                if (ImGui.RadioButton("A group per version, the emotes as options", perVersion)) session.SetAnimationGroupPerVersion(true);
+                Widgets.Tooltip("Each version gets a single-select group, named after its option, with \"-\" and an option for " +
+                                "each ticked emote, so you pick the emote each version plays as. Where two versions pick the " +
+                                "same emote, Penumbra takes each file from the group lower in the list.");
+            }
         }
 
         var count = session.AnimationTickedEmotes.Count;
