@@ -34,7 +34,7 @@ public sealed record FaceTiming(int Duration, int Unknown1, int Flags, float Sta
 }
 
 /// <summary>Where the facial expression to attach comes from.</summary>
-/// <param name="Label">What the user picked, for messages: "/Smile", "Some Mod: smile".</param>
+/// <param name="Label">What the user picked, for messages: "Smile", "Some Mod: smile".</param>
 /// <param name="Pose">
 /// A game expression by its pose, e.g. <c>smile</c> for /Smile (see <see cref="GameExpressions"/>),
 /// looked up for each race in that race's own face animations.

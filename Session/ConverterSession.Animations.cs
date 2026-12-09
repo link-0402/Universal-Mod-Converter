@@ -567,7 +567,7 @@ public sealed partial class ConverterSession
                 if (AnimationExpressions == null) return "Reading the expression list";
                 if (GameData.Animations.FindExpression(AnimationTargetEmote) is not { } target) return "Choose the expression the face moves to.";
                 if (target.Id == source.EmoteId || FacePose(source) == target.Pose) return "Choose a different expression than the current one.";
-                return target.OwnPack ? null : $"/{target.Name} is kept in the shared face pack with every other face, so it cannot be replaced.";
+                return target.OwnPack ? null : $"{target.Name} is kept in the shared face pack with every other face, so it cannot be replaced.";
             case AnimationSourceKind.Emote when EmoteToSlots(source):
                 if (_animationOutputSlots.Count == 0) return "Tick the idle slots the emote should play in.";
                 return SourceContainerBlockReason(source);
@@ -650,7 +650,7 @@ public sealed partial class ConverterSession
         var map = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
         foreach (var location in source.Locations)
             map[location] = location[..(location.LastIndexOf('/') + 1)] + target.Pose;
-        return new AnimationSwapVariant($"/{target.Name}", map.ToImmutable());
+        return new AnimationSwapVariant(target.Name, map.ToImmutable());
     }
 
     private AnimationSwapVariant EmoteVariant(AnimationSource source)
@@ -664,13 +664,13 @@ public sealed partial class ConverterSession
     {
         if (source.Kind == AnimationSourceKind.Idle)
             return to?.Loop is { } loop
-                ? LoopRoles.Variant($"/{to.Name}", source.Locations, loop.Location, to.Start?.Location)
-                : new AnimationSwapVariant(to == null ? "Emote" : $"/{to.Name}", ImmutableDictionary<string, string>.Empty);
+                ? LoopRoles.Variant(to.Name, source.Locations, loop.Location, to.Start?.Location)
+                : new AnimationSwapVariant(to == null ? "Emote" : to.Name, ImmutableDictionary<string, string>.Empty);
         var from = GameData.Animations.FindEmote(source.EmoteId);
-        if (from == null || to == null) return new AnimationSwapVariant(to == null ? "Emote" : $"/{to.Name}", ImmutableDictionary<string, string>.Empty);
+        if (from == null || to == null) return new AnimationSwapVariant(to == null ? "Emote" : to.Name, ImmutableDictionary<string, string>.Empty);
         var provided = from.Timelines.Where(t => source.Locations.Contains(t.Location)).ToList();
         var (map, alsoTo) = EmotePairing.Pair([.. provided.Select(t => t.ForPairing)], [.. to.Timelines.Select(t => t.ForPairing)]);
-        return new AnimationSwapVariant($"/{to.Name}", map)
+        return new AnimationSwapVariant(to.Name, map)
         {
             SourceRoles = provided.ToImmutableDictionary(t => t.Location, t => t.Label, StringComparer.Ordinal),
             AlsoTo = alsoTo,

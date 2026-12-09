@@ -109,6 +109,6 @@ public sealed class ConversionSide
 
     public string Name { get; init; } = string.Empty;
 
-    /// <summary>The short identifier under the name: "e0164", "Midlander Male", "/Lean".</summary>
+    /// <summary>The short identifier under the name: "e0164", "Midlander Male", "Lean".</summary>
     public string Detail { get; init; } = string.Empty;
 }

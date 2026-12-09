@@ -190,7 +190,7 @@ public sealed partial class ConverterSession
             foreach (var emote in GameData.Animations.Emotes.Where(e => _tickedEmotes.Contains(e.Id)).ToList())
             {
                 AnimationTargetEmote = emote.Id;
-                if (EnqueueBlockReason is { } reason) skipped.Add($"/{emote.Name}: {reason}");
+                if (EnqueueBlockReason is { } reason) skipped.Add($"{emote.Name}: {reason}");
                 else EnqueueCurrent();
             }
         }

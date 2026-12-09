@@ -282,7 +282,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
 
         var chosen = expressions.FirstOrDefault(e => e.Id == session.ExpressionEmote);
         ImGui.SetNextItemWidth(-1);
-        using var combo = ImRaii.Combo("##ExpressionEmote", chosen == null ? "Choose an expression" : $"/{chosen.Name}",
+        using var combo = ImRaii.Combo("##ExpressionEmote", chosen == null ? "Choose an expression" : chosen.Name,
             ImGuiComboFlags.HeightLarge);
         Widgets.Tooltip("The expressions of the game's emote list. Each race gets the face the game plays for it.");
         if (!combo.Success) return;
@@ -293,7 +293,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         foreach (var expression in expressions.Where(e => filter.Length == 0 || e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))
         {
             using var id = ImRaii.PushId((int)expression.Id);
-            if (ImGui.Selectable($"/{expression.Name}", expression.Id == session.ExpressionEmote))
+            if (ImGui.Selectable(expression.Name, expression.Id == session.ExpressionEmote))
                 session.SetExpressionEmote(expression.Id);
         }
     }
@@ -394,7 +394,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         ImGui.InputTextWithHint("##EmoteFilter", "Filter emotes", ref _emoteFilter, 64);
         if (emotes.FirstOrDefault(e => e.Id == session.AnimationTargetEmote) is { } chosen)
         {
-            ImGui.TextColored(Theme.Success, $"/{chosen.Name}");
+            ImGui.TextColored(Theme.Success, chosen.Name);
             ImGui.SameLine();
             Widgets.Muted(string.Join(", ", chosen.Timelines.Select(t => t.Label)));
             Widgets.ModdedBadge(session.ModdedEmote(source, chosen));
@@ -504,7 +504,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         ImGui.InputTextWithHint("##ExpressionSwapFilter", "Filter expressions", ref _expressionSwapFilter, 64);
         if (expressions.FirstOrDefault(e => e.Id == session.AnimationTargetEmote) is { } chosen)
         {
-            ImGui.TextColored(Theme.Success, $"/{chosen.Name}");
+            ImGui.TextColored(Theme.Success, chosen.Name);
             Widgets.ModdedBadge(session.ModdedExpression(source, chosen));
         }
         else Widgets.Muted("No expression selected.");
@@ -553,9 +553,9 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         Widgets.GameIcon(icon, rowHeight);
         ImGui.SameLine();
         ImGui.SetCursorPosY(start.Y + (rowHeight - ImGui.GetTextLineHeight()) / 2);
-        if (!enabled) Widgets.Muted($"/{name}");
-        else if (modded != null) ImGui.TextColored(Theme.Danger, $"/{name}");
-        else ImGui.TextUnformatted($"/{name}");
+        if (!enabled) Widgets.Muted(name);
+        else if (modded != null) ImGui.TextColored(Theme.Danger, name);
+        else ImGui.TextUnformatted(name);
         return clicked;
     }
 

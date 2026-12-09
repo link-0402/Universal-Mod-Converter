@@ -390,7 +390,7 @@ public sealed class AnimationConversionPlanner(
         /// <summary>Files of the mod's own entries that a conversion replaced, for the orphan check.</summary>
         private readonly List<string> _replacedLocals = [];
 
-        /// <summary>What the current swap is aiming at ("/Box"), for messages. Null while retargeting.</summary>
+        /// <summary>What the current swap is aiming at ("Box"), for messages. Null while retargeting.</summary>
         private string? _destinationLabel;
         private int _races;
 
@@ -686,7 +686,7 @@ public sealed class AnimationConversionPlanner(
                     (_request.ChoosesEmote
                         ? $"Choose the emote {RaceNames.Name(race)} plays this animation as"
                         : $"Choose the slot {RaceNames.Name(race)} plays this animation in") +
-                    "; \"-\" picks none. Created by Universal Mod Converter.",
+                    ". Created by Universal Mod Converter.",
                     priority, "Single", 0, options));
             }
         }
@@ -800,7 +800,7 @@ public sealed class AnimationConversionPlanner(
                     }
                     if (options.Count == 1) continue;
                     _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
-                        $"Choose the version {RaceNames.Name(race)} plays as {variant.Label}; \"-\" leaves it to the game. " +
+                        $"Choose the version {RaceNames.Name(race)} plays as {variant.Label}. " +
                         "Created by Universal Mod Converter.", priority, "Single", 0, options));
                 }
             }

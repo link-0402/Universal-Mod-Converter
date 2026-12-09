@@ -236,12 +236,12 @@ public sealed partial class ConverterSession
 
         // The planner reads the pose for each animation's own race.
         return GameData.Animations.FindExpression(ExpressionEmote) is { } expression
-            ? new ExpressionDonor($"/{expression.Name}", Pose: expression.Pose)
+            ? new ExpressionDonor(expression.Name, Pose: expression.Pose)
             : null;
     }
 
     private string ExpressionLabel
         => ExpressionSource == ExpressionSourceKind.Mod
             ? ExpressionModFile?.Label ?? "expression"
-            : GameData.Animations.FindExpression(ExpressionEmote) is { } expression ? $"/{expression.Name}" : "expression";
+            : GameData.Animations.FindExpression(ExpressionEmote) is { } expression ? expression.Name : "expression";
 }

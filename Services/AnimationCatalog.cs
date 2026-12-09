@@ -294,7 +294,7 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
             claimed.UnionWith(locations);
             var expression = _expressions!.FirstOrDefault(e => e.Pose == pose.Key);
             result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Expression,
-                expression != null ? $"/{expression.Name}" : $"{pose.Key} (face)", locations, Races(locations),
+                expression != null ? expression.Name : $"{pose.Key} (face)", locations, Races(locations),
                 EmoteId: expression?.Id ?? 0, Icon: expression?.Icon ?? 0)));
         }
 
@@ -316,7 +316,7 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
             var shared = ordered.Select(l => _emotesByLocation![l].Count).Max() > 1
                 ? $" (shared with {string.Join(", ", ordered.SelectMany(l => _emotesByLocation![l]).Where(e => e.Id != id).Select(e => e.Name).Distinct().Take(3))})"
                 : string.Empty;
-            result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Emote, $"/{emote.Name}{shared}", ordered, Races(ordered),
+            result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Emote, $"{emote.Name}{shared}", ordered, Races(ordered),
                 EmoteId: id, Icon: emote.Icon)));
         }
 
