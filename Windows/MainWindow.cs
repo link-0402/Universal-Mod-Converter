@@ -21,6 +21,8 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
 {
     private const float MinBrowserWidth = 160f;
     private const float MaxBrowserWidth = 520f;
+    private const float MinCardsHeight  = 180f;
+    private const float MinPlanHeight   = 60f;
     private const string SupportUrl = "https://buymeacoffee.com/luci_xiv";
     private const string DiscordUrl = "https://discord.gg/w5vzsPXsE7";
 
@@ -162,6 +164,28 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
             _plugin.Configuration.Save();
     }
 
+    /// <summary>
+    /// A draggable divider below a panel <paramref name="height"/> tall; returns the panel's new
+    /// unscaled height while it is dragged, and saves the configuration when the drag ends.
+    /// </summary>
+    private float? DrawHeightSplitter(string id, float height, float minHeight)
+    {
+        var size = new Vector2(ImGui.GetContentRegionAvail().X, 8f * Theme.Scale);
+        ImGui.InvisibleButton(id, size);
+        var active  = ImGui.IsItemActive();
+        var hovered = ImGui.IsItemHovered();
+        if (hovered || active) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNs);
+
+        var min  = ImGui.GetItemRectMin();
+        var y    = min.Y + size.Y / 2;
+        var line = hovered || active ? ImGuiCol.SeparatorHovered : ImGuiCol.Separator;
+        ImGui.GetWindowDrawList().AddLine(new Vector2(min.X, y), new Vector2(min.X + size.X, y), ImGui.GetColorU32(line));
+
+        if (ImGui.IsItemDeactivated()) _plugin.Configuration.Save();
+        var delta = ImGui.GetIO().MouseDelta.Y;
+        return active && delta != 0 ? Math.Max(minHeight, (height + delta) / Theme.Scale) : null;
+    }
+
     private void DrawWorkspace()
     {
         if (!_session.HasMod)
@@ -170,12 +194,15 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
             return;
         }
 
+        var config = _plugin.Configuration;
         DrawModHeader();
         ImGui.Spacing();
-        _cards.Draw();
-        ImGui.Spacing();
-        _queue.Draw();
-        ImGui.Spacing();
+        var cardsHeight = Math.Max(MinCardsHeight, config.CardsHeight) * Theme.Scale;
+        _cards.Draw(cardsHeight);
+        if (DrawHeightSplitter("##CardsSplitter", cardsHeight, MinCardsHeight) is { } cards) config.CardsHeight = cards;
+        var planHeight = Math.Max(MinPlanHeight, config.PlanHeight) * Theme.Scale;
+        _queue.Draw(planHeight);
+        if (DrawHeightSplitter("##PlanSplitter", planHeight, MinPlanHeight) is { } plan) config.PlanHeight = plan;
         Widgets.BeginAutoCard("##OutputCard");
         try
         {

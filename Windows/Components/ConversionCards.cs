@@ -25,16 +25,17 @@ internal sealed class ConversionCards(ConverterSession session)
     /// <summary>The mod <see cref="_sourceFilter"/> was typed for; another mod starts unfiltered.</summary>
     private string _sourceFilterMod = string.Empty;
 
-    public void Draw()
+    /// <summary>Draws the cards; <paramref name="height"/> is the height of each in the wide layout, and of the pair in the narrow one.</summary>
+    public void Draw(float height)
     {
         var scale  = Theme.Scale;
-        var height = 280f * scale;
         var wide   = ImGui.GetContentRegionAvail().X >= WideLayoutWidth * scale;
 
         if (!wide)
         {
-            DrawCard("##FromCard", new Vector2(-1, 150f * scale), DrawSource);
-            DrawCard("##ToCard", new Vector2(-1, height), DrawTarget);
+            var from = 150f * scale;
+            DrawCard("##FromCard", new Vector2(-1, from), DrawSource);
+            DrawCard("##ToCard", new Vector2(-1, Math.Max(from, height - from - ImGui.GetStyle().ItemSpacing.Y)), DrawTarget);
             return;
         }
 

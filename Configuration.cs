@@ -74,6 +74,12 @@ public class Configuration : IPluginConfiguration
     /// <summary>Width of the mod browser pane, in unscaled pixels.</summary>
     public float ModBrowserWidth { get; set; } = 250f;
 
+    /// <summary>Height of the From and To cards, in unscaled pixels.</summary>
+    public float CardsHeight { get; set; } = 420f;
+
+    /// <summary>Height of the conversion plan card, in unscaled pixels.</summary>
+    public float PlanHeight { get; set; } = 130f;
+
     /// <summary>
     /// Where in-place originals and reverted outputs are kept. Empty means the default: the
     /// system temp folder, or a hidden .umc-backups folder beside the mods when temp is on

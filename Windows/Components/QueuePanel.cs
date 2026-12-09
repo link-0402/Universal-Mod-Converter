@@ -19,22 +19,13 @@ namespace UniversalModConverter.Windows.Components;
 /// </summary>
 internal sealed class QueuePanel(ConverterSession session)
 {
-    /// <summary>Rows shown before the card starts scrolling.</summary>
-    private const int VisibleRows = 5;
-
-    public void Draw()
+    /// <summary>Draws the add button and the plan card, <paramref name="height"/> tall; the card scrolls past that.</summary>
+    public void Draw(float height)
     {
         DrawAddButton();
         ImGui.Spacing();
 
         var iconSize = ImGui.GetTextLineHeight() * 2.2f;
-        var rowHeight = iconSize + ImGui.GetStyle().ItemSpacing.Y;
-        var count = session.Queue.Count;
-        var body = count == 0
-            ? ImGui.GetTextLineHeightWithSpacing() * 2
-            : Math.Min(count, VisibleRows) * rowHeight;
-        var height = ImGui.GetTextLineHeightWithSpacing() * 1.6f + body + 12f * Theme.Scale;
-
         Widgets.BeginCard("##PlanCard", new Vector2(-1, height));
         try { DrawPlan(iconSize); }
         finally { Widgets.EndCard(); }
