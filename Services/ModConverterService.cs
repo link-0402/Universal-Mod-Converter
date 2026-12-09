@@ -196,10 +196,13 @@ public sealed class ModConverterService
                 merged = merger.Add(request.Description, members.SelectMany(AnimationRoots).Distinct(StringComparer.OrdinalIgnoreCase),
                     ctx => new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter).Plan(ctx, request));
                 if (!merged.Rejected)
-                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group",
-                        $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: the animation goes " +
-                        $"to {string.Join(", ", request.Variants.Select(v => v.Label))} as the options of a single-select group " +
-                        "per race, so one of them plays it at a time. Each group starts on \"-\"; choose one in Penumbra.", false));
+                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group", request.EveryVersion
+                        ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: " +
+                          $"{string.Join(", ", request.Variants.Select(v => v.Label))} each get a single-select group per race " +
+                          "whose options are the animation's versions. Each group starts on \"-\"; choose one in Penumbra."
+                        : $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: the animation goes " +
+                          $"to {string.Join(", ", request.Variants.Select(v => v.Label))} as the options of a single-select group " +
+                          "per race, so one of them plays it at a time. Each group starts on \"-\"; choose one in Penumbra.", false));
                 else
                     foreach (var other in members.Skip(1))
                         other.Diagnostics.Add(new PlanDiagnostic("swap_choice_group",

@@ -90,13 +90,14 @@ public sealed partial class ConverterSession
     /// </summary>
     public bool NeedsSourceChoice(QueuedConversion entry)
     {
-        if (entry.SourceChoices.Length <= 1 || entry.Task.AnimationRequest is not { SourceContainer: null } request) return false;
+        if (entry.SourceChoices.Length <= 1 || entry.Task.AnimationRequest is not { SourceContainer: null, EveryVersion: false } request)
+            return false;
         if (EffectiveOutputMode == ConversionOutputMode.AddToMod && request.ExpressionAtSource ||
             request.ForMode(PlanOutputMode).InSlotGroups)
             return true;
         // Swaps to several emotes become slot groups too; a version chosen on one row serves them all.
         var group = SwapChoiceGroup(entry);
-        return group.Count > 1 && group.All(e => e.Task.AnimationRequest!.SourceContainer == null);
+        return group.Count > 1 && group.All(e => e.Task.AnimationRequest is { SourceContainer: null, EveryVersion: false });
     }
 
     /// <summary>
@@ -155,6 +156,31 @@ public sealed partial class ConverterSession
                 : [],
         });
         MarkPlanDirty();
+    }
+
+    /// <summary>
+    /// Adds a swap to every ticked emote (see <see cref="AnimationTickedEmotes"/>) to the plan, one
+    /// entry each, in the emote list's order, as if each had been chosen and added in turn. Those
+    /// that cannot be added are skipped. The chosen emote stays as it was and the ticks are cleared.
+    /// Returns why emotes were skipped, or null.
+    /// </summary>
+    public string? EnqueueTickedEmotes()
+    {
+        if (Source?.Animation is not { Kind: AnimationSourceKind.Emote } || _tickedEmotes.Count == 0 ||
+            !GameData.Animations.EmotesReady)
+            return null;
+        var chosen = AnimationTargetEmote;
+        var skipped = new List<string>();
+        foreach (var emote in GameData.Animations.Emotes.Where(e => _tickedEmotes.Contains(e.Id)).ToList())
+        {
+            AnimationTargetEmote = emote.Id;
+            if (EnqueueBlockReason is { } reason) skipped.Add($"/{emote.Name}: {reason}");
+            else EnqueueCurrent();
+        }
+        AnimationTargetEmote = chosen;
+        _tickedEmotes.Clear();
+        MarkDirty();
+        return skipped.Count == 0 ? null : $"{skipped.Count} not added: " + string.Join(" ", skipped);
     }
 
     public void RemoveFromQueue(Guid id)

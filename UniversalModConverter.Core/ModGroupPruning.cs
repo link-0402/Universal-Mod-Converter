@@ -47,6 +47,24 @@ public static class ModGroupPruning
         result.Groups.RemoveAll(g => !keep.Contains(g));
     }
 
+    /// <summary>
+    /// Removes the group whose definition is <paramref name="group"/> from <paramref name="result"/>
+    /// when a conversion left every option of it empty, unless another group's condition or parent
+    /// link names it (Penumbra refuses dangling GUIDs). Returns the removed group's name, or null.
+    /// </summary>
+    public static string? RemoveEmptied(PenumbraMod result, JsonObject group)
+    {
+        if (result.Groups.FirstOrDefault(g => ReferenceEquals(g.Node, group)) is not { } emptied ||
+            emptied.IsImc || emptied.Containers.Any(c => !c.IsEmpty))
+            return null;
+        var referenced = new HashSet<Guid>();
+        foreach (var other in result.Groups.Where(g => g != emptied)) CollectReferences(other.Node, referenced, topLevel: true);
+        var ids = emptied.Options.Select(o => Json.GetString(o["Id"])).Append(Json.GetString(emptied.Node["Id"]));
+        if (ids.Any(id => Guid.TryParse(id, out var guid) && referenced.Contains(guid))) return null;
+        result.Groups.Remove(emptied);
+        return emptied.Name;
+    }
+
     private static void CollectReferences(JsonNode? node, HashSet<Guid> output, bool topLevel)
     {
         if (node is not JsonObject obj) return;

@@ -401,6 +401,10 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         }
         else Widgets.Muted("No emote selected.");
 
+        // An emote can go to several emotes at once, each its own entry of the plan.
+        var ticks = !loopedOnly && source.Kind == AnimationSourceKind.Emote;
+        if (ticks) DrawEmoteTicks(source, emotes);
+
         var filter = _emoteFilter.Trim();
         var candidates = emotes.Where(e => e.Id != source.EmoteId && (!loopedOnly || e.IsLooped)).ToList();
         var missing = candidates.Count(e => e.Id != session.AnimationTargetEmote && !session.CanSwapToEmote(source, e));
@@ -424,11 +428,64 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         {
             var emote = shown[i];
             using var id = ImRaii.PushId((int)emote.Id);
+            if (ticks)
+            {
+                var start = ImGui.GetCursorPosY();
+                ImGui.SetCursorPosY(start + (rowHeight - ImGui.GetFrameHeight()) / 2);
+                var ticked = session.AnimationTickedEmotes.Contains(emote.Id);
+                if (ImGui.Checkbox("##tick", ref ticked)) session.SetAnimationEmoteTicked(emote.Id, ticked);
+                Widgets.Tooltip("Tick to add a swap to this emote with the others ticked.");
+                ImGui.SameLine();
+                ImGui.SetCursorPosY(start);
+            }
             if (EmoteRow(emote.Icon, emote.Name, emote.Id == session.AnimationTargetEmote, true,
                     string.Join("\n", emote.Timelines.Select(t => $"{t.Label}: {t.Key}")), session.ModdedEmote(source, emote), rowHeight))
                 session.SetAnimationTargetEmote(emote.Id);
         });
     }
+
+    /// <summary>
+    /// Above the emote list: whether every version of the animation becomes an option, and the
+    /// buttons that tick emotes and add a swap to each ticked one to the plan.
+    /// </summary>
+    private void DrawEmoteTicks(AnimationSource source, IReadOnlyList<EmoteInfo> emotes)
+    {
+        if (session.OffersEveryVersion(source))
+        {
+            var every = session.AnimationEveryVersion;
+            if (ImGui.Checkbox("Every version as an option", ref every)) session.SetAnimationEveryVersion(every);
+            var group = source.Providers.FirstOrDefault(p => !p.Address.IsDefault)?.Label is { } label && label.Contains(" / ")
+                ? label[..label.IndexOf(" / ", StringComparison.Ordinal)]
+                : "an option group";
+            Widgets.Tooltip($"The options of '{group}' each have their own version of this animation. Ticked, every emote it goes " +
+                            "to gets a single-select group per race in Penumbra, with \"-\" and an option for each version, so " +
+                            "each emote plays the version you pick there. Every version is copied once per emote.\n\n" +
+                            "Converting in place, the versions leave their options, and the group goes once it is empty; " +
+                            "adding to this mod keeps it as it is. Unticked, one version has to be chosen.");
+        }
+
+        var count = session.AnimationTickedEmotes.Count;
+        if (Widgets.Button("Tick all looped##TickLooped", null))
+            session.TickEmotes(emotes.Where(e => e.IsLooped));
+        Widgets.Tooltip("Tick every looped emote (dances, Box, sits, dozes...) this animation can go to. The game has no " +
+                        "list of dances of its own, so untick what you do not want.");
+        ImGui.SameLine();
+        if (Widgets.Button("Clear ticks##ClearTicks", count == 0 ? "Nothing is ticked." : null))
+            session.ClearTickedEmotes();
+        ImGui.SameLine();
+        if (Widgets.Button($"Add {count} ticked to the plan##AddTicked", count == 0 ? "Tick the emotes to add first." : null,
+                primary: count > 0))
+            _tickMessage = session.EnqueueTickedEmotes();
+        Widgets.Tooltip("Add a swap to each ticked emote to the conversion plan, one entry each, as if each had been chosen " +
+                        "and added in turn. Swaps of this animation to several emotes are planned together.");
+        if (_tickMessage != null)
+        {
+            Widgets.ColoredWrapped(Theme.Warning, _tickMessage);
+            if (ImGui.IsItemClicked()) _tickMessage = null;
+        }
+    }
+
+    private string? _tickMessage;
 
     // ── Facial expressions ──────────────────────────────────────────────────
 

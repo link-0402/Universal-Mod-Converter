@@ -71,6 +71,16 @@ internal sealed class QueuePanel(ConverterSession session)
                 if ((entry.Diagnostics.FirstOrDefault(d => d.IsBlocker) ?? entry.Diagnostics.FirstOrDefault()) is { } reason)
                     Widgets.Tooltip(reason.Message);
             }
+            else if (entry.Task.AnimationRequest is { EveryVersion: true })
+            {
+                ImGui.SameLine();
+                ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
+                Widgets.Badge("Every version", Theme.Accent);
+                var targets = session.SwapChoiceGroup(entry).Select(e => e.Task.AnimationRequest!.Variants[0].Label);
+                Widgets.Tooltip($"{string.Join(", ", targets)} each get a single-select option group per race whose options are the " +
+                                $"versions of {entry.Source.Name} in the mod's options, so each emote plays the version picked " +
+                                "there. Each group starts on \"-\"; choose one in Penumbra.");
+            }
             else if (session.SwapChoiceGroup(entry) is { Count: > 1 } group)
             {
                 ImGui.SameLine();

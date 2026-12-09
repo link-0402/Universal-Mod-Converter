@@ -44,6 +44,7 @@ internal static class AnimationTests
         ("An idle goes to a looped emote, its start left out where the emote has none", IdleToLoopedEmote),
         ("A looped emote goes into slot groups and keeps its own place as the output mode says", LoopedEmoteToSlotGroups),
         ("Swaps of one animation to several emotes become one choice per race", SwapsToSeveralEmotesBecomeAChoice),
+        ("Every version of an emote becomes an option of each emote's group", EveryVersionBecomesAnOptionPerEmote),
         ("A standing idle goes into chair sitting slots and keeps its own place as the output mode says", IdleToOtherFamily),
         ("A facial expression swaps to another, with its timeline in every option", FaceSwap),
         ("Attaching an expression names the face in the body's timeline", ExpressionAttach),
@@ -1093,6 +1094,73 @@ internal static class AnimationTests
             Assert.Equal(new[] { "-", "/Three", "/Five" }, options.Keys.ToArray());
             Assert.Equal(new[] { Loop5, Start5 }.Order().ToArray(), options["/Five"].Keys.Order().ToArray());
             Assert.Equal(mode == ConversionOutputMode.AddToMod ? new[] { BoxLoop, BoxStart } : [], Keys(plan));
+        }
+    }
+
+    /// <summary>
+    /// A mod whose options each hold their own version of an emote, swapped to several emotes with
+    /// every version: each emote gets a group of its own with "-" and an option per version, named
+    /// after its option. A version that cannot be renamed is left out with a warning. Converting in
+    /// place empties the options, so their group goes; adding to the mod keeps it.
+    /// </summary>
+    private static void EveryVersionBecomesAnOptionPerEmote()
+    {
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop)];
+        AnimationConversionRequest Swap(string label, string loop, string start)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+                EveryVersion = true,
+            };
+        var toThree = Swap("/Three", Loop3, Start3);
+        var toFive = Swap("/Five", Loop5, Start5);
+        string Groups(params AnimationConversionRequest?[] requests)
+            => string.Join(" ", AnimationSwapChoices.Group(requests, ConversionOutputMode.InPlace).Select(g => string.Join(",", g)));
+        Assert.Equal("0,1", Groups(toThree, toFive));
+        Assert.Equal("0,1", Groups(toThree, toFive with { EveryVersion = false }));
+        Assert.Equal("0 1", Groups(toThree, toFive with { EveryVersion = false, SourceContainer = new ContainerAddress(0, 1) }));
+
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Dances","Options":[
+              {"Name":"Off"},
+              {"Name":"Sway","Files":{"{{{BoxLoop}}}":"Dances\\Sway\\loop.pap"}},
+              {"Name":"Spin","Files":{"{{{BoxLoop}}}":"Dances\\Spin\\loop.pap"}},
+              {"Name":"Broken","Files":{"{{{BoxLoop}}}":"Dances\\Broken\\loop.pap"}}]}]
+            """);
+        mod.File("Dances/Sway/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        mod.File("Dances/Spin/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+        mod.File("Dances/Broken/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 1)]));
+
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
+            Assert.True(request.EveryVersion, "every version carries over");
+            var plan = Planner(BoxGame()).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped" && d.Message.Contains("Broken")),
+                string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
+
+            var created = plan.Result.Groups.Where(g => g.Name != "Dances").ToList();
+            Assert.Equal(new[] { "/Three (", "/Five (" }, created.Select(g => g.Name[..(g.Name.IndexOf('(') + 1)]).ToArray());
+            foreach (var group in created)
+            {
+                Assert.Equal("Single", group.Type);
+                var options = SlotOptions(group);
+                Assert.Equal(new[] { "-", "Sway", "Spin" }, options.Keys.ToArray());
+                var loop = group.Name.StartsWith("/Three") ? Loop3 : Loop5;
+                Assert.Equal(new[] { loop }, options["Sway"].Keys.ToArray());
+                Assert.True(options["Sway"][loop] != options["Spin"][loop], "each version keeps a file of its own");
+                var written = plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
+                    GamePath.NormalizeLocal(f.Destination) == GamePath.NormalizeLocal(options["Spin"][loop]));
+                Assert.Equal(loop == Loop3 ? "cbem_pose03_1lp" : "cbem_pose05_1lp", new PapFile(written.Content!).Entries.Single().Name);
+            }
+
+            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "Dances");
+            if (mode == ConversionOutputMode.AddToMod)
+                Assert.True(dances != null && dances.Containers.Count(c => !c.IsEmpty) == 3, "adding to the mod keeps the versions where they are");
+            else
+                Assert.True(dances == null, "the emptied group goes");
         }
     }
 

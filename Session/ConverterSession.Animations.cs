@@ -58,6 +58,20 @@ public sealed partial class ConverterSession
     public uint AnimationTargetEmote { get; private set; }
 
     /// <summary>
+    /// Emote swap: the emotes ticked to be added to the plan at once, one entry each (see
+    /// <see cref="EnqueueTickedEmotes"/>). They do not change what the cards describe.
+    /// </summary>
+    public IReadOnlySet<uint> AnimationTickedEmotes => _tickedEmotes;
+    private readonly HashSet<uint> _tickedEmotes = [];
+
+    /// <summary>
+    /// Emote swap, where options of one group each have their own version of the animation
+    /// (see <see cref="OffersEveryVersion"/>): every version becomes an option of a group per
+    /// destination emote, rather than one being chosen. On by default.
+    /// </summary>
+    public bool AnimationEveryVersion { get; private set; } = true;
+
+    /// <summary>
     /// Whether the swap goes to the other kind: an idle to a looped emote (see
     /// <see cref="AnimationTargetEmote"/>) instead of its slots, or a looped emote into idle slots
     /// of <see cref="AnimationTargetFamily"/> (see <see cref="AnimationOutputSlots"/>) instead of
@@ -241,6 +255,8 @@ public sealed partial class ConverterSession
         AnimationOperation = source.Kind == AnimationSourceKind.Other ? AnimationOperation.Retarget : AnimationOperation.Swap;
         AnimationAlsoRetargets = false;
         AnimationTargetEmote = 0;
+        _tickedEmotes.Clear();
+        AnimationEveryVersion = true;
         AnimationAcrossKinds = false;
         AnimationTargetFamily = source.Kind == AnimationSourceKind.Idle && IdleSlots.GetFamily(source.Family ?? string.Empty) != null
             ? source.Family!
@@ -314,6 +330,46 @@ public sealed partial class ConverterSession
             GameData.Animations.FindEmote(id) is { } emote &&
             (!CanSwapToEmote(source, emote) || source.Kind == AnimationSourceKind.Idle && !emote.IsLooped)) return;
         AnimationTargetEmote = id;
+        MarkDirty();
+    }
+
+    /// <summary>Whether the emote can be ticked for adding to the plan: one the selection could be swapped to.</summary>
+    public bool CanTickEmote(AnimationSource source, EmoteInfo emote)
+        => source.Kind == AnimationSourceKind.Emote && emote.Id != source.EmoteId && CanSwapToEmote(source, emote);
+
+    public void SetAnimationEmoteTicked(uint id, bool ticked)
+    {
+        if (ticked && (Source?.Animation is not { } source || !GameData.Animations.EmotesReady ||
+                       GameData.Animations.FindEmote(id) is not { } emote || !CanTickEmote(source, emote))) return;
+        if (ticked) _tickedEmotes.Add(id);
+        else _tickedEmotes.Remove(id);
+    }
+
+    /// <summary>Ticks every emote of <paramref name="emotes"/> that can be ticked.</summary>
+    public void TickEmotes(IEnumerable<EmoteInfo> emotes)
+    {
+        foreach (var emote in emotes) SetAnimationEmoteTicked(emote.Id, true);
+    }
+
+    public void ClearTickedEmotes() => _tickedEmotes.Clear();
+
+    /// <summary>
+    /// Whether the selection can turn every version of the animation into an option (see
+    /// <see cref="AnimationConversionRequest.EveryVersion"/>): an emote swapped to another emote,
+    /// whose versions are all in options of one group.
+    /// </summary>
+    public bool OffersEveryVersion(AnimationSource source)
+        => source is { Kind: AnimationSourceKind.Emote, HasVariants: true } &&
+           AnimationOperation == AnimationOperation.Swap && !EmoteToSlots(source) &&
+           source.Providers.Where(p => !p.Address.IsDefault).Select(p => p.Address.Group).Distinct().Count() == 1;
+
+    /// <summary>Whether the selection's swap turns every version into an option.</summary>
+    private bool UsesEveryVersion(AnimationSource source) => AnimationEveryVersion && OffersEveryVersion(source);
+
+    public void SetAnimationEveryVersion(bool every)
+    {
+        if (every == AnimationEveryVersion) return;
+        AnimationEveryVersion = every;
         MarkDirty();
     }
 
@@ -563,7 +619,7 @@ public sealed partial class ConverterSession
             };
 
         if (source.Kind == AnimationSourceKind.Emote)
-            return request with { Variants = [EmoteVariant(source)] };
+            return request with { Variants = [EmoteVariant(source)], EveryVersion = UsesEveryVersion(source) };
         return GameData.Animations.FindExpression(AnimationTargetEmote) is { } expression
             ? request with { Variants = [FaceVariant(source, expression)] }
             : null;
@@ -673,7 +729,8 @@ public sealed partial class ConverterSession
         if (EmoteToSlots(source))
             return DescribeSlots(source);
         if (source.Kind == AnimationSourceKind.Emote)
-            return $"{source.Label} → /{GameData.Animations.FindEmote(AnimationTargetEmote)?.Name ?? "?"}";
+            return $"{source.Label} → /{GameData.Animations.FindEmote(AnimationTargetEmote)?.Name ?? "?"}" +
+                   (UsesEveryVersion(source) ? " (every version)" : string.Empty);
         return $"{source.Label} → /{GameData.Animations.FindExpression(AnimationTargetEmote)?.Name ?? "?"}";
     }
 

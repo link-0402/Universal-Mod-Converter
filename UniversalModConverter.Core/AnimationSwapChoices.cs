@@ -30,7 +30,10 @@ public static class AnimationSwapChoices
            a.Mode == b.Mode && a.KeepOriginal == b.KeepOriginal && Equals(a.Expression, b.Expression) &&
            a.SourceRace == b.SourceRace && a.IncludeSourceRace == b.IncludeSourceRace &&
            Races(a).SequenceEqual(Races(b)) &&
-           (a.SourceContainer == null || b.SourceContainer == null || a.SourceContainer == b.SourceContainer);
+           (Unchosen(a) || Unchosen(b) || a.SourceContainer == b.SourceContainer && a.EveryVersion == b.EveryVersion);
+
+    /// <summary>Whether neither a version nor every version was chosen for the request.</summary>
+    private static bool Unchosen(AnimationConversionRequest request) => request is { SourceContainer: null, EveryVersion: false };
 
     private static IEnumerable<ushort> Races(AnimationConversionRequest request)
         => request.TargetRaces.IsDefault ? [] : request.TargetRaces.Distinct().Order();
@@ -61,6 +64,8 @@ public static class AnimationSwapChoices
     /// <summary>
     /// One swap to every destination of <paramref name="requests"/> (a group from <see cref="Group"/>),
     /// in their order, each the option of a group per race named after <paramref name="groupName"/>.
+    /// With every version chosen, each destination gets groups of its own instead, whose options are
+    /// the versions (see <see cref="AnimationConversionRequest.EveryVersion"/>).
     /// </summary>
     public static AnimationConversionRequest Combine(IReadOnlyList<AnimationConversionRequest> requests,
         ConversionOutputMode mode, string groupName)
@@ -72,6 +77,7 @@ public static class AnimationSwapChoices
             SlotGroupName   = groupName,
             ChoosesEmote    = true,
             SourceContainer = requests.Select(r => r.SourceContainer).FirstOrDefault(c => c != null),
+            EveryVersion    = requests.Any(r => r.EveryVersion),
             Description     = string.Join(" + ", requests.Select(r => r.Description)),
         };
     }
