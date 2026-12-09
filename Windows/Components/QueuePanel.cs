@@ -79,11 +79,12 @@ internal sealed class QueuePanel(ConverterSession session)
                 var targets = string.Join(", ", session.SwapChoiceGroup(entry).Select(e => e.Task.AnimationRequest!.Variants[0].Label));
                 Widgets.Tooltip(every.GroupPerVersion
                     ? $"Each version of {entry.Source.Name} in the mod's options gets a single-select option group whose options " +
-                      $"are {targets}, so you pick the emote each version plays as. Each group starts on \"-\"; choose in " +
+                      $"are {entry.Source.Name} itself and {targets}, so you pick the emote each version plays as; a version " +
+                      "alone in a group of its own gets them as new options there. Each new group starts on \"-\"; choose in " +
                       "Penumbra. Where two versions pick the same emote, Penumbra takes each file from the group lower in the list."
-                    : $"{targets} each get a single-select option group whose options are the " +
-                      $"versions of {entry.Source.Name} in the mod's options, so each emote plays the version picked " +
-                      "there. Each group starts on \"-\"; choose one in Penumbra.");
+                    : $"{targets} {(session.SwapChoiceGroup(entry).Count == 1 ? "gets" : "each get")} a single-select option group " +
+                      $"whose options are the versions of {entry.Source.Name} in the mod's options, so each emote plays the " +
+                      "version picked there. Each group starts on \"-\"; choose one in Penumbra.");
             }
             else if (session.SwapChoiceGroup(entry) is { Count: > 1 } group)
             {

@@ -65,17 +65,18 @@ public sealed partial class ConverterSession
     private readonly HashSet<uint> _tickedEmotes = [];
 
     /// <summary>
-    /// Emote swap to several ticked emotes, where options of one group each have their own version
-    /// of the animation (see <see cref="OffersEveryVersion"/>): every version becomes an option of a
-    /// group per destination emote, rather than one being chosen, or the other way round (see
+    /// Emote swap, where options of the mod each have their own version of the animation (see
+    /// <see cref="OffersEveryVersion"/>): every version becomes an option of a group per destination
+    /// emote, rather than one being chosen, or the other way round (see
     /// <see cref="AnimationGroupPerVersion"/>). On by default.
     /// </summary>
     public bool AnimationEveryVersion { get; private set; } = true;
 
     /// <summary>
     /// With <see cref="AnimationEveryVersion"/>: each version gets a group whose options are the
-    /// destination emotes, rather than each emote a group per race whose options are the versions
-    /// (see <see cref="AnimationConversionRequest.GroupPerVersion"/>). Off by default.
+    /// destination emotes, rather than each emote a group whose options are the versions (see
+    /// <see cref="AnimationConversionRequest.GroupPerVersion"/>). On by default where each version
+    /// already sits alone in a group of its own.
     /// </summary>
     public bool AnimationGroupPerVersion { get; private set; }
 
@@ -265,7 +266,7 @@ public sealed partial class ConverterSession
         AnimationTargetEmote = 0;
         _tickedEmotes.Clear();
         AnimationEveryVersion = true;
-        AnimationGroupPerVersion = false;
+        AnimationGroupPerVersion = VersionsInOwnGroups(source);
         AnimationAcrossKinds = false;
         AnimationTargetFamily = source.Kind == AnimationSourceKind.Idle && IdleSlots.GetFamily(source.Family ?? string.Empty) != null
             ? source.Family!
@@ -365,22 +366,31 @@ public sealed partial class ConverterSession
     /// <summary>
     /// Whether the selection can turn every version of the animation into an option (see
     /// <see cref="AnimationConversionRequest.EveryVersion"/>): an emote swapped to another emote,
-    /// whose versions are all in options of one group.
+    /// whose options, two at least, of one group or several, have versions of their own.
     /// </summary>
     public bool OffersEveryVersion(AnimationSource source)
         => source is { Kind: AnimationSourceKind.Emote, HasVariants: true } &&
            AnimationOperation == AnimationOperation.Swap && !EmoteToSlots(source) &&
-           source.Providers.Where(p => !p.Address.IsDefault).Select(p => p.Address.Group).Distinct().Count() == 1;
+           AnimationSwapChoices.HasVersions(source.Providers.Select(p => p.Address));
 
     /// <summary>
-    /// Whether the selection's swap turns every version into an option: only while two or more
-    /// ticked emotes are added at once (see <see cref="EnqueueTickedEmotes"/>), so a swap to one
-    /// emote stays as it always was.
+    /// Whether the selection's swap turns every version into an option: whenever it can and the
+    /// box is ticked, for one emote added as for several. Unticked, one version has to be chosen.
     /// </summary>
-    private bool UsesEveryVersion(AnimationSource source) => _addingSeveralTicked && AnimationEveryVersion && OffersEveryVersion(source);
+    private bool UsesEveryVersion(AnimationSource source) => AnimationEveryVersion && OffersEveryVersion(source);
 
-    /// <summary>Set while <see cref="EnqueueTickedEmotes"/> adds two or more emotes.</summary>
-    private bool _addingSeveralTicked;
+    /// <summary>
+    /// Whether the source's versions each sit alone in a group of their own, in an option named after
+    /// the emote, the mod being laid out a group per version already: then a group per version is
+    /// what fits it (see <see cref="AnimationSwapChoices.InGroupsPerVersion"/>).
+    /// </summary>
+    private bool VersionsInOwnGroups(AnimationSource source)
+        => source.Kind == AnimationSourceKind.Emote && AnimationSwapChoices.InGroupsPerVersion(
+            source.Providers.Select(p => (p.Address, p.Label)), SourceEmoteLabel(source));
+
+    /// <summary>The source emote's own name, as a swap to it names its option, without what it shares its animations with.</summary>
+    private string SourceEmoteLabel(AnimationSource source)
+        => (GameData.Animations.EmotesReady ? GameData.Animations.FindEmote(source.EmoteId)?.Name : null) ?? source.Label;
 
     public void SetAnimationEveryVersion(bool every)
     {
@@ -644,9 +654,10 @@ public sealed partial class ConverterSession
         if (source.Kind == AnimationSourceKind.Emote)
             return request with
             {
-                Variants        = [EmoteVariant(source)],
-                EveryVersion    = UsesEveryVersion(source),
-                GroupPerVersion = UsesEveryVersion(source) && AnimationGroupPerVersion,
+                Variants         = [EmoteVariant(source)],
+                EveryVersion     = UsesEveryVersion(source),
+                GroupPerVersion  = UsesEveryVersion(source) && AnimationGroupPerVersion,
+                SourceEmoteLabel = SourceEmoteLabel(source),
             };
         return GameData.Animations.FindExpression(AnimationTargetEmote) is { } expression
             ? request with { Variants = [FaceVariant(source, expression)] }

@@ -198,8 +198,9 @@ public sealed class ModConverterService
                 if (!merged.Rejected)
                     entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group", request is { EveryVersion: true, GroupPerVersion: true }
                         ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: each version of the " +
-                          "animation gets a single-select group whose options are " +
-                          $"{string.Join(", ", request.Variants.Select(v => v.Label))}. Each group starts on \"-\"; choose in Penumbra."
+                          $"animation gets a single-select group whose options are {entry.Source.Name} itself and " +
+                          $"{string.Join(", ", request.Variants.Select(v => v.Label))}, or takes them as new options of a group " +
+                          "of its own. Each new group starts on \"-\"; choose in Penumbra."
                         : request.EveryVersion
                         ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: " +
                           $"{string.Join(", ", request.Variants.Select(v => v.Label))} each get a single-select group " +

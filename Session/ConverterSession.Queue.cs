@@ -184,7 +184,6 @@ public sealed partial class ConverterSession
             return null;
         var chosen = AnimationTargetEmote;
         var skipped = new List<string>();
-        _addingSeveralTicked = _tickedEmotes.Count > 1;
         try
         {
             foreach (var emote in GameData.Animations.Emotes.Where(e => _tickedEmotes.Contains(e.Id)).ToList())
@@ -196,7 +195,6 @@ public sealed partial class ConverterSession
         }
         finally
         {
-            _addingSeveralTicked = false;
             AnimationTargetEmote = chosen;
         }
         _tickedEmotes.Clear();

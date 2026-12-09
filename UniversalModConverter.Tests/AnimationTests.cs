@@ -81,6 +81,11 @@ internal static class AnimationTests
         ("Races that played the file at the source get it where they play the destination", SwapFollowersGoAlong),
         ("Every version's group takes the races that played it along, leaving other races their own", VersionGroupsTakeFollowersAlong),
         ("A group per version takes the races that played it along in the same option", GroupPerVersionTakesFollowersAlong),
+        ("A mod laid out a group per version gets the emotes as options of its own groups", GroupPerVersionExtendsItsGroups),
+        ("Versions in several groups become options, laid out either way, for one emote as for several", VersionsInSeveralGroups),
+        ("A group per version takes every part of a version for the source emote, so its group goes", GroupPerVersionTakesEveryPart),
+        ("A version's options keep what its timeline plays from its own option", GroupPerVersionKeepsCompanions),
+        ("Every version is offered for two options, a group per version first where the mod is laid out so", EveryVersionDefaults),
         ("A version only followers got stays in its option, and followers alone write nothing", FollowersDoNotTakeAVersionAway),
         ("Followers leave a file the mod has in any container alone", FollowersKeepTheModsOwnFiles),
         ("A version without a race's own file lets the followers keep that file", FollowersKeepAFileOtherVersionsHold),
@@ -1132,7 +1137,8 @@ internal static class AnimationTests
     /// A mod whose options each hold their own version of an emote, swapped to several emotes with
     /// every version: each emote gets a group of its own with "-" and an option per version, named
     /// after its option. A version that cannot be renamed is left out with a warning. Converting in
-    /// place empties the options, so their group goes; adding to the mod keeps it.
+    /// place or adding to the mod, the versions stay in their group, named after its emote, which
+    /// still plays each of them.
     /// </summary>
     private static void EveryVersionBecomesAnOptionPerEmote()
     {
@@ -1195,12 +1201,12 @@ internal static class AnimationTests
             // The group the versions came from, where it stays, is named after its emote and starts with "-".
             Assert.True(plan.Result.Groups.All(g => g.Name != "Dances"), "the source group is renamed or gone");
             var left = dances?.Containers.Where(c => !c.IsEmpty).Select(c => Json.GetString(c.Node["Name"])).ToArray() ?? [];
-            if (mode == ConversionOutputMode.AddToMod)
-                Assert.Equal(new[] { "Sway", "Spin", "Broken" }, left);
-            else if (mode == ConversionOutputMode.InPlace)
-                Assert.Equal(new[] { "Broken" }, left); // the version no emote takes stays where it was
-            else
+            if (mode == ConversionOutputMode.NewMod)
                 Assert.True(dances == null, "a new mod holds only the new groups");
+            else
+                Assert.Equal(new[] { "Sway", "Spin", "Broken" }, left); // the source emote still plays every version
+            if (mode == ConversionOutputMode.InPlace)
+                Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "no version's file goes");
             if (dances != null)
             {
                 Assert.Equal(new[] { "-", "Off", "Sway", "Spin", "Broken" }, dances.Options.Select(o => Json.GetString(o["Name"])).ToArray());
@@ -1234,11 +1240,12 @@ internal static class AnimationTests
 
     /// <summary>
     /// Every version as an option, a group per version: each version gets one single-select group
-    /// for every race, named after its option, with "-" and an option per emote, all at one
-    /// priority above the mod's others. Sway's Midlander female has no start, so Default's fills in;
-    /// Spin has no Midlander female at all, so its group plays only the male's. Broken cannot be
-    /// renamed and gets no group. Converting in place empties what was placed; Broken keeps the
-    /// source group, named after its emote.
+    /// for every race, named after its option, with "-", an option for /Box that plays the version as
+    /// it is, and an option per emote, all at one priority above the mod's others. Sway's Midlander
+    /// female has no start, so Default's fills in; Spin has no Midlander female at all, so its group
+    /// plays only the male's. Broken cannot be renamed, so its group plays it only as /Box.
+    /// Converting in place, every version leaves the source group, which goes; adding to the mod
+    /// keeps it as it is, unrenamed.
     /// </summary>
     private static void EveryVersionGetsAGroupOfEmotes()
     {
@@ -1288,9 +1295,8 @@ internal static class AnimationTests
                 string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_copies"), "the plan says how much it writes");
 
-            var created = plan.Result.Groups.Where(g => g.Name is "Sway" or "Spin").ToList();
-            Assert.Equal(new[] { "Sway", "Spin" }, created.Select(g => g.Name).ToArray());
-            Assert.True(plan.Result.Groups.All(g => !g.Name.StartsWith("Broken")), "a version no emote takes gets no group");
+            var created = plan.Result.Groups.Where(g => g.Name is "Sway" or "Spin" or "Broken").ToList();
+            Assert.Equal(new[] { "Sway", "Spin", "Broken" }, created.Select(g => g.Name).ToArray());
             var priority = Json.GetInt(created[0].Node["Priority"], 0);
             Assert.True(created.All(g => Json.GetInt(g.Node["Priority"], 0) == priority), "the version groups share one priority");
             Assert.True(plan.Result.Groups.Except(created).All(g => Json.GetInt(g.Node["Priority"], 0) < priority),
@@ -1300,10 +1306,21 @@ internal static class AnimationTests
                 Assert.Equal("Single", group.Type);
                 Assert.Equal(0, Json.GetInt(group.Node["DefaultSettings"], -1));
                 Assert.True(Json.GetString(group.Node["Description"])!.StartsWith("Choose the emote "), Json.GetString(group.Node["Description"]) ?? "");
-                Assert.Equal(new[] { "-", "/Three", "/Five" }, SlotOptions(group).Keys.ToArray());
+                Assert.Equal(group.Name == "Broken" ? new[] { "-", "/Box" } : ["-", "/Box", "/Three", "/Five"], SlotOptions(group).Keys.ToArray());
             }
             var sway = SlotOptions(created[0]);
             var spin = SlotOptions(created[1]);
+            // The option for /Box plays each version as it is, at its own game paths, Default's start filling in.
+            string Kept(string local) => mode == ConversionOutputMode.NewMod
+                ? GamePath.NormalizeLocal(plan.Files.Single(f => f.Operation == LocalFileOperation.Copy &&
+                                                                 GamePath.NormalizeLocal(f.Destination) == local).Source!)
+                : local;
+            Assert.Equal(new[] { BoxLoop, Female(BoxLoop), Female(BoxStart) }.Order().ToArray(), sway["/Box"].Keys.Order().ToArray());
+            Assert.Equal(@"dances\sway\loop.pap", Kept(sway["/Box"][BoxLoop]));
+            Assert.Equal(@"dances\sway\female.pap", Kept(sway["/Box"][Female(BoxLoop)]));
+            Assert.Equal(@"default\start.pap", Kept(sway["/Box"][Female(BoxStart)]));
+            Assert.Equal(new[] { BoxLoop }, spin["/Box"].Keys.ToArray());
+            Assert.Equal(@"dances\broken\loop.pap", Kept(SlotOptions(created[2])["/Box"][BoxLoop]));
             // One option spans every race the version has, Default filling in the Midlander female's start.
             Assert.Equal(new[] { Loop3, Female(Loop3), Female(Start3) }.Order().ToArray(), sway["/Three"].Keys.Order().ToArray());
             Assert.Equal(new[] { Loop5, Female(Loop5), Female(Start5) }.Order().ToArray(), sway["/Five"].Keys.Order().ToArray());
@@ -1316,21 +1333,29 @@ internal static class AnimationTests
             Assert.Equal(new[] { Loop5 }, spin["/Five"].Keys.ToArray());
             Assert.True(sway["/Three"][Loop3] != spin["/Three"][Loop3], "each version keeps a file of its own");
 
-            // The group the versions came from: Broken stays where it was, in place and added to the mod.
-            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "/Box");
-            Assert.True(plan.Result.Groups.All(g => g.Name != "Dances"), "the source group is renamed or gone");
-            var left = dances?.Containers.Where(c => !c.IsEmpty).Select(c => Json.GetString(c.Node["Name"])).ToArray() ?? [];
+            // The group the versions came from: kept as it is added to the mod, gone in place, nothing lost.
+            Assert.True(plan.Result.Groups.All(g => g.Name != "/Box"), "the source group is never named as a choice");
+            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "Dances");
             if (mode == ConversionOutputMode.AddToMod)
             {
-                Assert.Equal(new[] { "Sway", "Spin", "Broken" }, left);
+                Assert.Equal(new[] { "Sway", "Spin", "Broken" },
+                    dances!.Containers.Where(c => !c.IsEmpty).Select(c => Json.GetString(c.Node["Name"])).ToArray());
+                Assert.Equal(new[] { "Off", "Sway", "Spin", "Broken" }, dances.Options.Select(o => Json.GetString(o["Name"])).ToArray());
                 Assert.Equal(new[] { Female(BoxStart) }, Keys(plan));
             }
-            else if (mode == ConversionOutputMode.InPlace)
+            else
             {
-                Assert.Equal(new[] { "Broken" }, left);
+                Assert.True(dances == null, $"{mode}: every version left the source group");
                 Assert.Equal(Array.Empty<string>(), Keys(plan)); // Default's start went into Sway's group
             }
-            else Assert.True(dances == null, "a new mod holds only the new groups");
+            if (mode == ConversionOutputMode.NewMod)
+                Assert.Equal(0, AnimationConversionVerifierIssues(mod, plan)); // the kept files are carried over
+            if (mode == ConversionOutputMode.InPlace)
+            {
+                Assert.True(plan.Changes.Any(c => c.Category == "Group" && c.Scope == "Dances" && c.To.StartsWith("removed")),
+                    "the plan says the group goes");
+                Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "every version's file is still played");
+            }
         }
 
         // Every version placed, converting in place: the source group goes.
@@ -1350,7 +1375,7 @@ internal static class AnimationTests
         // One emote alone gets a group per version too.
         var alone = Planner(TwoRaceBoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
         Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
-        Assert.Equal(new[] { "-", "/Three" }, SlotOptions(alone.Result.Groups.Single(g => g.Name == "Sway")).Keys.ToArray());
+        Assert.Equal(new[] { "-", "/Box", "/Three" }, SlotOptions(alone.Result.Groups.Single(g => g.Name == "Sway")).Keys.ToArray());
 
         // Two emotes that load the same file are two options of one group: both keep it.
         var alias = Swap("/Alias", Loop3, Start3);
@@ -1358,7 +1383,7 @@ internal static class AnimationTests
         Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));
         Assert.True(!shared.Diagnostics.Any(d => d.Code == "shared_destination"), string.Join(" ", shared.Diagnostics.Select(d => d.Code)));
         var both = SlotOptions(shared.Result.Groups.Single(g => g.Name == "Sway"));
-        Assert.Equal(new[] { "-", "/Three", "/Alias" }, both.Keys.ToArray());
+        Assert.Equal(new[] { "-", "/Box", "/Three", "/Alias" }, both.Keys.ToArray());
         Assert.Equal(both["/Three"][Loop3], both["/Alias"][Loop3]);
     }
 
@@ -1386,7 +1411,7 @@ internal static class AnimationTests
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
         var green = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Green"));
         var blue = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Blue"));
-        Assert.Equal(new[] { "-", "Bee's Knees" }, green.Keys.ToArray());
+        Assert.Equal(new[] { "-", "test", "Bee's Knees" }, green.Keys.ToArray());
         Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), green["Bee's Knees"].Keys.Order().ToArray());
         Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), blue["Bee's Knees"].Keys.Order().ToArray());
         PapFile At(string local) => new(plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
@@ -1395,6 +1420,341 @@ internal static class AnimationTests
         Assert.Equal(blue["Bee's Knees"][midlander], blue["Bee's Knees"][miqote]);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file"), "told");
         Assert.True(!plan.Diagnostics.Any(d => d.Message.Contains(" group there")), "no race group to follow in this layout");
+    }
+
+    /// <summary>
+    /// Each dance in a single-select group of its own, as a group per version leaves a mod: "-", the
+    /// dance as /Box and as /Seven. Swapped to /Three and /Five with a group per version, adding to
+    /// the mod or in place, no group is added: each takes /Three and /Five as options after its
+    /// own, which stay as they are, as do its priority and default; /Box is an option there already.
+    /// An emote that is already an option there is left out, which is said. A new mod gets new
+    /// groups, named apart from the dances' own; a multi-select group is not extended.
+    /// </summary>
+    private static void GroupPerVersionExtendsItsGroups()
+    {
+        const string seven = "chara/human/c0101/animation/a0001/bt_common/emote/pose07_loop.pap";
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop)];
+        AnimationConversionRequest Swap(string label, string loop, string start)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+                EveryVersion = true,
+                GroupPerVersion = true,
+            };
+        AnimationConversionRequest Both(ConversionOutputMode mode)
+            => AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3), Swap("/Five", Loop5, Start5)], mode, "/Box");
+        string Dance(string name, string type = "Single", bool three = false)
+            => $$$"""{"Type":"{{{type}}}","Name":"{{{name}}}","Priority":2,"DefaultSettings":1,"Options":[{"Name":"-"},""" +
+               $$$"""{"Name":"/Box","Files":{"{{{BoxLoop}}}":"{{{name}}}\\box.pap"}},""" +
+               $$$"""{"Name":"/Seven","Files":{"{{{seven}}}":"{{{name}}}\\seven.pap"}}""" +
+               (three ? $$$""",{"Name":"/Three","Files":{"{{{seven}}}":"{{{name}}}\\three.pap"}}""" : "") + "]}";
+        void Files(TempDir dir)
+        {
+            dir.File("80s/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+            dir.File("Arcadia/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+            foreach (var name in new[] { "80s", "Arcadia" })
+            {
+                dir.File($"{name}/seven.pap", BuildPap([("cbem_pose07_1lp", 0)]));
+                dir.File($"{name}/three.pap", BuildPap([("cbem_pose07_1lp", 0)], havokSize: 20));
+            }
+        }
+        string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
+
+        using var mod = new TempDir();
+        Definition(mod, "{}", $"[{Dance("80s")},{Dance("Arcadia")}]");
+        Files(mod);
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            var plan = Planner(BoxGame()).Plan(mod.Path, Both(mode));
+            Assert.True(!plan.HasBlockers, $"{mode}: " + Messages(plan));
+            Assert.Equal(new[] { "80s", "Arcadia" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+            foreach (var group in plan.Result.Groups)
+            {
+                Assert.Equal(2, Json.GetInt(group.Node["Priority"], 0));
+                Assert.Equal(1, Json.GetInt(group.Node["DefaultSettings"], -1));
+                var options = SlotOptions(group);
+                Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, options.Keys.ToArray());
+                Assert.Equal($@"{group.Name.ToLowerInvariant()}\box.pap", options["/Box"][BoxLoop]);
+                Assert.Equal($@"{group.Name.ToLowerInvariant()}\seven.pap", options["/Seven"][seven]);
+                Assert.Equal(new[] { Loop3 }, options["/Three"].Keys.ToArray());
+                Assert.Equal(new[] { Loop5 }, options["/Five"].Keys.ToArray());
+                Assert.Equal("cbem_pose05_1lp", new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
+                    GamePath.NormalizeLocal(f.Destination) == options["/Five"][Loop5]).Content!).Entries.Single().Name);
+            }
+            Assert.True(SlotOptions(plan.Result.Groups[0])["/Three"][Loop3] != SlotOptions(plan.Result.Groups[1])["/Three"][Loop3],
+                "each dance keeps a file of its own");
+            Assert.True(plan.Changes.Any(c => c is { Category: "Group", Scope: "80s" } && c.To == "2 option(s) added: /Three, /Five"),
+                string.Join("; ", plan.Changes.Select(c => $"{c.Scope}: {c.To}")));
+            Assert.True(!plan.Changes.Any(c => c.To.StartsWith("removed")), "no group goes");
+            Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "no file goes");
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_groups" && d.Message.Contains("keep their own priority")), Messages(plan));
+        }
+
+        // An emote that shares its animations is labelled with what it shares them with; its option takes its own name,
+        // as a swap to it names one, so the /Box options are found.
+        const string sharedLabel = "/Box (shared with /Boxing)";
+        var sharing = Planner(BoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine(
+            [
+                Swap("/Three", Loop3, Start3) with { Description = $"{sharedLabel} → /Three", SourceEmoteLabel = "/Box" },
+                Swap("/Five", Loop5, Start5) with { Description = $"{sharedLabel} → /Five", SourceEmoteLabel = "/Box" },
+            ], ConversionOutputMode.InPlace, sharedLabel));
+        Assert.True(!sharing.HasBlockers, Messages(sharing));
+        Assert.Equal("/Box", sharing.Request.SourceEmoteLabel);
+        foreach (var group in sharing.Result.Groups)
+            Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, SlotOptions(group).Keys.ToArray());
+
+        // A new mod gets a group per dance, named apart from the dances' own groups, above the rest.
+        var copied = Planner(BoxGame()).Plan(mod.Path, Both(ConversionOutputMode.NewMod));
+        Assert.True(!copied.HasBlockers, Messages(copied));
+        Assert.Equal(new[] { "80s (2)", "Arcadia (2)" }, copied.Result.Groups.Select(g => g.Name).ToArray());
+        foreach (var group in copied.Result.Groups)
+        {
+            Assert.Equal(3, Json.GetInt(group.Node["Priority"], 0));
+            Assert.Equal(0, Json.GetInt(group.Node["DefaultSettings"], -1));
+            Assert.Equal(new[] { "-", "/Box", "/Three", "/Five" }, SlotOptions(group).Keys.ToArray());
+        }
+
+        // An emote that is already an option is left as it is.
+        using var three = new TempDir();
+        Definition(three, "{}", $"[{Dance("80s", three: true)},{Dance("Arcadia", three: true)}]");
+        Files(three);
+        var kept = Planner(BoxGame()).Plan(three.Path, Both(ConversionOutputMode.InPlace));
+        Assert.True(!kept.HasBlockers, Messages(kept));
+        foreach (var group in kept.Result.Groups)
+        {
+            var options = SlotOptions(group);
+            Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, options.Keys.ToArray());
+            Assert.Equal($@"{group.Name.ToLowerInvariant()}\three.pap", options["/Three"][seven]);
+            Assert.Equal(new[] { Loop5 }, options["/Five"].Keys.ToArray());
+        }
+        Assert.True(kept.Diagnostics.Any(d => d is { Code: "options_kept", Message: "'/Three' is already an option in 2 groups; left as it is." }),
+            Messages(kept));
+
+        // A multi-select group gets a group per version instead; in place the version leaves it, the rest stays.
+        using var multi = new TempDir();
+        Definition(multi, "{}", $"[{Dance("80s")},{Dance("Arcadia", type: "Multi")}]");
+        Files(multi);
+        var mixed = Planner(BoxGame()).Plan(multi.Path, Both(ConversionOutputMode.InPlace));
+        Assert.True(!mixed.HasBlockers, Messages(mixed));
+        Assert.Equal(new[] { "80s", "Arcadia", "Arcadia (2)" }, mixed.Result.Groups.Select(g => g.Name).ToArray());
+        Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, SlotOptions(mixed.Result.Groups[0]).Keys.ToArray());
+        var arcadia = SlotOptions(mixed.Result.Groups[1]);
+        Assert.Equal(new[] { "-", "/Box", "/Seven" }, arcadia.Keys.ToArray());
+        Assert.Equal(0, arcadia["/Box"].Count);
+        var moved = SlotOptions(mixed.Result.Groups[2]);
+        Assert.Equal(new[] { "-", "/Box", "/Three", "/Five" }, moved.Keys.ToArray());
+        Assert.Equal(@"arcadia\box.pap", moved["/Box"][BoxLoop]);
+        Assert.True(mixed.Changes.Any(c => c is { Category: "Group", Scope: "Arcadia" } && c.To.StartsWith("stays as it is")),
+            string.Join("; ", mixed.Changes.Select(c => $"{c.Scope}: {c.To}")));
+        Assert.True(mixed.Diagnostics.Any(d => d.Code == "version_groups" &&
+                                               d.Message.StartsWith("The 1 new version group has a priority above the mod's other groups, so it wins") &&
+                                               d.Message.Contains("The 1 group that took the emotes as options keeps its own priority")),
+            Messages(mixed));
+    }
+
+    /// <summary>
+    /// Versions of /Box in two groups: "80s" holds one, "Dances" two. A group per emote names each
+    /// version after its group, or after group and option where the group holds several, and the
+    /// source groups stay as they are, every version in its option. A swap to one emote needs no
+    /// version chosen in either layout; a group per version gives every version a new group, "80s"
+    /// too, since its option is not named after /Box, and in place the source groups go.
+    /// </summary>
+    private static void VersionsInSeveralGroups()
+    {
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop)];
+        AnimationConversionRequest Swap(string label, string loop, string start, bool perVersion)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+                EveryVersion = true,
+                GroupPerVersion = perVersion,
+            };
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"80s","Options":[{"Name":"-"},{"Name":"Dance","Files":{"{{{BoxLoop}}}":"80s\\box.pap"}}]},
+             {"Type":"Single","Name":"Dances","Options":[
+               {"Name":"Sway","Files":{"{{{BoxLoop}}}":"Sway\\box.pap"}},
+               {"Name":"Spin","Files":{"{{{BoxLoop}}}":"Spin\\box.pap"}}]}]
+            """);
+        mod.File("80s/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        mod.File("Sway/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 20));
+        mod.File("Spin/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+        string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
+
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            var request = AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3, false), Swap("/Five", Loop5, Start5, false)], mode, "/Box");
+            var plan = Planner(BoxGame()).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, $"{mode}: " + Messages(plan));
+            Assert.Equal(new[] { "80s", "Dances", "/Three", "/Five" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+            foreach (var group in plan.Result.Groups.Skip(2))
+                Assert.Equal(new[] { "-", "80s", "Dances: Sway", "Dances: Spin" }, SlotOptions(group).Keys.ToArray());
+            Assert.Equal(@"80s\box.pap", SlotOptions(plan.Result.Groups[0])["Dance"][BoxLoop]);
+            Assert.Equal(@"spin\box.pap", SlotOptions(plan.Result.Groups[1])["Spin"][BoxLoop]);
+            Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "no version's file goes");
+        }
+
+        // One emote alone, in either layout, without a version chosen.
+        foreach (var perVersion in new[] { false, true })
+        {
+            var request = Swap("/Three", Loop3, Start3, perVersion).ForMode(ConversionOutputMode.InPlace);
+            Assert.True(request.SourceContainer == null, "no version chosen");
+            var alone = Planner(BoxGame()).Plan(mod.Path, request);
+            Assert.True(!alone.HasBlockers, $"{perVersion}: " + Messages(alone));
+            if (!perVersion)
+            {
+                Assert.Equal(new[] { "80s", "Dances", "/Three" }, alone.Result.Groups.Select(g => g.Name).ToArray());
+                Assert.Equal(new[] { "-", "80s", "Dances: Sway", "Dances: Spin" }, SlotOptions(alone.Result.Groups[2]).Keys.ToArray());
+                continue;
+            }
+            // "80s" holds its version alone, but in an option named otherwise: it is no group per version, so it is not extended.
+            Assert.Equal(new[] { "80s (2)", "Dances: Sway", "Dances: Spin" }, alone.Result.Groups.Select(g => g.Name).ToArray());
+            foreach (var group in alone.Result.Groups)
+                Assert.Equal(new[] { "-", "/Box", "/Three" }, SlotOptions(group).Keys.ToArray());
+            Assert.Equal(@"80s\box.pap", SlotOptions(alone.Result.Groups[0])["/Box"][BoxLoop]);
+            Assert.Equal(@"sway\box.pap", SlotOptions(alone.Result.Groups[1])["/Box"][BoxLoop]);
+        }
+    }
+
+    /// <summary>
+    /// Sway and Spin each hold /Box's loop and start; /Three and /Five take only the loop. A group
+    /// per version takes the start too, into its option for /Box, so converting in place nothing is
+    /// left in the group they came from, which goes, and no file is deleted.
+    /// </summary>
+    private static void GroupPerVersionTakesEveryPart()
+    {
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop), BodyLocation(BoxStart)];
+        AnimationConversionRequest Swap(string label, string loop)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), null)],
+                EveryVersion = true,
+                GroupPerVersion = true,
+            };
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Dances","Options":[
+              {"Name":"Sway","Files":{"{{{BoxLoop}}}":"Sway\\loop.pap","{{{BoxStart}}}":"Sway\\start.pap"}},
+              {"Name":"Spin","Files":{"{{{BoxLoop}}}":"Spin\\loop.pap","{{{BoxStart}}}":"Spin\\start.pap"}}]}]
+            """);
+        mod.File("Sway/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        mod.File("Sway/start.pap", BuildPap([("cbem_loop_emot14_1st", 0)]));
+        mod.File("Spin/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+        mod.File("Spin/start.pap", BuildPap([("cbem_loop_emot14_1st", 0)], havokSize: 24));
+        var plan = Planner(BoxGame()).Plan(mod.Path,
+            AnimationSwapChoices.Combine([Swap("/Three", Loop3), Swap("/Five", Loop5)], ConversionOutputMode.InPlace, "/Box"));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(plan.Diagnostics.Any(d => d.Code == "unpaired"), "the start has nowhere to go");
+        Assert.Equal(new[] { "Sway", "Spin" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+        foreach (var group in plan.Result.Groups)
+        {
+            var options = SlotOptions(group);
+            Assert.Equal(new[] { "-", "/Box", "/Three", "/Five" }, options.Keys.ToArray());
+            Assert.Equal(new[] { BoxLoop, BoxStart }.Order().ToArray(), options["/Box"].Keys.Order().ToArray());
+            Assert.Equal($@"{group.Name.ToLowerInvariant()}\start.pap", options["/Box"][BoxStart]);
+            Assert.Equal(new[] { Loop3 }, options["/Three"].Keys.ToArray());
+        }
+        Assert.True(plan.Changes.Any(c => c is { Category: "Group", Scope: "Dances" } && c.To.StartsWith("removed")),
+            string.Join("; ", plan.Changes.Select(c => $"{c.Scope}: {c.To}")));
+        Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "every file is still played");
+    }
+
+    /// <summary>
+    /// Each dance's /Box timeline plays a sound its option holds. Choosing a new option of a group
+    /// per version must not switch it off: every option a version gets holds the sound too, at the
+    /// same file. A group of its own taking the emotes keeps it in its /Box option as well; versions
+    /// moving to new groups in place take it along, so their source group goes. A new mod keeps every
+    /// group name apart, the dances' own groups kept for the sound included.
+    /// </summary>
+    private static void GroupPerVersionKeepsCompanions()
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop)];
+        AnimationConversionRequest Swap(string label, string loop, string start)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+                EveryVersion = true,
+                GroupPerVersion = true,
+            };
+        AnimationConversionRequest Both(ConversionOutputMode mode)
+            => AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3), Swap("/Five", Loop5, Start5)], mode, "/Box");
+        string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
+        string Option(string name, string folder)
+            => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{folder}}}\\box.pap","{{{hum}}}":"{{{folder}}}\\hum.scd"}}""";
+        void Files(TempDir dir, params string[] folders)
+        {
+            foreach (var (folder, i) in folders.Select((f, i) => (f, i)))
+            {
+                dir.File($"{folder}/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i, timeline: name => Timeline(name, sound: hum)));
+                dir.File($"{folder}/hum.scd", [(byte)i]);
+            }
+        }
+
+        // Groups of their own, laid out a group per version.
+        using var own = new TempDir();
+        Definition(own, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"80s\",\"Options\":[{{\"Name\":\"-\"}},{Option("/Box", "80s")}]}}," +
+                              $"{{\"Type\":\"Single\",\"Name\":\"Arcadia\",\"Options\":[{{\"Name\":\"-\"}},{Option("/Box", "Arcadia")}]}}]");
+        Files(own, "80s", "Arcadia");
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            var plan = Planner(BoxGame()).Plan(own.Path, Both(mode));
+            Assert.True(!plan.HasBlockers, $"{mode}: " + Messages(plan));
+            Assert.Equal(new[] { "80s", "Arcadia" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+            foreach (var group in plan.Result.Groups)
+            {
+                var options = SlotOptions(group);
+                Assert.Equal(new[] { "-", "/Box", "/Three", "/Five" }, options.Keys.ToArray());
+                foreach (var name in new[] { "/Box", "/Three", "/Five" })
+                    Assert.Equal($@"{group.Name.ToLowerInvariant()}\hum.scd", options[name][hum]);
+            }
+        }
+
+        // One group of versions: in place they take the sound along to their new groups, and their group goes.
+        using var shared = new TempDir();
+        Definition(shared, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway", "Sway")},{Option("Spin", "Spin")}]}}]");
+        Files(shared, "Sway", "Spin");
+        var moved = Planner(BoxGame()).Plan(shared.Path, Both(ConversionOutputMode.InPlace));
+        Assert.True(!moved.HasBlockers, Messages(moved));
+        Assert.Equal(new[] { "Sway", "Spin" }, moved.Result.Groups.Select(g => g.Name).ToArray());
+        foreach (var group in moved.Result.Groups)
+        {
+            var options = SlotOptions(group);
+            Assert.Equal(new[] { "-", "/Box", "/Three", "/Five" }, options.Keys.ToArray());
+            foreach (var name in new[] { "/Box", "/Three", "/Five" })
+                Assert.Equal($@"{group.Name.ToLowerInvariant()}\hum.scd", options[name][hum]);
+        }
+        Assert.True(moved.Changes.Any(c => c is { Category: "Group", Scope: "Dances" } && c.To.StartsWith("removed")),
+            string.Join("; ", moved.Changes.Select(c => $"{c.Scope}: {c.To}")));
+        Assert.True(!moved.Files.Any(f => f.Operation == LocalFileOperation.Delete), "every file is still played");
+
+        // A new mod keeps the dances' own groups for the sound, beside the new ones: no two share a name.
+        var copied = Planner(BoxGame()).Plan(own.Path, Both(ConversionOutputMode.NewMod));
+        Assert.True(!copied.HasBlockers, Messages(copied));
+        var names = copied.Result.Groups.Select(g => g.Name).ToList();
+        Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.True(names.Contains("80s") && names.Contains("80s (2)"), string.Join(", ", names));
+    }
+
+    /// <summary>
+    /// Every version is offered where two options of the mod at least hold the animation, of one
+    /// group or several: one option beside Default (a speed choice) stays a plain swap. A group per
+    /// version is the layout chosen first only where every version sits alone in a group of its own,
+    /// in an option named after the emote.
+    /// </summary>
+    private static void EveryVersionDefaults()
+    {
+        Assert.True(!AnimationSwapChoices.HasVersions([ContainerAddress.Default, new ContainerAddress(0, 1)]), "one option beside Default");
+        Assert.True(AnimationSwapChoices.HasVersions([new ContainerAddress(0, 1), new ContainerAddress(1, 0)]), "two options");
+        Assert.True(AnimationSwapChoices.InGroupsPerVersion(
+            [(ContainerAddress.Default, "Default"), (new ContainerAddress(0, 1), "80s / Ball Dance"), (new ContainerAddress(1, 1), "Arcadia / ball dance")],
+            "Ball Dance"), "laid out a group per version");
+        Assert.True(!AnimationSwapChoices.InGroupsPerVersion(
+            [(new ContainerAddress(0, 1), "Speed / Fast"), (new ContainerAddress(1, 1), "Arcadia / Ball Dance")], "Ball Dance"),
+            "an option named otherwise");
+        Assert.True(!AnimationSwapChoices.InGroupsPerVersion(
+            [(new ContainerAddress(0, 1), "Dances / Ball Dance"), (new ContainerAddress(0, 2), "Dances / Ball Dance 2")], "Ball Dance"),
+            "versions sharing a group");
     }
 
     private static void UnpairedIsExplained()
@@ -2961,8 +3321,9 @@ internal static class AnimationTests
 
     /// <summary>
     /// The Midlander male's own dance plays two animations, so no version can be renamed for it and
-    /// only the followers get them. Converting in place, those versions stay in their options; with
-    /// nothing else written, the swap is refused rather than remove them for followers alone.
+    /// only the followers get them. Converting in place, a group per emote keeps every version in
+    /// its option, so the cheer still plays them. A group per version, with nothing else written,
+    /// is refused rather than move the versions away for followers alone.
     /// </summary>
     private static void FollowersDoNotTakeAVersionAway()
     {
@@ -2987,18 +3348,19 @@ internal static class AnimationTests
             dance["Green"].Keys.Order().ToArray());
         Assert.Equal(new[] { Pap(801, Dance).GamePath, Pap(1301, Dance).GamePath }.Order().ToArray(), dance["Blue"].Keys.Order().ToArray());
         var source = SlotOptions(plan.Result.Groups.Single(g => !g.Name.StartsWith("Bee's Knees")));
-        Assert.Equal(new[] { cheer }, source["Green"].Keys.ToArray());
+        Assert.Equal(new[] { cheer, cheer1101 }.Order().ToArray(), source["Green"].Keys.Order().ToArray());
         Assert.Equal(new[] { cheer }, source["Blue"].Keys.ToArray());
-        var deleted = plan.Files.Where(f => f.Operation == LocalFileOperation.Delete).Select(f => f.Destination.Replace('\\', '/')).ToArray();
-        Assert.Equal(new[] { "Green/second.pap" }, deleted);
+        Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "no version's file goes");
 
-        // Followers alone: nothing of the mod's own races is written, so it is not removed for them.
+        // Followers alone: nothing of the mod's own races is written, so the versions do not move for them.
         using var alone = new TempDir();
         Definition(alone, "{}", CheersGroup(cheer));
         alone.File("Green/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
         alone.File("Blue/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
-        var refused = new AnimationConversionPlanner(game, _ => null, null).Plan(alone.Path, request);
+        var refused = new AnimationConversionPlanner(game, _ => null, null).Plan(alone.Path, request with { GroupPerVersion = true });
         Assert.True(refused.Diagnostics.Any(d => d.IsBlocker && d.Code == "nothing_written"), string.Join(" ", refused.Diagnostics.Select(d => d.Code)));
+        var kept = new AnimationConversionPlanner(game, _ => null, null).Plan(alone.Path, request);
+        Assert.True(!kept.HasBlockers, "a group per emote moves nothing: " + string.Join(" ", kept.Diagnostics.Select(d => d.Message)));
     }
 
     /// <summary>

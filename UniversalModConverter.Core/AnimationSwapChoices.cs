@@ -34,6 +34,23 @@ public static class AnimationSwapChoices
            (Unchosen(a) || Unchosen(b) ||
             a.SourceContainer == b.SourceContainer && a.EveryVersion == b.EveryVersion && a.GroupPerVersion == b.GroupPerVersion);
 
+    /// <summary>
+    /// Whether an animation held by <paramref name="holders"/> has versions to offer as options (see
+    /// <see cref="AnimationConversionRequest.EveryVersion"/>): two options of the mod at least, of
+    /// one group or several. A single option beside Default is a plain swap.
+    /// </summary>
+    public static bool HasVersions(IEnumerable<ContainerAddress> holders) => holders.Count(a => !a.IsDefault) >= 2;
+
+    /// <summary>
+    /// Whether the mod is laid out a group per version already for <paramref name="emote"/>: every
+    /// option holding the animation sits alone in its group and is named after the emote (its
+    /// <see cref="ModContainer.Label"/> ends in "/ {emote}"). A group per version then extends
+    /// those groups (see <see cref="AnimationConversionRequest.GroupPerVersion"/>).
+    /// </summary>
+    public static bool InGroupsPerVersion(IEnumerable<(ContainerAddress Address, string Label)> holders, string emote)
+        => holders.Where(h => !h.Address.IsDefault).GroupBy(h => h.Address.Group).ToList() is { Count: > 0 } groups &&
+           groups.All(g => g.Count() == 1 && g.First().Label.EndsWith($" / {emote}", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Whether neither a version nor every version was chosen for the request.</summary>
     private static bool Unchosen(AnimationConversionRequest request) => request is { SourceContainer: null, EveryVersion: false };
 
