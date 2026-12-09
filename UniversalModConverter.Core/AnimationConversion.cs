@@ -379,6 +379,9 @@ public sealed class AnimationConversionPlanner(
 
         private readonly HashSet<string> _borrowNotes = new(StringComparer.Ordinal);
 
+        /// <summary>Version groups: the mod's own keys, per container, that went into at least one group.</summary>
+        private readonly HashSet<(ContainerAddress Container, string Key)> _placedVersions = [];
+
         private PapLoadTable? _loadTable;
         private bool _loadTableRead;
 
@@ -568,6 +571,9 @@ public sealed class AnimationConversionPlanner(
                     // A location that is also a destination was just rewritten; leave it. Slot
                     // groups rewrite nothing where it is: they hold all of it, as do version groups.
                     if (!InSlotGroups && !_request.EveryVersion && variants.Any(v => v.IsDestination(provider.Path.Location))) continue;
+                    // A version no group could take stays where it is in the mod it came from.
+                    if (_request.EveryVersion && _request.Mode.EditsSourceMod() &&
+                        !_placedVersions.Contains((provider.Container.Address, GamePath.Normalize(provider.Key)))) continue;
                     RemoveKey(provider);
                 }
             else if (targets.Count > 0 && !SourceRaceStays)
@@ -694,9 +700,13 @@ public sealed class AnimationConversionPlanner(
         /// (<paramref name="groupRaces"/>), or of a race whose file another race's group already
         /// holds (<paramref name="borrowedBy"/>), follows that group there. A file that cannot be
         /// renamed blocks the plan, or with <paramref name="skipFailed"/> is left out with a warning.
+        /// <paramref name="claimed"/>, when given, holds the destination each game path was first
+        /// placed for: two destinations that share a file would be two groups fighting over it, so the
+        /// second leaves it to the first.
         /// </summary>
         private void PlaceInOption(Provider provider, AnimationSwapVariant variant, ushort race, ISet<ushort> groupRaces,
-            Dictionary<string, ushort> borrowedBy, JsonObject files, string option, bool skipFailed)
+            Dictionary<string, ushort> borrowedBy, JsonObject files, string option, bool skipFailed,
+            Dictionary<string, string>? claimed = null)
         {
             if (!variant.Locations.ContainsKey(provider.Path.Location))
             {
@@ -718,7 +728,17 @@ public sealed class AnimationConversionPlanner(
                         : $"{RaceNames.Name(race)} plays the {RaceNames.Name(destination.Race)} file for {destination.Key}, so it follows the {RaceNames.Name(holder)} group there.");
                     if (holder != race) continue;
                 }
+                if (claimed != null)
+                {
+                    if (!claimed.TryAdd(destination.GamePath, variant.Label) && claimed[destination.GamePath] != variant.Label)
+                    {
+                        Warn("shared_destination", $"{variant.Label} plays the same {destination.Key} as {claimed[destination.GamePath]}, " +
+                                                   $"so it is left to the {claimed[destination.GamePath]} group, which chooses it for both.");
+                        continue;
+                    }
+                }
                 if (SwapContent(provider, destination, skipFailed) is not { } local) continue;
+                if (claimed != null) _placedVersions.Add((provider.Container.Address, GamePath.Normalize(provider.Key)));
                 files[destination.GamePath] = GamePath.ToLocal(local);
                 _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Option" : "Retarget",
                     option, GamePath.Normalize(provider.Key), destination.GamePath));
@@ -759,7 +779,9 @@ public sealed class AnimationConversionPlanner(
             var names = OptionNames(versions);
             var races = sources.Select(p => p.Path.Race).ToHashSet();
             var borrowedBy = new Dictionary<string, ushort>(StringComparer.Ordinal);
+            var claimed = new Dictionary<string, string>(StringComparer.Ordinal);
             var priority = ModGroupBuilder.TopPriority(Result) + 1;
+            var written = _plan.Files.Count;
             foreach (var variant in Variants)
             {
                 _destinationLabel = variant.Label;
@@ -773,7 +795,8 @@ public sealed class AnimationConversionPlanner(
                         if (own.Count == 0) continue;
                         var files = new JsonObject();
                         foreach (var provider in own.Concat(fallback.Where(p => p.Path.Race == race && own.All(o => o.Path.GamePath != p.Path.GamePath))))
-                            PlaceInOption(provider, variant, race, races, borrowedBy, files, $"{name} / {names[version.Address]}", skipFailed: true);
+                            PlaceInOption(provider, variant, race, races, borrowedBy, files, $"{name} / {names[version.Address]}",
+                                skipFailed: true, claimed);
                         if (files.Count > 0) options.Add(ModGroupBuilder.Option(names[version.Address], string.Empty, files));
                     }
                     if (options.Count == 1) continue;
@@ -782,6 +805,10 @@ public sealed class AnimationConversionPlanner(
                         "Created by Universal Mod Converter.", priority, "Single", 0, options));
                 }
             }
+            var copies = _plan.Files.Skip(written).Where(f => f.Content != null).ToList();
+            if (copies.Count > 0)
+                Note("version_copies", $"Every version is written once per emote: {copies.Count} files, about " +
+                                       $"{copies.Sum(f => (long)f.Content!.Length) / (1024 * 1024)} MB.");
 
             if (Keeps || !_request.Mode.EditsSourceMod()) return;
             var emptied = Result.Groups[versions[0].Address.Group].Node;
@@ -1028,7 +1055,8 @@ public sealed class AnimationConversionPlanner(
             {
                 if (skipFailed)
                     Warn("version_skipped", $"{provider.Container.Label}: {GamePath.Normalize(provider.Key)} cannot be renamed for " +
-                                            $"{_destinationLabel ?? destination.Key} ({ex.Message}), so it is left out there.");
+                                            $"{_destinationLabel ?? destination.Key} ({ex.Message}), so it is left out there." +
+                                            (_request.Mode.EditsSourceMod() ? " A version no emote takes stays in its option." : string.Empty));
                 else Block("swap_failed", $"{GamePath.Normalize(provider.Key)}: {ex.Message}");
                 return null;
             }

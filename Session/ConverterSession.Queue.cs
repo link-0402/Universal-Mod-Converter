@@ -106,10 +106,23 @@ public sealed partial class ConverterSession
     /// <see cref="AnimationSwapChoices"/>). Just the entry when it goes alone.
     /// </summary>
     public IReadOnlyList<QueuedConversion> SwapChoiceGroup(QueuedConversion entry)
-        => entry.Enabled && ModConverterService.SwapChoiceGroups([.. RunEntries], PlanOutputMode)
-               .FirstOrDefault(g => g.Contains(entry)) is { } group
+        => entry.Enabled && RunSwapGroups().FirstOrDefault(g => g.Contains(entry)) is { } group
             ? group
             : [entry];
+
+    private (int Version, ConversionOutputMode Mode, List<List<QueuedConversion>> Groups)? _runSwapGroups;
+
+    /// <summary>
+    /// The ticked entries grouped as they are planned (see <see cref="SwapChoiceGroup"/>), kept until
+    /// the plan or the output mode changes: every plan row asks each frame, and a queue of a swap to
+    /// every looped emote is long.
+    /// </summary>
+    private List<List<QueuedConversion>> RunSwapGroups()
+    {
+        if (_runSwapGroups is not { } cached || cached.Version != _planVersion || cached.Mode != PlanOutputMode)
+            _runSwapGroups = cached = (_planVersion, PlanOutputMode, ModConverterService.SwapChoiceGroups([.. RunEntries], PlanOutputMode));
+        return cached.Groups;
+    }
 
     /// <summary>The request a group of <see cref="SwapChoiceGroup"/> is planned as: its entries' combined, or the one's own.</summary>
     private AnimationConversionRequest? RunRequest(IReadOnlyList<QueuedConversion> group)
@@ -171,13 +184,21 @@ public sealed partial class ConverterSession
             return null;
         var chosen = AnimationTargetEmote;
         var skipped = new List<string>();
-        foreach (var emote in GameData.Animations.Emotes.Where(e => _tickedEmotes.Contains(e.Id)).ToList())
+        _addingSeveralTicked = _tickedEmotes.Count > 1;
+        try
         {
-            AnimationTargetEmote = emote.Id;
-            if (EnqueueBlockReason is { } reason) skipped.Add($"/{emote.Name}: {reason}");
-            else EnqueueCurrent();
+            foreach (var emote in GameData.Animations.Emotes.Where(e => _tickedEmotes.Contains(e.Id)).ToList())
+            {
+                AnimationTargetEmote = emote.Id;
+                if (EnqueueBlockReason is { } reason) skipped.Add($"/{emote.Name}: {reason}");
+                else EnqueueCurrent();
+            }
         }
-        AnimationTargetEmote = chosen;
+        finally
+        {
+            _addingSeveralTicked = false;
+            AnimationTargetEmote = chosen;
+        }
         _tickedEmotes.Clear();
         MarkDirty();
         return skipped.Count == 0 ? null : $"{skipped.Count} not added: " + string.Join(" ", skipped);

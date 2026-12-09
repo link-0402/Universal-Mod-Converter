@@ -65,9 +65,9 @@ public sealed partial class ConverterSession
     private readonly HashSet<uint> _tickedEmotes = [];
 
     /// <summary>
-    /// Emote swap, where options of one group each have their own version of the animation
-    /// (see <see cref="OffersEveryVersion"/>): every version becomes an option of a group per
-    /// destination emote, rather than one being chosen. On by default.
+    /// Emote swap to several ticked emotes, where options of one group each have their own version
+    /// of the animation (see <see cref="OffersEveryVersion"/>): every version becomes an option of a
+    /// group per destination emote, rather than one being chosen. On by default.
     /// </summary>
     public bool AnimationEveryVersion { get; private set; } = true;
 
@@ -363,8 +363,15 @@ public sealed partial class ConverterSession
            AnimationOperation == AnimationOperation.Swap && !EmoteToSlots(source) &&
            source.Providers.Where(p => !p.Address.IsDefault).Select(p => p.Address.Group).Distinct().Count() == 1;
 
-    /// <summary>Whether the selection's swap turns every version into an option.</summary>
-    private bool UsesEveryVersion(AnimationSource source) => AnimationEveryVersion && OffersEveryVersion(source);
+    /// <summary>
+    /// Whether the selection's swap turns every version into an option: only while two or more
+    /// ticked emotes are added at once (see <see cref="EnqueueTickedEmotes"/>), so a swap to one
+    /// emote stays as it always was.
+    /// </summary>
+    private bool UsesEveryVersion(AnimationSource source) => _addingSeveralTicked && AnimationEveryVersion && OffersEveryVersion(source);
+
+    /// <summary>Set while <see cref="EnqueueTickedEmotes"/> adds two or more emotes.</summary>
+    private bool _addingSeveralTicked;
 
     public void SetAnimationEveryVersion(bool every)
     {

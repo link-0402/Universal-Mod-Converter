@@ -1132,7 +1132,7 @@ internal static class AnimationTests
         mod.File("Dances/Spin/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
         mod.File("Dances/Broken/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 1)]));
 
-        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
         {
             var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
             Assert.True(request.EveryVersion, "every version carries over");
@@ -1157,11 +1157,25 @@ internal static class AnimationTests
             }
 
             var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "Dances");
+            var left = dances?.Containers.Where(c => !c.IsEmpty).Select(c => Json.GetString(c.Node["Name"])).ToArray() ?? [];
             if (mode == ConversionOutputMode.AddToMod)
-                Assert.True(dances != null && dances.Containers.Count(c => !c.IsEmpty) == 3, "adding to the mod keeps the versions where they are");
+                Assert.Equal(new[] { "Sway", "Spin", "Broken" }, left);
+            else if (mode == ConversionOutputMode.InPlace)
+                Assert.Equal(new[] { "Broken" }, left); // the version no emote takes stays where it was
             else
-                Assert.True(dances == null, "the emptied group goes");
+                Assert.True(dances == null, "a new mod holds only the new groups");
         }
+
+        // One emote alone gets its group too, and two emotes sharing a file leave it to the first.
+        var alone = Planner(BoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
+        Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { "Dances", "/Three (" }, alone.Result.Groups.Select(g => g.Name.Contains('(') ? g.Name[..(g.Name.IndexOf('(') + 1)] : g.Name).ToArray());
+        var alias = Swap("/Alias", Loop3, Start3);
+        var shared = Planner(BoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine([toThree, alias], ConversionOutputMode.AddToMod, "/Box"));
+        Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));
+        Assert.True(shared.Result.Groups.All(g => !g.Name.StartsWith("/Alias")), "the second group would fight the first over the file");
+        Assert.True(shared.Diagnostics.Any(d => d.Code == "shared_destination"), string.Join(" ", shared.Diagnostics.Select(d => d.Code)));
+        Assert.True(shared.Diagnostics.Any(d => d.Code == "version_copies"), "the plan says how much it writes");
     }
 
     private static void UnpairedIsExplained()
