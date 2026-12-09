@@ -44,8 +44,12 @@ internal static class AnimationTests
         ("Idles and looped emotes pair by role: loop to loop, start to start", LoopRolesPair),
         ("An idle goes to a looped emote, its start left out where the emote has none", IdleToLoopedEmote),
         ("A looped emote goes into slot groups and keeps its own place as the output mode says", LoopedEmoteToSlotGroups),
-        ("Swaps of one animation to several emotes become one choice per race", SwapsToSeveralEmotesBecomeAChoice),
+        ("Swaps of one animation to several emotes become one choice", SwapsToSeveralEmotesBecomeAChoice),
         ("Every version of an emote becomes an option of each emote's group", EveryVersionBecomesAnOptionPerEmote),
+        ("An emote choice holds every race's files in each option", EmoteChoiceHoldsEveryRace),
+        ("Every version's group holds every race's files, beside the group they came from", VersionGroupsHoldEveryRace),
+        ("A borrowing race leaves the lender's file to the lender only where the lender placed it", VersionGroupsBorrowPerOption),
+        ("Collection settings fit a changed mod by position only while its groups and options stay in place", GroupLayoutsKeepPositions),
         ("A standing idle goes into chair sitting slots and keeps its own place as the output mode says", IdleToOtherFamily),
         ("A facial expression swaps to another, with its timeline in every option", FaceSwap),
         ("Attaching an expression names the face in the body's timeline", ExpressionAttach),
@@ -1070,7 +1074,7 @@ internal static class AnimationTests
 
     /// <summary>
     /// Plain swaps of one animation to different emotes, planned together, become one swap whose
-    /// destinations are the options of a group per race; anything else about them that differs,
+    /// destinations are the options of one group; anything else about them that differs,
     /// another kind of conversion, slot groups or a face keeps them apart.
     /// </summary>
     private static void SwapsToSeveralEmotesBecomeAChoice()
@@ -1113,8 +1117,8 @@ internal static class AnimationTests
             Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
             var group = plan.Result.Groups.Single();
             Assert.Equal("Single", Json.GetString(group.Node["Type"]));
-            Assert.True(Json.GetString(group.Node["Name"])!.StartsWith("/Box ("), Json.GetString(group.Node["Name"]) ?? "no name");
-            Assert.True(Json.GetString(group.Node["Description"])!.StartsWith("Choose the emote "), Json.GetString(group.Node["Description"]) ?? "");
+            Assert.Equal("/Box", group.Name);
+            Assert.Equal("Choose the emote this animation plays as. Created by Universal Mod Converter.", Json.GetString(group.Node["Description"]));
             var options = SlotOptions(group);
             Assert.Equal(new[] { "-", "/Three", "/Five" }, options.Keys.ToArray());
             Assert.Equal(new[] { Loop5, Start5 }.Order().ToArray(), options["/Five"].Keys.Order().ToArray());
@@ -1166,12 +1170,16 @@ internal static class AnimationTests
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped" && d.Message.Contains("Broken")),
                 string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
 
-            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name.StartsWith("/Box ("));
+            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "/Box");
             var created = plan.Result.Groups.Where(g => g != dances).ToList();
-            Assert.Equal(new[] { "/Three (", "/Five (" }, created.Select(g => g.Name[..(g.Name.IndexOf('(') + 1)]).ToArray());
+            Assert.Equal(new[] { "/Three", "/Five" }, created.Select(g => g.Name).ToArray());
+            // The group the versions came from sorts among the new ones.
+            Assert.Equal(dances == null ? new[] { "/Three", "/Five" } : ["/Box", "/Three", "/Five"],
+                plan.Result.Groups.Select(g => g.Name).ToArray());
             foreach (var group in created)
             {
                 Assert.Equal("Single", group.Type);
+                Assert.Equal($"Choose the version played as {group.Name}. Created by Universal Mod Converter.", Json.GetString(group.Node["Description"]));
                 var options = SlotOptions(group);
                 Assert.Equal(new[] { "-", "Sway", "Spin" }, options.Keys.ToArray());
                 var loop = group.Name.StartsWith("/Three") ? Loop3 : Loop5;
@@ -1195,13 +1203,14 @@ internal static class AnimationTests
             {
                 Assert.Equal(new[] { "-", "Off", "Sway", "Spin", "Broken" }, dances.Options.Select(o => Json.GetString(o["Name"])).ToArray());
                 Assert.Equal(1, Json.GetInt(dances.Node["DefaultSettings"], 0));
+                Assert.Equal("Choose the version played as /Box. Created by Universal Mod Converter.", Json.GetString(dances.Node["Description"]));
             }
         }
 
         // One emote alone gets its group too, and two emotes sharing a file leave it to the first.
         var alone = Planner(BoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
         Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
-        Assert.Equal(new[] { "/Box (", "/Three (" }, alone.Result.Groups.Select(g => g.Name.Contains('(') ? g.Name[..(g.Name.IndexOf('(') + 1)] : g.Name).ToArray());
+        Assert.Equal(new[] { "/Box", "/Three" }, alone.Result.Groups.Select(g => g.Name).ToArray());
         var alias = Swap("/Alias", Loop3, Start3);
         var shared = Planner(BoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine([toThree, alias], ConversionOutputMode.AddToMod, "/Box"));
         Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));
@@ -2794,8 +2803,11 @@ internal static class AnimationTests
         var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
         Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped"), "the Midlander male's dance cannot take it");
-        var male = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees (Midlander Male)"));
-        Assert.Equal(new[] { Pap(801, Dance).GamePath, Pap(1301, Dance).GamePath }.Order().ToArray(), male["Green"].Keys.Order().ToArray());
+        var dance = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
+        // Green holds the Lalafell male's own dance beside the followers'; Blue only the followers'.
+        Assert.Equal(new[] { Pap(801, Dance).GamePath, Pap(1101, Dance).GamePath, Pap(1301, Dance).GamePath }.Order().ToArray(),
+            dance["Green"].Keys.Order().ToArray());
+        Assert.Equal(new[] { Pap(801, Dance).GamePath, Pap(1301, Dance).GamePath }.Order().ToArray(), dance["Blue"].Keys.Order().ToArray());
         var source = SlotOptions(plan.Result.Groups.Single(g => !g.Name.StartsWith("Bee's Knees")));
         Assert.Equal(new[] { cheer }, source["Green"].Keys.ToArray());
         Assert.Equal(new[] { cheer }, source["Blue"].Keys.ToArray());
@@ -2845,8 +2857,8 @@ internal static class AnimationTests
 
     /// <summary>
     /// Only Green has a Midlander female cheer, whose own dance request plays the Miqo'te female's
-    /// file. In Green the Midlander female group holds that file; Blue's Midlander male option keeps
-    /// it for the followers, since no other group has a Blue to give it.
+    /// file. In Green that file is the Midlander female's; in Blue the followers of the Midlander
+    /// male keep it, since no race has a Blue of its own to give it.
     /// </summary>
     private static void FollowersKeepAFileOtherVersionsHold()
     {
@@ -2861,17 +2873,17 @@ internal static class AnimationTests
         var request = CheerToDance(ConversionOutputMode.AddToMod).ForMode(ConversionOutputMode.AddToMod) with { EveryVersion = true };
         var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        var male = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees (Midlander Male)"));
-        var female = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees (Midlander Female)"));
-        Assert.Equal(new[] { midlander, aura }.Order().ToArray(), male["Green"].Keys.Order().ToArray());
-        Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), male["Blue"].Keys.Order().ToArray());
-        Assert.Equal(new[] { "-", "Green" }, female.Keys.ToArray());
-        Assert.Equal(new[] { miqote }, female["Green"].Keys.ToArray());
+        var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
+        Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
+        Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), options["Green"].Keys.Order().ToArray());
+        Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), options["Blue"].Keys.Order().ToArray());
+        Assert.True(options["Green"][miqote] != options["Green"][midlander], "Green plays the Midlander female's own file there");
+        Assert.Equal(options["Blue"][midlander], options["Blue"][miqote]);
     }
 
     /// <summary>
-    /// Swapped with every version, the Midlander male's group holds the followers' files in each
-    /// option. A race with a version of its own that plays one of those files keeps it in its group.
+    /// Swapped with every version, the emote's group holds the followers' files in each option. A
+    /// race with a version of its own that plays one of those files has its own file there.
     /// </summary>
     private static void VersionGroupsTakeFollowersAlong()
     {
@@ -2890,7 +2902,7 @@ internal static class AnimationTests
         mod.File("Blue/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
         var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees (Midlander Male)"));
+        var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
         foreach (var version in new[] { "Green", "Blue" })
         {
@@ -2901,7 +2913,7 @@ internal static class AnimationTests
         Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file"), "told");
         Assert.True(plan.Diagnostics.Any(d => d.Code == "version_copies"), "the plan says how much it writes");
 
-        // Midlander females' own version plays the Miqo'te female's dance: their group holds it.
+        // Midlander females' own version plays the Miqo'te female's dance: every option holds theirs there.
         using var both = new TempDir();
         Definition(both, "{}", $$$"""
             [{"Type":"Single","Name":"Cheers","Options":[
@@ -2914,11 +2926,207 @@ internal static class AnimationTests
         both.File("Blue/female.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201, havokSize: 24));
         var split = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(both.Path, request);
         Assert.True(!split.HasBlockers, string.Join(" ", split.Diagnostics.Select(d => d.Message)));
-        var male = SlotOptions(split.Result.Groups.Single(g => g.Name == "Bee's Knees (Midlander Male)"));
-        var female = SlotOptions(split.Result.Groups.Single(g => g.Name == "Bee's Knees (Midlander Female)"));
-        Assert.Equal(new[] { midlander, aura }.Order().ToArray(), male["Green"].Keys.Order().ToArray());
-        Assert.Equal(new[] { miqote }, female["Green"].Keys.ToArray());
-        Assert.Equal(new[] { miqote }, female["Blue"].Keys.ToArray());
+        var dance = SlotOptions(split.Result.Groups.Single(g => g.Name == "Bee's Knees"));
+        foreach (var version in new[] { "Green", "Blue" })
+        {
+            Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), dance[version].Keys.Order().ToArray());
+            Assert.True(dance[version][miqote] != dance[version][midlander], $"{version} plays the Midlander female's own file there");
+        }
+        Assert.True(dance["Green"][miqote] != dance["Blue"][miqote], "each version keeps the female's file of its own");
+    }
+
+    private const string Dance2 = "emote/dance17_loop";
+
+    /// <summary>A game where Midlander and Lalafell males each have the cheer and two dances of their own, and no race borrows.</summary>
+    private static FakeGame TwoRaceDanceGame()
+    {
+        var game = new FakeGame();
+        game.Files["chara/action/emote_sp/sp49_loop.tmb"] = ActionTimeline("cbem_sp49_1lp");
+        game.Files["chara/action/emote/dance16_loop.tmb"] = ActionTimeline("cbem_dance16_1lp");
+        game.Files["chara/action/emote/dance17_loop.tmb"] = ActionTimeline("cbem_dance17_1lp");
+        foreach (var race in new ushort[] { 101, 1101 })
+        {
+            game.Files[Pap(race, Cheer).GamePath] = BuildPap([("cbem_sp49_1lp", 0)], model: race);
+            game.Files[Pap(race, Dance).GamePath] = BuildPap([("cbem_dance16_1lp", 0)], model: race);
+            game.Files[Pap(race, Dance2).GamePath] = BuildPap([("cbem_dance17_1lp", 0)], model: race);
+        }
+        return game;
+    }
+
+    private static AnimationConversionRequest CheerTo(string label, string dance)
+        => new([Pap(101, Cheer).Location], AnimationOperation.Swap, ConversionOutputMode.InPlace, $"Cheer Jump → {label}")
+        {
+            Variants = [new AnimationSwapVariant(label, ImmutableDictionary<string, string>.Empty.Add(Pap(101, Cheer).Location, Pap(101, dance).Location))],
+        };
+
+    /// <summary>
+    /// Midlander and Lalafell males each have the cheer. Swapped to two dances at once, it goes into
+    /// one group named after the cheer, each dance an option that holds both races' files.
+    /// </summary>
+    private static void EmoteChoiceHoldsEveryRace()
+    {
+        var (cheer, cheerLala) = (Pap(101, Cheer).GamePath, Pap(1101, Cheer).GamePath);
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{cheer}}}":"anim\\m.pap","{{{cheerLala}}}":"anim\\l.pap"}}""");
+        mod.File("anim/m.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
+        mod.File("anim/l.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1101));
+        var request = AnimationSwapChoices.Combine([CheerTo("Ball Dance", Dance), CheerTo("Hum", Dance2)], ConversionOutputMode.InPlace, "Cheer Jump");
+        Assert.True(request.InSlotGroups && !request.EveryVersion, "an emote choice");
+        var plan = new AnimationConversionPlanner(TwoRaceDanceGame(), _ => null, null).Plan(mod.Path, request);
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        var group = plan.Result.Groups.Single();
+        Assert.Equal("Cheer Jump", group.Name);
+        var options = SlotOptions(group);
+        Assert.Equal(new[] { "-", "Ball Dance", "Hum" }, options.Keys.ToArray());
+        foreach (var (label, dance) in new[] { ("Ball Dance", Dance), ("Hum", Dance2) })
+            Assert.Equal(new[] { Pap(101, dance).GamePath, Pap(1101, dance).GamePath }.Order().ToArray(), options[label].Keys.Order().ToArray());
+        Assert.Equal(Array.Empty<string>(), Keys(plan));
+    }
+
+    /// <summary>
+    /// Midlander and Lalafell males each have a cheer in Green and in Blue. Swapped to two dances with
+    /// every version, each dance gets one group whose options hold both races' files. Added to the
+    /// mod, the cheers' group is named and described after the cheer, starts on "-", and sorts among
+    /// the new groups, every group keeping the index the run's plans address it by. The collections'
+    /// choices then no longer fit by position, and the cheers' group is found again by its GUID. Past
+    /// another group of the mod's of the same priority, it stays where it is.
+    /// </summary>
+    private static void VersionGroupsHoldEveryRace()
+    {
+        var (cheer, cheerLala) = (Pap(101, Cheer).GamePath, Pap(1101, Cheer).GamePath);
+        const string cheersId = "5d0c1a52-3c43-4f6e-9a55-2f6f4d0b7e11";
+        string Cheers(string? other = null) => $$$"""
+            [{"Id":"{{{cheersId}}}","Type":"Single","Name":"Cheers","Options":[
+              {"Name":"Green","Files":{"{{{cheer}}}":"Green\\m.pap","{{{cheerLala}}}":"Green\\l.pap"}},
+              {"Name":"Blue","Files":{"{{{cheer}}}":"Blue\\m.pap","{{{cheerLala}}}":"Blue\\l.pap"}}]}{{{other}}}]
+            """;
+        void Files(TempDir dir)
+        {
+            dir.File("Green/m.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
+            dir.File("Green/l.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1101));
+            dir.File("Blue/m.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
+            dir.File("Blue/l.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1101, havokSize: 24));
+        }
+        using var mod = new TempDir();
+        Definition(mod, "{}", Cheers());
+        Files(mod);
+        var request = AnimationSwapChoices.Combine(
+            [CheerTo("Ball Dance", Dance) with { EveryVersion = true }, CheerTo("Hum", Dance2) with { EveryVersion = true }],
+            ConversionOutputMode.AddToMod, "Cheer Jump: Green");
+        var plan = new AnimationConversionPlanner(TwoRaceDanceGame(), _ => null, null).Plan(mod.Path, request);
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { "Ball Dance", "Cheer Jump: Green", "Hum" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+        foreach (var (name, dance) in new[] { ("Ball Dance", Dance), ("Hum", Dance2) })
+        {
+            var group = plan.Result.Groups.Single(g => g.Name == name);
+            Assert.Equal($"Choose the version played as {name}. Created by Universal Mod Converter.", Json.GetString(group.Node["Description"]));
+            var options = SlotOptions(group);
+            Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
+            var (midlander, lalafell) = (Pap(101, dance).GamePath, Pap(1101, dance).GamePath);
+            foreach (var version in new[] { "Green", "Blue" })
+                Assert.Equal(new[] { midlander, lalafell }.Order().ToArray(), options[version].Keys.Order().ToArray());
+            Assert.True(options["Green"][midlander] != options["Blue"][midlander] && options["Green"][lalafell] != options["Blue"][lalafell],
+                "each version keeps a file of its own");
+        }
+
+        var source = plan.Result.Groups.Single(g => g.Name == "Cheer Jump: Green");
+        Assert.Equal("Choose the version played as Cheer Jump: Green. Created by Universal Mod Converter.", Json.GetString(source.Node["Description"]));
+        Assert.Equal(new[] { "-", "Green", "Blue" }, source.Options.Select(o => Json.GetString(o["Name"])).ToArray());
+        Assert.Equal(1, Json.GetInt(source.Node["DefaultSettings"], 0));
+        Assert.Equal(new[] { 1, 0, 2 }, plan.Result.Groups.Select(g => g.Index).ToArray());
+        Assert.True(plan.Changes.Any(c => c.Category == "Group" && c.Scope == "Cheers" && c.To.Contains("renamed Cheer Jump: Green") &&
+                                          c.To.Contains("described") && c.To.Contains("moved")), string.Join("; ", plan.Changes.Select(c => c.To)));
+
+        // Choices kept by position would land on the wrong groups; by GUID, the cheers' group is found again.
+        var before = ModGroupLayout.Of(PenumbraMod.Load(mod.Path));
+        var after = ModGroupLayout.Of(plan.Result);
+        Assert.True(!ModGroupLayout.KeepsPositions(before, after), "the groups moved");
+        Assert.Equal("Cheer Jump: Green", ModGroupLayout.NameNow("Cheers", before, after));
+        Assert.Equal("Gone", ModGroupLayout.NameNow("Gone", before, after));
+
+        // Another group of the mod's with the same priority keeps the cheers' group from passing it.
+        foreach (var (priority, order) in new[]
+                 {
+                     (0, new[] { "Cheer Jump: Green", "Other", "Ball Dance", "Hum" }),
+                     (5, new[] { "Other", "Ball Dance", "Cheer Jump: Green", "Hum" }),
+                 })
+        {
+            using var other = new TempDir();
+            Definition(other, "{}", Cheers($$$""",{"Type":"Multi","Name":"Other","Priority":{{{priority}}},"Options":[{"Name":"On"}]}"""));
+            Files(other);
+            var placed = new AnimationConversionPlanner(TwoRaceDanceGame(), _ => null, null).Plan(other.Path, request);
+            Assert.True(!placed.HasBlockers, string.Join(" ", placed.Diagnostics.Select(d => d.Message)));
+            Assert.Equal(order, placed.Result.Groups.Select(g => g.Name).ToArray());
+        }
+    }
+
+    /// <summary>
+    /// Group layouts as collection settings see them: a group or option added after the others keeps
+    /// every value in place; a group gone, moved or renamed, or an option inserted first, does not.
+    /// </summary>
+    private static void GroupLayoutsKeepPositions()
+    {
+        ModGroupLayout Group(string name, params string[] options) => new(null, name, options);
+        List<ModGroupLayout> before = [Group("A", "x", "y"), Group("B", "z")];
+        Assert.True(ModGroupLayout.KeepsPositions(before, [Group("A", "x", "y"), Group("B", "z"), Group("C")]), "a group added last");
+        Assert.True(ModGroupLayout.KeepsPositions(before, [Group("A", "x", "y", "w"), Group("B", "z")]), "an option added last");
+        Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("A", "x", "y")]), "a group gone");
+        Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("B", "z"), Group("A", "x", "y")]), "groups moved");
+        Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("A2", "x", "y"), Group("B", "z")]), "a group renamed");
+        Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("A", "-", "x", "y"), Group("B", "z")]), "\"-\" inserted first");
+    }
+
+    /// <summary>
+    /// Lalafell females play the Lalafell male's dance. Green has a cheer for both, Blue only for the
+    /// female: Green's option holds the male's own file there, Blue's the female's, as no file of the
+    /// male's is in Blue to cover her. Where the male's version cannot be renamed, the female's takes
+    /// his place in Green too.
+    /// </summary>
+    private static void VersionGroupsBorrowPerOption()
+    {
+        var (male, female) = (Pap(1101, Cheer).GamePath, Pap(1201, Cheer).GamePath);
+        var dance = Pap(1101, Dance).GamePath;
+        var game = new FakeGame();
+        game.Files["chara/action/emote_sp/sp49_loop.tmb"] = ActionTimeline("cbem_sp49_1lp");
+        game.Files["chara/action/emote/dance16_loop.tmb"] = ActionTimeline("cbem_dance16_1lp");
+        game.Files[male] = BuildPap([("cbem_sp49_1lp", 0)], model: 1101);
+        game.Files[female] = BuildPap([("cbem_sp49_1lp", 0)], model: 1201);
+        game.Files[dance] = BuildPap([("cbem_dance16_1lp", 0)], model: 1101);
+        game.Files[PapLoadTable.FilePath] = LoadTable([Cheer, Dance], (1201, Dance, 1101));
+
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Cheers","Options":[
+              {"Name":"Green","Files":{"{{{male}}}":"Green\\m.pap","{{{female}}}":"Green\\f.pap"}},
+              {"Name":"Blue","Files":{"{{{female}}}":"Blue\\f.pap"}}]}]
+            """);
+        mod.File("Green/m.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1101));
+        mod.File("Green/f.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1201));
+        mod.File("Blue/f.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1201, havokSize: 24));
+        var request = CheerToDance(ConversionOutputMode.AddToMod).ForMode(ConversionOutputMode.AddToMod) with { EveryVersion = true };
+        var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
+        Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
+        ushort Model(string local) => new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
+            GamePath.NormalizeLocal(f.Destination) == local).Content!).ModelId;
+        Assert.Equal(new[] { dance }, options["Green"].Keys.ToArray());
+        Assert.Equal(new[] { dance }, options["Blue"].Keys.ToArray());
+        Assert.Equal((ushort)1101, Model(options["Green"][dance]));
+        Assert.Equal((ushort)1201, Model(options["Blue"][dance]));
+        Assert.True(plan.Diagnostics.Any(d => d.Code == "borrowed_file" && d.Message.Contains("the Lalafell Male files in the same option cover it")),
+            string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(!plan.Diagnostics.Any(d => d.Message.Contains("group there")), "no group of the lender's to follow");
+
+        // The male's Green has a face entry, so it cannot be renamed: the female's file fills Green.
+        mod.File("Green/m.pap", BuildPap([("cbem_sp49_1lp", 1)], model: 1101));
+        var broken = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
+        Assert.True(!broken.HasBlockers, string.Join(" ", broken.Diagnostics.Select(d => d.Message)));
+        Assert.True(broken.Diagnostics.Any(d => d.Code == "version_skipped"), string.Join(" ", broken.Diagnostics.Select(d => d.Code)));
+        var filled = SlotOptions(broken.Result.Groups.Single(g => g.Name == "Bee's Knees"));
+        Assert.Equal(new[] { dance }, filled["Green"].Keys.ToArray());
+        Assert.Equal((ushort)1201, new PapFile(broken.Files.Single(f => f.Operation == LocalFileOperation.Write &&
+            GamePath.NormalizeLocal(f.Destination) == filled["Green"][dance]).Content!).ModelId);
     }
 
     private static FakeGame Game()

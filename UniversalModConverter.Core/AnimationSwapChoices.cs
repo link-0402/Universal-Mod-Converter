@@ -3,8 +3,8 @@ namespace UniversalModConverter.Core;
 /// <summary>
 /// Plain swaps of one animation to different places, planned together in a run: rather than
 /// overlapping (both convert the same animation), they become one swap whose destinations are
-/// the options of a single-select group per race (see
-/// <see cref="AnimationConversionRequest.SlotGroupName"/>), so the player picks which one plays it.
+/// the options of a single-select group (see
+/// <see cref="AnimationConversionRequest.ChoosesEmote"/>), so the player picks which one plays it.
 /// </summary>
 public static class AnimationSwapChoices
 {
@@ -63,8 +63,8 @@ public static class AnimationSwapChoices
 
     /// <summary>
     /// One swap to every destination of <paramref name="requests"/> (a group from <see cref="Group"/>),
-    /// in their order, each the option of a group per race named after <paramref name="groupName"/>.
-    /// With every version chosen, each destination gets groups of its own instead, whose options are
+    /// in their order, each an option of one group named after <paramref name="groupName"/>.
+    /// With every version chosen, each destination gets a group of its own instead, whose options are
     /// the versions (see <see cref="AnimationConversionRequest.EveryVersion"/>).
     /// </summary>
     public static AnimationConversionRequest Combine(IReadOnlyList<AnimationConversionRequest> requests,

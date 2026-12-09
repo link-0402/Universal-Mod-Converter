@@ -139,8 +139,9 @@ public sealed record AnimationConversionRequest(
 
     /// <summary>
     /// Slot groups whose options are emotes rather than idle slots: plain swaps of one animation to
-    /// several emotes, planned together (see <see cref="AnimationSwapChoices"/>). Only their
-    /// description says so.
+    /// several emotes, planned together (see <see cref="AnimationSwapChoices"/>). They make one
+    /// group, named <see cref="SlotGroupName"/>, whose options hold every race's files, rather than
+    /// a group per race.
     /// </summary>
     public bool ChoosesEmote { get; init; }
 
@@ -185,9 +186,9 @@ public sealed record AnimationConversionRequest(
     /// <summary>
     /// Swap to emotes, where several options of one option group each have their own version of
     /// the animation: every version becomes an option, instead of one being chosen (see
-    /// <see cref="SourceContainer"/>). Each destination gets a single-select group per race,
-    /// "{destination} ({race})", with "-" and an option per version named after the option it
-    /// comes from, so every emote plays a version of its own. Moved away (converting in place),
+    /// <see cref="SourceContainer"/>). Each destination gets a single-select group named after
+    /// it, with "-" and an option per version named after the option it comes from, holding every
+    /// race's files, so every emote plays a version of its own. Moved away (converting in place),
     /// the group the versions came from goes once it is empty.
     /// </summary>
     public bool EveryVersion { get; init; }
@@ -438,7 +439,10 @@ public sealed class AnimationConversionPlanner(
         private bool Keeps => (_request.KeepOriginal || _request.StaysAtSource) &&
                               !(InSlotGroups && Variants.Any(AnimationConversionRequest.IsOwnSlot));
 
-        /// <summary>Whether the swap goes into option groups, one per race (see <see cref="AnimationConversionRequest.InSlotGroups"/>).</summary>
+        /// <summary>
+        /// Whether the swap goes into option groups, one per race, or one for all of them when it chooses an emote
+        /// (see <see cref="AnimationConversionRequest.InSlotGroups"/>).
+        /// </summary>
         private bool InSlotGroups => _request.InSlotGroups;
 
         /// <summary>The races to retarget to, without the source race.</summary>
@@ -762,7 +766,9 @@ public sealed class AnimationConversionPlanner(
         /// containers it was in for the groups (see <see cref="Keeps"/>): its own files become
         /// the option for its own slot, so choosing a slot is all that decides where it plays.
         /// One group holds one file per game path, so where options of the mod each have their
-        /// own version, the chosen one is used and the others are left out.
+        /// own version, the chosen one is used and the others are left out. Swaps to several emotes
+        /// (<see cref="AnimationConversionRequest.ChoosesEmote"/>) make one group for every race
+        /// instead, whose options each hold all races' files (see <see cref="PlaceForEveryRace"/>).
         /// </summary>
         private void PlanSlotGroups(List<Provider> sources)
         {
@@ -779,9 +785,28 @@ public sealed class AnimationConversionPlanner(
                                           "\"Take it from\".");
 
             var priority = ModGroupBuilder.TopPriority(Result) + 1;
+            var directs = DirectDestinations(chosen);
+            if (_request.ChoosesEmote)
+            {
+                var name = ModGroupBuilder.UniqueName(Result, _request.SlotGroupName!);
+                var options = new JsonArray { ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()) };
+                var ownBefore = _ownPlacements;
+                var byRace = chosen.OrderBy(p => p.Path.Race).ToList();
+                foreach (var variant in Variants)
+                {
+                    _destinationLabel = variant.Label;
+                    var files = new JsonObject();
+                    PlaceForEveryRace(byRace, variant, directs, directs, files, $"{name} / {variant.Label}", skipFailed: false);
+                    if (files.Count > 0) options.Add(ModGroupBuilder.Option(variant.Label, string.Empty, files));
+                }
+                if (options.Count == 1) return;
+                _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
+                    "Choose the emote this animation plays as. Created by Universal Mod Converter.", priority, "Single", 0, options));
+                if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
+                return;
+            }
             var groupRaces = chosen.Select(p => p.Path.Race).ToHashSet();
             var borrowedBy = new Dictionary<string, ushort>(StringComparer.Ordinal);
-            var directs = DirectDestinations(chosen);
             foreach (var race in chosen.Select(p => p.Path.Race).Distinct().Order())
             {
                 var name = ModGroupBuilder.UniqueName(Result, $"{_request.SlotGroupName} ({RaceNames.Name(race)})");
@@ -798,13 +823,41 @@ public sealed class AnimationConversionPlanner(
                 }
                 if (options.Count == 1) continue;
                 _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
-                    (_request.ChoosesEmote
-                        ? $"Choose the emote {RaceNames.Name(race)} plays this animation as"
-                        : $"Choose the slot {RaceNames.Name(race)} plays this animation in") +
-                    ". Created by Universal Mod Converter.",
+                    $"Choose the slot {RaceNames.Name(race)} plays this animation in. Created by Universal Mod Converter.",
                     priority, "Single", 0, options));
                 if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
             }
+        }
+
+        /// <summary>
+        /// Fills <paramref name="files"/>, an option of a group that every race shares, with the files of
+        /// <paramref name="providers"/> (in race order) for <paramref name="variant"/> (see
+        /// <see cref="PlaceInOption"/>): every race's own files first, then the files races borrow
+        /// from another race, then the races that followed a file; the first file to reach a game path
+        /// keeps it. A race leaves a file it borrows only to a file already placed there, the lender's
+        /// own or an earlier borrower's, so the option never leaves it to a race that placed nothing there.
+        /// </summary>
+        private void PlaceForEveryRace(List<Provider> providers, AnimationSwapVariant variant, ISet<string> directs,
+            ISet<string> allDirects, JsonObject files, string option, bool skipFailed, Dictionary<string, string>? claimed = null)
+        {
+            var borrowedBy = new Dictionary<string, ushort>(StringComparer.Ordinal);
+            foreach (var pass in new[] { OptionPasses.Own, OptionPasses.Borrowed, OptionPasses.Followers })
+            foreach (var provider in providers)
+                PlaceInOption(provider, variant, provider.Path.Race, new HashSet<ushort>(), borrowedBy, directs, allDirects, files, option,
+                    skipFailed, claimed, pass, shared: true);
+        }
+
+        /// <summary>The placements of <see cref="PlaceInOption"/>, which an option shared by every race makes one after another.</summary>
+        [Flags]
+        private enum OptionPasses
+        {
+            /// <summary>The files the race itself loads at its destinations.</summary>
+            Own = 1,
+            /// <summary>The files of another race that the race loads at its destinations.</summary>
+            Borrowed = 2,
+            /// <summary>The files of the races that played the provider's file at the source.</summary>
+            Followers = 4,
+            All = Own | Borrowed | Followers,
         }
 
         /// <summary>
@@ -828,10 +881,17 @@ public sealed class AnimationConversionPlanner(
         /// version: a file only another version's own race plays stays with the followers here,
         /// without being taken from that race's group. A file the mod had before the swap stays.
         /// </para>
+        /// <para>
+        /// <paramref name="passes"/> says which of the placements to make; <paramref name="shared"/>
+        /// marks an option every race shares (see <see cref="PlaceForEveryRace"/>), which has no groups
+        /// of other races to defer to (<paramref name="groupRaces"/> goes unused): a borrowed file is
+        /// left out only where a placement before it took that game path, and a follower's also where
+        /// some race's own request plays it (<paramref name="directs"/>).
+        /// </para>
         /// </summary>
         private void PlaceInOption(Provider provider, AnimationSwapVariant variant, ushort race, ISet<ushort> groupRaces,
             Dictionary<string, ushort> borrowedBy, ISet<string> directs, ISet<string> allDirects, JsonObject files, string option,
-            bool skipFailed, Dictionary<string, string>? claimed = null)
+            bool skipFailed, Dictionary<string, string>? claimed = null, OptionPasses passes = OptionPasses.All, bool shared = false)
         {
             if (!variant.Locations.ContainsKey(provider.Path.Location))
             {
@@ -842,9 +902,24 @@ public sealed class AnimationConversionPlanner(
             {
                 if (FromLocation(race, location) is not { } own) continue;
                 var destination = Loaded(own);
+                if (!passes.HasFlag(destination.Race == race ? OptionPasses.Own : OptionPasses.Borrowed)) continue;
                 if (!GameHas(destination, variant.Label, provider, "is left out there.")) continue;
                 if (IsMoved(own, destination)) continue;
-                if (destination.Race != race)
+                if (destination.Race != race && shared)
+                {
+                    // Every race's own files are placed by now: a file one of them, or a borrower
+                    // before this race, placed covers this race; any other is this race's to place.
+                    var borrows = $"{RaceNames.Name(race)} plays the {RaceNames.Name(destination.Race)} file for {destination.Key}, so ";
+                    if (files.ContainsKey(destination.GamePath))
+                    {
+                        var holder = borrowedBy.GetValueOrDefault(destination.GamePath, destination.Race);
+                        NoteBorrowed(borrows + $"the {RaceNames.Name(holder)} files in the same option cover it.");
+                        continue;
+                    }
+                    borrowedBy[destination.GamePath] = race;
+                    NoteBorrowed(borrows + "its option there changes that file.");
+                }
+                else if (destination.Race != race)
                 {
                     var holder = groupRaces.Contains(destination.Race) ? destination.Race
                         : borrowedBy.TryAdd(destination.GamePath, race) ? race : borrowedBy[destination.GamePath];
@@ -856,6 +931,7 @@ public sealed class AnimationConversionPlanner(
                 Place(destination, follower: false);
             }
 
+            if (!passes.HasFlag(OptionPasses.Followers)) return;
             foreach (var location in variant.Destinations(provider.Path.Location))
             {
                 if (FromLocation(race, location) is not { } own) continue;
@@ -865,7 +941,8 @@ public sealed class AnimationConversionPlanner(
                         KeepsModsOwn(provider, destination, races)) continue;
                     // A file another version's own race plays is that race's where it has the version
                     // chosen; where this version is chosen, the followers keep it, without taking it over.
-                    if (!allDirects.Contains(destination.GamePath))
+                    // In an option every race shares, the first follower to reach a file keeps it.
+                    if (!shared && !allDirects.Contains(destination.GamePath))
                     {
                         var holder = groupRaces.Contains(destination.Race) ? destination.Race
                             : borrowedBy.TryAdd(destination.GamePath, race) ? race : borrowedBy[destination.GamePath];
@@ -924,10 +1001,11 @@ public sealed class AnimationConversionPlanner(
 
         /// <summary>
         /// Every version of the animation that the options of one group hold becomes an option
-        /// (see <see cref="AnimationConversionRequest.EveryVersion"/>): each destination gets a
-        /// single-select group per race, "-" first, then an option per version in the mod's order,
-        /// named after the option it comes from and holding that version renamed for the
-        /// destination. A location an option does not fill takes Default's version. The groups
+        /// (see <see cref="AnimationConversionRequest.EveryVersion"/>): each destination gets one
+        /// single-select group named after it, "-" first, then an option per version in the mod's
+        /// order, named after the option it comes from and holding that version renamed for the
+        /// destination, for every race the option has it for (see <see cref="PlaceForEveryRace"/>).
+        /// A location an option does not fill takes Default's version. The groups
         /// outrank the mod's other groups. A version that cannot be renamed for a destination is
         /// left out of that group with a warning instead of holding up the rest. Moved away, the
         /// options the versions came from are left empty, so their group goes once the run has
@@ -955,7 +1033,6 @@ public sealed class AnimationConversionPlanner(
             var fallback = sources.Where(p => p.Container.Address.IsDefault).ToList();
             var names = OptionNames(versions);
             var races = sources.Select(p => p.Path.Race).ToHashSet();
-            var borrowedBy = new Dictionary<string, ushort>(StringComparer.Ordinal);
             var claimed = new Dictionary<string, string>(StringComparer.Ordinal);
             // The files each version's own races play (with Default's, which every option takes), and every version's.
             var allDirects = DirectDestinations(sources);
@@ -963,30 +1040,32 @@ public sealed class AnimationConversionPlanner(
                 v => DirectDestinations(sources.Where(p => p.Container.Address == v.Address).Concat(fallback)));
             var priority = ModGroupBuilder.TopPriority(Result) + 1;
             var written = _plan.Files.Count;
+            var added = new List<JsonObject>();
             foreach (var variant in Variants)
             {
                 _destinationLabel = variant.Label;
-                foreach (var race in races.Order())
+                var name = ModGroupBuilder.UniqueName(Result, variant.Label);
+                var options = new JsonArray { ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()) };
+                var ownBefore = _ownPlacements;
+                foreach (var version in versions)
                 {
-                    var name = ModGroupBuilder.UniqueName(Result, $"{variant.Label} ({RaceNames.Name(race)})");
-                    var options = new JsonArray { ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()) };
-                    var ownBefore = _ownPlacements;
-                    foreach (var version in versions)
+                    // Every race with a version of its own in this option, each with Default's files it does not replace.
+                    var providers = new List<Provider>();
+                    foreach (var race in races.Order())
                     {
                         var own = sources.Where(p => p.Container.Address == version.Address && p.Path.Race == race).ToList();
                         if (own.Count == 0) continue;
-                        var files = new JsonObject();
-                        foreach (var provider in own.Concat(fallback.Where(p => p.Path.Race == race && own.All(o => o.Path.GamePath != p.Path.GamePath))))
-                            PlaceInOption(provider, variant, race, races, borrowedBy, directs[version.Address], allDirects, files,
-                                $"{name} / {names[version.Address]}", skipFailed: true, claimed);
-                        if (files.Count > 0) options.Add(ModGroupBuilder.Option(names[version.Address], string.Empty, files));
+                        providers.AddRange(own.Concat(fallback.Where(p => p.Path.Race == race && own.All(o => o.Path.GamePath != p.Path.GamePath))));
                     }
-                    if (options.Count == 1) continue;
-                    _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
-                        $"Choose the version {RaceNames.Name(race)} plays as {variant.Label}. " +
-                        "Created by Universal Mod Converter.", priority, "Single", 0, options));
-                    if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
+                    var files = new JsonObject();
+                    PlaceForEveryRace(providers, variant, directs[version.Address], allDirects, files,
+                        $"{name} / {names[version.Address]}", skipFailed: true, claimed);
+                    if (files.Count > 0) options.Add(ModGroupBuilder.Option(names[version.Address], string.Empty, files));
                 }
+                if (options.Count == 1) continue;
+                _plan.Changes.Add(ModGroupBuilder.Add(Result, name, VersionGroupDescription(variant.Label), priority, "Single", 0, options));
+                added.Add(Result.Groups[^1].Node);
+                if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
             }
             var copies = _plan.Files.Skip(written).Where(f => f.Content != null).ToList();
             if (copies.Count > 0)
@@ -996,29 +1075,38 @@ public sealed class AnimationConversionPlanner(
             // A new mod holds only the new groups; the source group, left empty, is pruned.
             if (!_request.Mode.EditsSourceMod()) return;
             var source = Result.Groups[versions[0].Address.Group].Node;
-            var sourceRaces = versions.SelectMany(v => sources.Where(p => p.Container.Address == v.Address).Select(p => p.Path.Race)).Distinct().ToList();
             // Swaps planned together carry the source emote's name; one alone says it first in its description.
-            var wanted = (_request.SlotGroupName ?? _request.Description.Split(" → ")[0]) +
-                         (sourceRaces.Count == 1 ? $" ({RaceNames.Name(sourceRaces[0])})" : string.Empty);
+            var wanted = _request.SlotGroupName ?? _request.Description.Split(" → ")[0];
             _context.AddFinalizer(mod =>
             {
                 if (!Keeps && ModGroupPruning.RemoveEmptied(mod, source) is { } removed)
                     _plan.Changes.Add(new GearPlanChange("Group", removed, "option group", "removed (every version moved to the new groups)"));
-                else if (NameAsSourceChoice(mod, source, wanted) is { } changed)
-                    _plan.Changes.Add(new GearPlanChange("Group", changed.From, "option group",
-                        $"renamed {changed.To}, with \"-\" first so its emote can play the game's own"));
+                else if (NameAsSourceChoice(mod, source, wanted, added) is { } changed)
+                    _plan.Changes.Add(new GearPlanChange("Group", changed.From, "option group", changed.Change));
             });
         }
 
+        /// <summary>The description of a version group: <paramref name="emote"/> names the emote its versions play as.</summary>
+        private static string VersionGroupDescription(string emote)
+            => $"Choose the version played as {emote}. Created by Universal Mod Converter.";
+
         /// <summary>
         /// The group the versions came from, where it stays, plays them for the emote they were
-        /// made for, beside the new groups: it is named like them, after that emote
-        /// (<paramref name="wanted"/>), and a single-select one gets an empty "-" first, which keeps
-        /// its default on the option it was. The collections' choices in it are not carried over:
-        /// Penumbra keeps them by name and position, so they start from the default again. Returns
-        /// the old and new name, or null when nothing changed.
+        /// made for, among the new groups (<paramref name="added"/>): it is named and described like
+        /// them, after that emote (<paramref name="wanted"/>), and a single-select one gets an empty
+        /// "-" first, which keeps its default on the option it was. It moves into the run of new
+        /// groups, before the first whose name sorts after its own, or after the last, unless that
+        /// passes another group of the mod's with the same priority, which it would then outrank or
+        /// be outranked by the other way round: it stays where it is. Moved, it keeps its
+        /// <see cref="ModGroup.Index"/>, as the groups it passes keep theirs: like a group pruned, a
+        /// move changes where a group is saved, not the addresses the run's plans hold. Each
+        /// collection keeps its choice in it: groups that moved, were renamed or got an option
+        /// before the others have their choices put back by group GUID and option name once the mod
+        /// is reloaded (see <see cref="ModGroupLayout"/>), so the "-" shifts nothing. Returns the old
+        /// name and what changed, or null when nothing did.
         /// </summary>
-        private static (string From, string To)? NameAsSourceChoice(PenumbraMod mod, JsonObject node, string wanted)
+        private static (string From, string Change)? NameAsSourceChoice(PenumbraMod mod, JsonObject node, string wanted,
+            IReadOnlyList<JsonObject> added)
         {
             var index = mod.Groups.FindIndex(g => ReferenceEquals(g.Node, node));
             if (index < 0) return null;
@@ -1026,6 +1114,9 @@ public sealed class AnimationConversionPlanner(
             var from = group.Name;
             var to = string.Equals(from, wanted, StringComparison.OrdinalIgnoreCase) ? from : ModGroupBuilder.UniqueName(mod, wanted);
             node["Name"] = to;
+            var description = VersionGroupDescription(wanted);
+            var described = Json.GetString(node["Description"]) != description;
+            node["Description"] = description;
             var off = false;
             if (group.Type.Equals("Single", StringComparison.OrdinalIgnoreCase) && node["Options"] is JsonArray options &&
                 !(options.FirstOrDefault() is JsonObject first && Json.GetString(first["Name"]) == ModGroup.OffOptionName))
@@ -1034,8 +1125,25 @@ public sealed class AnimationConversionPlanner(
                 node["DefaultSettings"] = Json.GetInt(node["DefaultSettings"], 0) + 1;
                 off = true;
             }
-            mod.Groups[index] = new ModGroup(node, index);
-            return to != from || off ? (from, to) : null;
+
+            mod.Groups.RemoveAt(index);
+            var created = mod.Groups.Select((g, i) => (g.Node, g.Name, At: i)).Where(g => added.Any(a => ReferenceEquals(a, g.Node))).ToList();
+            var at = created.Count == 0 ? index
+                : created.FirstOrDefault(g => StringComparer.OrdinalIgnoreCase.Compare(g.Name, to) > 0) is { Node: not null } next ? next.At
+                : created[^1].At + 1;
+            // Of two groups of one priority Penumbra lets the later win: passing one of the mod's own would turn that round.
+            var priority = Json.GetInt(node["Priority"], 0);
+            if (mod.Groups.Skip(Math.Min(at, index)).Take(Math.Abs(at - index))
+                .Any(g => !added.Any(a => ReferenceEquals(a, g.Node)) && Json.GetInt(g.Node["Priority"], 0) == priority))
+                at = index;
+            mod.Groups.Insert(at, new ModGroup(node, group.Index));
+
+            var changes = new List<string>();
+            if (to != from) changes.Add($"renamed {to}");
+            if (described) changes.Add("described like the new groups");
+            if (at != index) changes.Add("moved among the new groups");
+            if (off) changes.Add("with \"-\" first so its emote can play the game's own");
+            return changes.Count > 0 ? (from, string.Join(", ", changes)) : null;
         }
 
         /// <summary>The name each version's option gets: its option's own, kept apart from "-" and from each other.</summary>

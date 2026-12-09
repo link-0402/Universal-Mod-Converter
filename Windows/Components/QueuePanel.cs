@@ -77,7 +77,7 @@ internal sealed class QueuePanel(ConverterSession session)
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 Widgets.Badge("Every version", Theme.Accent);
                 var targets = session.SwapChoiceGroup(entry).Select(e => e.Task.AnimationRequest!.Variants[0].Label);
-                Widgets.Tooltip($"{string.Join(", ", targets)} each get a single-select option group per race whose options are the " +
+                Widgets.Tooltip($"{string.Join(", ", targets)} each get a single-select option group whose options are the " +
                                 $"versions of {entry.Source.Name} in the mod's options, so each emote plays the version picked " +
                                 "there. Each group starts on \"-\"; choose one in Penumbra.");
             }
@@ -87,7 +87,7 @@ internal sealed class QueuePanel(ConverterSession session)
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 Widgets.Badge("Emote choice", Theme.Accent);
                 Widgets.Tooltip($"{entry.Source.Name} goes to {string.Join(", ", group.Select(e => e.Task.AnimationRequest!.Variants[0].Label))} as the options of " +
-                                "a single-select option group per race, so one of them plays it at a time. Each group starts " +
+                                "a single-select option group, so one of them plays it at a time. The group starts " +
                                 "on \"-\"; choose one in Penumbra.");
             }
 

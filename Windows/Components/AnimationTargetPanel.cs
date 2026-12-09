@@ -479,7 +479,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                 ? label[..label.IndexOf(" / ", StringComparison.Ordinal)]
                 : "an option group";
             Widgets.Tooltip($"The options of '{group}' each have their own version of this animation. Ticked, adding two or more " +
-                            "ticked emotes gives each of them a single-select group per race in Penumbra, with \"-\" and an " +
+                            "ticked emotes gives each of them a single-select group in Penumbra, with \"-\" and an " +
                             "option for each version, so each emote plays the version you pick there. Every version is " +
                             "copied once per emote. A swap to a single emote is not affected.\n\n" +
                             "Converting in place, the versions leave their options, and the group goes once it is empty; " +

@@ -17,9 +17,11 @@ namespace UniversalModConverter.Session;
 /// starts off, and a mod that now has fewer groups than a collection has values for makes
 /// Penumbra (1.7) throw while reloading it, which leaves the stale values in place and makes every
 /// later reload of the mod throw too. The choices are therefore read by name before the mod
-/// changes on disk. When the mod loses groups, or a reload fails anyway, the collections' own
-/// settings are set aside (the mod inherits for a moment), the mod is reloaded, and they are put
-/// back by name.
+/// changes on disk. When the values no longer fit by position (a group gone, moved or renamed, or
+/// an option inserted before others, see <see cref="ModGroupLayout.KeepsPositions"/>), or a reload
+/// fails anyway, the collections' own settings are set aside (the mod inherits for a moment), the
+/// mod is reloaded, and they are put back by name: a renamed group is found by its GUID, and a
+/// new group keeps its default.
 /// </para>
 /// </summary>
 public sealed partial class ConverterSession
@@ -28,15 +30,21 @@ public sealed partial class ConverterSession
     private sealed record OwnSettings(Guid Collection, bool Enabled, int Priority, Dictionary<string, List<string>> Groups);
 
     /// <summary>The settings read before the mod changed, and whether they were set aside for a reload.</summary>
-    private sealed class KeptSettings(string folder, List<OwnSettings> settings, int groups)
+    private sealed class KeptSettings(string folder, List<OwnSettings> settings, IReadOnlyList<ModGroupLayout>? groups)
     {
         public string Folder { get; } = folder;
         public List<OwnSettings> Settings { get; } = settings;
 
-        /// <summary>How many groups the mod had when they were read.</summary>
-        public int Groups { get; } = groups;
+        /// <summary>The mod's groups, in order, when the settings were read; null when they could not be read.</summary>
+        public IReadOnlyList<ModGroupLayout>? Groups { get; } = groups;
+
+        /// <summary>The mod's groups, in order, when it was last reloaded.</summary>
+        public IReadOnlyList<ModGroupLayout>? Reloaded { get; set; }
 
         public bool SetAside { get; set; }
+
+        /// <summary>The name a group the settings name has now (see <see cref="ModGroupLayout.NameNow"/>).</summary>
+        public string NameNow(string group) => Groups != null && Reloaded != null ? ModGroupLayout.NameNow(group, Groups, Reloaded) : group;
     }
 
     /// <summary>Every collection's own settings for the mod in <paramref name="directory"/>, read before it changes on disk.</summary>
@@ -48,27 +56,28 @@ public sealed partial class ConverterSession
             foreach (var collection in collections.Keys)
                 if (_plugin.PenumbraIpc.GetOwnModSettings(collection, folder) is { } own)
                     settings.Add(new OwnSettings(collection, own.Enabled, own.Priority, own.Groups));
-        return new KeptSettings(folder, settings, GroupCount(directory) ?? 0);
+        return new KeptSettings(folder, settings, GroupLayout(directory));
     }
 
-    private static int? GroupCount(string directory)
+    private static List<ModGroupLayout>? GroupLayout(string directory)
     {
-        try { return PenumbraMod.Load(directory).Groups.Count; }
+        try { return ModGroupLayout.Of(PenumbraMod.Load(directory)); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>
-    /// Reloads the mod, setting the collections' own settings aside first when it has fewer groups
-    /// than they were read with, or when reloading it with them fails.
+    /// Reloads the mod, setting the collections' own settings aside first when their values no
+    /// longer fit its groups by position, or when reloading it with them fails.
     /// </summary>
     private bool ReloadKeepingSettings(string directory, KeptSettings kept)
     {
-        var shrinks = GroupCount(directory) is { } now && now < kept.Groups;
-        if ((!shrinks || kept.Settings.Count == 0 || kept.SetAside) && _plugin.PenumbraIpc.ReloadMod(kept.Folder)) return true;
+        kept.Reloaded = GroupLayout(directory);
+        var moved = kept.Groups != null && kept.Reloaded != null && !ModGroupLayout.KeepsPositions(kept.Groups, kept.Reloaded);
+        if ((!moved || kept.Settings.Count == 0 || kept.SetAside) && _plugin.PenumbraIpc.ReloadMod(kept.Folder)) return true;
         if (kept.Settings.Count == 0 || kept.SetAside) return false;
 
-        Log.Add(shrinks
-            ? $"The mod has fewer option groups now, so the settings of {kept.Settings.Count} collection(s) are set aside while Penumbra reloads it."
+        Log.Add(moved
+            ? $"The mod's option groups changed places or names, so the settings of {kept.Settings.Count} collection(s) are set aside while Penumbra reloads it, and put back by name."
             : $"Penumbra could not reload the mod with the settings {kept.Settings.Count} collection(s) have for it; they are set aside and it is reloaded again.");
         foreach (var settings in kept.Settings)
             _plugin.PenumbraIpc.TryInheritMod(settings.Collection, kept.Folder, true);
@@ -93,8 +102,9 @@ public sealed partial class ConverterSession
                 _plugin.PenumbraIpc.TrySetMod(settings.Collection, kept.Folder, settings.Enabled);
                 _plugin.PenumbraIpc.TrySetModPriority(settings.Collection, kept.Folder, settings.Priority);
             }
-            foreach (var (group, on) in settings.Groups)
+            foreach (var (named, on) in settings.Groups)
             {
+                var group = kept.NameNow(named);
                 var wanted = adjust(group, on);
                 if (wanted != null) adjusted.Add(group);
                 else if (!kept.SetAside) continue;
