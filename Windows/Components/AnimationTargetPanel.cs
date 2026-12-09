@@ -419,12 +419,9 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
 
         // An emote can go to several emotes at once, each its own entry of the plan.
         var ticks = !loopedOnly && source.Kind == AnimationSourceKind.Emote;
-        if (ticks) DrawEmoteTicks(source, emotes);
-
         var filter = _emoteFilter.Trim();
         var candidates = emotes.Where(e => e.Id != source.EmoteId && (!loopedOnly || e.IsLooped)).ToList();
         var missing = candidates.Count(e => e.Id != session.AnimationTargetEmote && !session.CanSwapToEmote(source, e));
-        if (missing > 0) NotListed(source, missing, missing == 1 ? "emote is" : "emotes are");
         var matching = candidates.Where(e => (e.Id == session.AnimationTargetEmote || session.CanSwapToEmote(source, e)) &&
                                              EmoteGroups.Matches(_emoteKind, e.IsDance, e.Loops) &&
                                              (filter.Length == 0 || e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
@@ -433,6 +430,8 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var shown = matching.Where(e => session.ShowsTarget(session.HideModdedTargets ? session.ModdedEmote(source, e) : null,
                 e.Id == session.AnimationTargetEmote))
             .ToList();
+        if (ticks) DrawEmoteTicks(source, shown);
+        if (missing > 0) NotListed(source, missing, missing == 1 ? "emote is" : "emotes are");
         using var list = ImRaii.Child("##Emotes", new Vector2(-1, -1), true);
         if (!list.Success) return;
         if (shown.Count == 0 && matching.Count > 0)
@@ -467,7 +466,8 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
 
     /// <summary>
     /// Above the emote list: whether every version of the animation becomes an option, and the
-    /// buttons that tick emotes and add a swap to each ticked one to the plan.
+    /// buttons that tick emotes and add a swap to each ticked one to the plan. <paramref name="emotes"/>
+    /// are those the list shows.
     /// </summary>
     private void DrawEmoteTicks(AnimationSource source, IReadOnlyList<EmoteInfo> emotes)
     {
@@ -489,8 +489,8 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var count = session.AnimationTickedEmotes.Count;
         if (Widgets.Button("Tick all looped##TickLooped", null))
             session.TickEmotes(emotes.Where(e => e.IsLooped));
-        Widgets.Tooltip("Tick every looped emote (dances, Box, sits, dozes...) this animation can go to. Untick what you " +
-                        "do not want.");
+        Widgets.Tooltip("Tick every looped emote (dances, Box, sits, dozes...) the list shows, so the filters above narrow " +
+                        "it (pick Dances to tick only those). Untick what you do not want.");
         ImGui.SameLine();
         if (Widgets.Button("Clear ticks##ClearTicks", count == 0 ? "Nothing is ticked." : null))
             session.ClearTickedEmotes();
