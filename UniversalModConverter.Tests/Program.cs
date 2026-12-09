@@ -57,6 +57,7 @@ var tests = new (string Name, Action Run)[]
     ("MDL unresolved bone identity warning", TestMdlUnresolvedBone),
     ("MDL mesh without a bone table (index 255) is not deformed", TestMdlUnskinnedMesh),
     ("Backup retention protects a backup by its folder name", TestBackupProtectedByName),
+    ("A folder move waits for files still open in it", TestFolderMoveWaitsForOpenFiles),
     ("MDL mesh groups are described", TestMeshGroupsDescribe),
     ("MDL mesh removal renumbers metadata and keeps data", TestMeshRemoval),
     ("MDL mesh removal drops the removed mesh's shape", TestMeshRemovalDropsShape),
@@ -593,6 +594,40 @@ static void TestMdlUnskinnedMesh()
         throw new Exception("Expected MdlConversionException.");
     }
     catch (MdlConversionException ex) { Equal("empty_mdl", ex.Code); }
+}
+
+// A folder with a file still open cannot move; the move waits until it is let go, and gives up on
+// a destination that is taken.
+static void TestFolderMoveWaitsForOpenFiles()
+{
+    var root = Path.Combine(Path.GetTempPath(), "umc-foldermove-" + Guid.NewGuid().ToString("N"));
+    var from = Path.Combine(root, "stage");
+    var to = Path.Combine(root, "mod");
+    Directory.CreateDirectory(from);
+    try
+    {
+        var file = Path.Combine(from, "loop.pap");
+        File.WriteAllBytes(file, [1, 2, 3]);
+        var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+        var refused = false;
+        try { Directory.Move(from, Path.Combine(root, "probe")); } catch (IOException) { refused = true; }
+        Assert.True(refused, "an open file keeps the folder from moving");
+        var release = Task.Run(() => { Thread.Sleep(400); held.Dispose(); });
+        var said = new List<string>();
+        FolderMove.Move(from, to, said.Add, TimeSpan.FromSeconds(10));
+        release.Wait();
+        Assert.True(Directory.Exists(to) && !Directory.Exists(from), "moved once the file was let go");
+        Assert.Equal(1, said.Count);
+
+        Directory.CreateDirectory(from);
+        var taken = false;
+        try { FolderMove.Move(from, to, null, TimeSpan.FromSeconds(10)); } catch (IOException) { taken = true; }
+        Assert.True(taken, "a taken destination fails at once");
+    }
+    finally
+    {
+        Directory.Delete(root, true);
+    }
 }
 
 static void TestBackupProtectedByName()

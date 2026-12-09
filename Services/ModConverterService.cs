@@ -604,6 +604,12 @@ public sealed class ModConverterService
             GearOutputModels.ApplyRemovals(stageDir, task.MeshRemovals, Log);
             ValidateModDefinition(stageDir);
 
+            // Files just written may still be open (a virus scanner): wait until the stage can move
+            // before the original is touched, so the mod is never gone for long.
+            var ready = stageDir + "-ready";
+            FolderMove.Move(stageDir, ready, Log);
+            stageDir = ready;
+
             File.WriteAllText(task.JournalPath, JsonSerializer.Serialize(new
             {
                 Version = 1,
@@ -615,9 +621,9 @@ public sealed class ModConverterService
                 CreatedUtc = DateTime.UtcNow,
             }, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
 
-            Directory.Move(sourceDir, backupDir);
+            FolderMove.Move(sourceDir, backupDir, Log);
             sourceMoved = true;
-            Directory.Move(stageDir, sourceDir);
+            FolderMove.Move(stageDir, sourceDir, Log);
             stageDir = null;
             task.RecoveryPath = backupDir;
             task.PublishedPath = sourceDir;
@@ -633,7 +639,7 @@ public sealed class ModConverterService
             {
                 try
                 {
-                    Directory.Move(backupDir, task.ModDirectory);
+                    FolderMove.Move(backupDir, task.ModDirectory, onLog);
                     task.ResultStatus = ConversionResultStatus.RolledBack;
                 }
                 catch (Exception rollback)
@@ -875,7 +881,7 @@ public sealed class ModConverterService
             GearOutputModels.ApplyRemovals(stageDir, task.MeshRemovals, Log);
 
             ValidateModDefinition(stageDir);
-            Directory.Move(stageDir, finalDir);
+            FolderMove.Move(stageDir, finalDir, Log);
             stageDir = null;
             task.PublishedPath = finalDir;
             task.ResultStatus = ConversionResultStatus.PublishedButNotActivated;
@@ -912,7 +918,7 @@ public sealed class ModConverterService
         {
             ModMerger.Write(plan, stageDir, Log);
             ValidateModDefinition(stageDir);
-            Directory.Move(stageDir, finalDir);
+            FolderMove.Move(stageDir, finalDir, Log);
             Log($"Merged mod published: {finalDir}");
             return finalDir;
         }
