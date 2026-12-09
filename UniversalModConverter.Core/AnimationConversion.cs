@@ -1122,8 +1122,9 @@ public sealed class AnimationConversionPlanner(
         /// <para>
         /// A version alone in a single-select group of the mod it edits, in an option named after the
         /// source emote (the mod is laid out a group per version already), gets no group: its own takes
-        /// the destinations as options added after the others, which stay as they are, as do the
-        /// group's priority and default and the version's own keys (see <see cref="_stayingVersions"/>).
+        /// the destinations as options in name order among the others (see <see cref="SortAddedOptions"/>),
+        /// which keep their order, as the group keeps its priority and default option and the version
+        /// its own keys (see <see cref="_stayingVersions"/>).
         /// A destination that already names an option there is left out of it, which is said. Every
         /// option a version gets also holds what its files load from its own option (see
         /// <see cref="AddVersionCompanions"/>).
@@ -1198,6 +1199,8 @@ public sealed class AnimationConversionPlanner(
                     foreach (var option in options) existing.Add(option);
                     // A group lists its options as it was built: rebuilt, the result sees the new ones.
                     Result.Groups[Result.Groups.IndexOf(group)] = new ModGroup(group.Node, group.Index);
+                    var node = group.Node;
+                    _context.AddFinalizer(mod => SortAddedOptions(mod, node, options));
                     _plan.Changes.Add(new GearPlanChange("Group", name, "option group",
                         $"{options.Count} option(s) added: {string.Join(", ", options.Select(o => Json.GetString(o["Name"])))}"));
                 }
@@ -1226,6 +1229,33 @@ public sealed class AnimationConversionPlanner(
                       "own priority: where two groups of the same priority play the same emote, Penumbra takes each file from the one " +
                       "lower in the list.");
             FinishVersionSource(versions, added, extended);
+        }
+
+        /// <summary>
+        /// Once the run has planned, a group that took the emotes as options (see
+        /// <see cref="PlanGroupPerVersion"/>) gets each of them (<paramref name="added"/>, one by one)
+        /// before the first of its options whose name sorts after its own, as the emote list sorts
+        /// names, or last; "-" stays where it is. Its other options keep their order, and its default
+        /// stays on the option it was. Done last, like a group moved (see <see cref="NameAsSourceChoice"/>):
+        /// until then every option the run's plans address is where it was. Each collection keeps its
+        /// choice in it: options that moved are put back by name once the mod is reloaded (see
+        /// <see cref="ModGroupLayout"/>).
+        /// </summary>
+        private static void SortAddedOptions(PenumbraMod mod, JsonObject node, IReadOnlyList<JsonObject> added)
+        {
+            var index = mod.Groups.FindIndex(g => ReferenceEquals(g.Node, node));
+            if (index < 0 || node["Options"] is not JsonArray options) return;
+            var selected = Json.TryGetInt(node["DefaultSettings"], out var at) && at >= 0 && at < options.Count ? options[at] : null;
+            foreach (var option in added) options.Remove(option);
+            foreach (var option in added)
+            {
+                var name = Json.GetString(option["Name"]) ?? string.Empty;
+                var next = options.ToList().FindIndex(o => Json.GetString(o?["Name"]) is { } other && other != ModGroup.OffOptionName &&
+                                                           StringComparer.OrdinalIgnoreCase.Compare(other, name) > 0);
+                options.Insert(next < 0 ? options.Count : next, option);
+            }
+            if (selected != null && options.IndexOf(selected) is var now && now != at) node["DefaultSettings"] = now;
+            mod.Groups[index] = new ModGroup(node, mod.Groups[index].Index);
         }
 
         /// <summary>The name the source emote goes by: swaps planned together carry it; one alone says it first in its description.</summary>

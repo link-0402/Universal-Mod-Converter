@@ -18,7 +18,7 @@ namespace UniversalModConverter.Session;
 /// Penumbra (1.7) throw while reloading it, which leaves the stale values in place and makes every
 /// later reload of the mod throw too. The choices are therefore read by name before the mod
 /// changes on disk. When the values no longer fit by position (a group gone, moved or renamed, or
-/// an option inserted before others, see <see cref="ModGroupLayout.KeepsPositions"/>), or a reload
+/// an option inserted before others, first or among them, see <see cref="ModGroupLayout.KeepsPositions"/>), or a reload
 /// fails anyway, the collections' own settings are set aside (the mod inherits for a moment), the
 /// mod is reloaded, and they are put back by name: a renamed group is found by its GUID, and a
 /// new group keeps its default.
@@ -77,7 +77,7 @@ public sealed partial class ConverterSession
         if (kept.Settings.Count == 0 || kept.SetAside) return false;
 
         Log.Add(moved
-            ? $"The mod's option groups changed places or names, so the settings of {kept.Settings.Count} collection(s) are set aside while Penumbra reloads it, and put back by name."
+            ? $"The mod's option groups or their options changed places or names, so the settings of {kept.Settings.Count} collection(s) are set aside while Penumbra reloads it, and put back by name."
             : $"Penumbra could not reload the mod with the settings {kept.Settings.Count} collection(s) have for it; they are set aside and it is reloaded again.");
         foreach (var settings in kept.Settings)
             _plugin.PenumbraIpc.TryInheritMod(settings.Collection, kept.Folder, true);

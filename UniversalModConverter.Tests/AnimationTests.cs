@@ -1424,11 +1424,13 @@ internal static class AnimationTests
 
     /// <summary>
     /// Each dance in a single-select group of its own, as a group per version leaves a mod: "-", the
-    /// dance as /Box and as /Seven. Swapped to /Three and /Five with a group per version, adding to
-    /// the mod or in place, no group is added: each takes /Three and /Five as options after its
-    /// own, which stay as they are, as do its priority and default; /Box is an option there already.
-    /// An emote that is already an option there is left out, which is said. A new mod gets new
-    /// groups, named apart from the dances' own; a multi-select group is not extended.
+    /// dance as /Box and as /Seven, 80s choosing /Seven, Arcadia /Box. Swapped to /Three and /Five
+    /// with a group per version, adding to the mod or in place, no group is added: each takes /Three
+    /// and /Five as options in name order among its own, which keep their order, as it keeps its
+    /// priority and default option; /Box is an option there already. Collections' choices in it
+    /// then no longer fit by position, so they are put back by name. An emote that is already an
+    /// option there is left out, which is said. A new mod gets new groups, named apart from the
+    /// dances' own; a multi-select group is not extended.
     /// </summary>
     private static void GroupPerVersionExtendsItsGroups()
     {
@@ -1443,8 +1445,8 @@ internal static class AnimationTests
             };
         AnimationConversionRequest Both(ConversionOutputMode mode)
             => AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3), Swap("/Five", Loop5, Start5)], mode, "/Box");
-        string Dance(string name, string type = "Single", bool three = false)
-            => $$$"""{"Type":"{{{type}}}","Name":"{{{name}}}","Priority":2,"DefaultSettings":1,"Options":[{"Name":"-"},""" +
+        string Dance(string name, string type = "Single", bool three = false, int selected = 1)
+            => $$$"""{"Type":"{{{type}}}","Name":"{{{name}}}","Priority":2,"DefaultSettings":{{{selected}}},"Options":[{"Name":"-"},""" +
                $$$"""{"Name":"/Box","Files":{"{{{BoxLoop}}}":"{{{name}}}\\box.pap"}},""" +
                $$$"""{"Name":"/Seven","Files":{"{{{seven}}}":"{{{name}}}\\seven.pap"}}""" +
                (three ? $$$""",{"Name":"/Three","Files":{"{{{seven}}}":"{{{name}}}\\three.pap"}}""" : "") + "]}";
@@ -1461,7 +1463,7 @@ internal static class AnimationTests
         string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
 
         using var mod = new TempDir();
-        Definition(mod, "{}", $"[{Dance("80s")},{Dance("Arcadia")}]");
+        Definition(mod, "{}", $"[{Dance("80s", selected: 2)},{Dance("Arcadia")}]");
         Files(mod);
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         {
@@ -1471,9 +1473,10 @@ internal static class AnimationTests
             foreach (var group in plan.Result.Groups)
             {
                 Assert.Equal(2, Json.GetInt(group.Node["Priority"], 0));
-                Assert.Equal(1, Json.GetInt(group.Node["DefaultSettings"], -1));
+                // /Five goes before 80s's choice, /Seven, which stays its default; Arcadia's /Box is before both.
+                Assert.Equal(group.Name == "80s" ? 3 : 1, Json.GetInt(group.Node["DefaultSettings"], -1));
                 var options = SlotOptions(group);
-                Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, options.Keys.ToArray());
+                Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, options.Keys.ToArray());
                 Assert.Equal($@"{group.Name.ToLowerInvariant()}\box.pap", options["/Box"][BoxLoop]);
                 Assert.Equal($@"{group.Name.ToLowerInvariant()}\seven.pap", options["/Seven"][seven]);
                 Assert.Equal(new[] { Loop3 }, options["/Three"].Keys.ToArray());
@@ -1488,6 +1491,14 @@ internal static class AnimationTests
             Assert.True(!plan.Changes.Any(c => c.To.StartsWith("removed")), "no group goes");
             Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "no file goes");
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_groups" && d.Message.Contains("keep their own priority")), Messages(plan));
+
+            // A collection's choice of /Seven in 80s, kept by index, would land on /Five: it is put back by name.
+            var before = ModGroupLayout.Of(PenumbraMod.Load(mod.Path));
+            var after = ModGroupLayout.Of(plan.Result);
+            Assert.True(!ModGroupLayout.KeepsPositions(before, after), "options inserted among the others");
+            Assert.Equal("80s", ModGroupLayout.NameNow("80s", before, after));
+            Assert.Equal(2, before[0].Options.ToList().IndexOf("/Seven"));
+            Assert.Equal(3, after[0].Options.ToList().IndexOf("/Seven"));
         }
 
         // An emote that shares its animations is labelled with what it shares them with; its option takes its own name,
@@ -1501,7 +1512,7 @@ internal static class AnimationTests
         Assert.True(!sharing.HasBlockers, Messages(sharing));
         Assert.Equal("/Box", sharing.Request.SourceEmoteLabel);
         foreach (var group in sharing.Result.Groups)
-            Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, SlotOptions(group).Keys.ToArray());
+            Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, SlotOptions(group).Keys.ToArray());
 
         // A new mod gets a group per dance, named apart from the dances' own groups, above the rest.
         var copied = Planner(BoxGame()).Plan(mod.Path, Both(ConversionOutputMode.NewMod));
@@ -1523,7 +1534,7 @@ internal static class AnimationTests
         foreach (var group in kept.Result.Groups)
         {
             var options = SlotOptions(group);
-            Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, options.Keys.ToArray());
+            Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, options.Keys.ToArray());
             Assert.Equal($@"{group.Name.ToLowerInvariant()}\three.pap", options["/Three"][seven]);
             Assert.Equal(new[] { Loop5 }, options["/Five"].Keys.ToArray());
         }
@@ -1537,7 +1548,7 @@ internal static class AnimationTests
         var mixed = Planner(BoxGame()).Plan(multi.Path, Both(ConversionOutputMode.InPlace));
         Assert.True(!mixed.HasBlockers, Messages(mixed));
         Assert.Equal(new[] { "80s", "Arcadia", "Arcadia (2)" }, mixed.Result.Groups.Select(g => g.Name).ToArray());
-        Assert.Equal(new[] { "-", "/Box", "/Seven", "/Three", "/Five" }, SlotOptions(mixed.Result.Groups[0]).Keys.ToArray());
+        Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, SlotOptions(mixed.Result.Groups[0]).Keys.ToArray());
         var arcadia = SlotOptions(mixed.Result.Groups[1]);
         Assert.Equal(new[] { "-", "/Box", "/Seven" }, arcadia.Keys.ToArray());
         Assert.Equal(0, arcadia["/Box"].Count);
@@ -1704,7 +1715,7 @@ internal static class AnimationTests
             foreach (var group in plan.Result.Groups)
             {
                 var options = SlotOptions(group);
-                Assert.Equal(new[] { "-", "/Box", "/Three", "/Five" }, options.Keys.ToArray());
+                Assert.Equal(new[] { "-", "/Box", "/Five", "/Three" }, options.Keys.ToArray());
                 foreach (var name in new[] { "/Box", "/Three", "/Five" })
                     Assert.Equal($@"{group.Name.ToLowerInvariant()}\hum.scd", options[name][hum]);
             }
@@ -3602,7 +3613,8 @@ internal static class AnimationTests
 
     /// <summary>
     /// Group layouts as collection settings see them: a group or option added after the others keeps
-    /// every value in place; a group gone, moved or renamed, or an option inserted first, does not.
+    /// every value in place; a group gone, moved or renamed, or an option inserted first or among
+    /// the others, does not.
     /// </summary>
     private static void GroupLayoutsKeepPositions()
     {
@@ -3614,6 +3626,7 @@ internal static class AnimationTests
         Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("B", "z"), Group("A", "x", "y")]), "groups moved");
         Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("A2", "x", "y"), Group("B", "z")]), "a group renamed");
         Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("A", "-", "x", "y"), Group("B", "z")]), "\"-\" inserted first");
+        Assert.True(!ModGroupLayout.KeepsPositions(before, [Group("A", "x", "w", "y"), Group("B", "z")]), "an option inserted among the others");
     }
 
     /// <summary>
