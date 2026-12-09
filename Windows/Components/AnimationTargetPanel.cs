@@ -7,6 +7,7 @@ using UniversalModConverter.Services;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Ui;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 
 namespace UniversalModConverter.Windows.Components;
@@ -18,6 +19,7 @@ namespace UniversalModConverter.Windows.Components;
 internal sealed class AnimationTargetPanel(ConverterSession session)
 {
     private string _emoteFilter = string.Empty;
+    private EmoteFilter _emoteKind = EmoteFilter.All;
     private string _expressionFilter = string.Empty;
     private string _expressionModFilter = string.Empty;
     private string _expressionSwapFilter = string.Empty;
@@ -390,8 +392,22 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             return;
         }
 
-        ImGui.SetNextItemWidth(-1);
+        // The kind filter is as wide as its longest label; the text filter takes the rest of the line.
+        var kindWidth = EmoteKinds.Max(k => ImGui.CalcTextSize(EmoteGroups.Label(k)).X) +
+                        ImGui.GetStyle().FramePadding.X * 2 + ImGui.GetFrameHeight();
+        ImGui.SetNextItemWidth(-(kindWidth + ImGui.GetStyle().ItemSpacing.X));
         ImGui.InputTextWithHint("##EmoteFilter", "Filter emotes", ref _emoteFilter, 64);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(kindWidth);
+        using (var combo = ImRaii.Combo("##EmoteKind", EmoteGroups.Label(_emoteKind)))
+        {
+            if (combo.Success)
+                foreach (var kind in EmoteKinds)
+                    if (ImGui.Selectable(EmoteGroups.Label(kind), kind == _emoteKind))
+                        _emoteKind = kind;
+        }
+        Widgets.Tooltip("List only the dances and cheers, the other emotes, those that play on until stopped (marked at " +
+                        "the right) or those that play once.");
         if (emotes.FirstOrDefault(e => e.Id == session.AnimationTargetEmote) is { } chosen)
         {
             ImGui.TextColored(Theme.Success, chosen.Name);
@@ -410,6 +426,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var missing = candidates.Count(e => e.Id != session.AnimationTargetEmote && !session.CanSwapToEmote(source, e));
         if (missing > 0) NotListed(source, missing, missing == 1 ? "emote is" : "emotes are");
         var matching = candidates.Where(e => (e.Id == session.AnimationTargetEmote || session.CanSwapToEmote(source, e)) &&
+                                             EmoteGroups.Matches(_emoteKind, e.IsDance, e.Loops) &&
                                              (filter.Length == 0 || e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                                               e.Timelines.Any(t => t.Key.Contains(filter, StringComparison.OrdinalIgnoreCase))))
             .ToList();
@@ -439,10 +456,14 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                 ImGui.SetCursorPosY(start);
             }
             if (EmoteRow(emote.Icon, emote.Name, emote.Id == session.AnimationTargetEmote, true,
-                    string.Join("\n", emote.Timelines.Select(t => $"{t.Label}: {t.Key}")), session.ModdedEmote(source, emote), rowHeight))
+                    string.Join("\n", emote.Timelines.Select(t => $"{t.Label}: {t.Key}")), session.ModdedEmote(source, emote), rowHeight,
+                    emote.Loops))
                 session.SetAnimationTargetEmote(emote.Id);
         });
     }
+
+    /// <summary>The emote list's kind filter, in its combo's order.</summary>
+    private static readonly EmoteFilter[] EmoteKinds = Enum.GetValues<EmoteFilter>();
 
     /// <summary>
     /// Above the emote list: whether every version of the animation becomes an option, and the
@@ -468,8 +489,8 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var count = session.AnimationTickedEmotes.Count;
         if (Widgets.Button("Tick all looped##TickLooped", null))
             session.TickEmotes(emotes.Where(e => e.IsLooped));
-        Widgets.Tooltip("Tick every looped emote (dances, Box, sits, dozes...) this animation can go to. The game has no " +
-                        "list of dances of its own, so untick what you do not want.");
+        Widgets.Tooltip("Tick every looped emote (dances, Box, sits, dozes...) this animation can go to. Untick what you " +
+                        "do not want.");
         ImGui.SameLine();
         if (Widgets.Button("Clear ticks##ClearTicks", count == 0 ? "Nothing is ticked." : null))
             session.ClearTickedEmotes();
@@ -540,22 +561,39 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
 
     /// <summary>
     /// A row of the game's emote list: its icon and /name, selectable unless <paramref name="enabled"/>
-    /// is false, and red when <paramref name="modded"/> says another mod already changes it.
+    /// is false, and red when <paramref name="modded"/> says another mod already changes it. An emote
+    /// that <paramref name="loops"/> gets a mark at the right end of the row.
     /// </summary>
-    private static bool EmoteRow(uint icon, string name, bool selected, bool enabled, string tooltip, string? modded, float rowHeight)
+    private static bool EmoteRow(uint icon, string name, bool selected, bool enabled, string tooltip, string? modded, float rowHeight,
+        bool loops = false)
     {
         var start = ImGui.GetCursorPos();
+        var full = ImGui.GetContentRegionAvail().X;
+        var markWidth = 0f;
+        if (loops)
+            using (LinkUi.Fonts.Icons())
+                markWidth = ImGui.CalcTextSize(FontAwesomeIcon.SyncAlt.ToIconString()).X;
+        // The mark lies on the row's selectable, so the row's tooltip gives way to its own there.
+        var screen = ImGui.GetCursorScreenPos();
+        var overMark = loops && ImGui.IsMouseHoveringRect(screen + new Vector2(full - markWidth, 0), screen + new Vector2(full, rowHeight));
         bool clicked;
         using (ImRaii.Disabled(!enabled))
             clicked = ImGui.Selectable("##row", selected, ImGuiSelectableFlags.None, new Vector2(0, rowHeight));
-        Widgets.Tooltip(tooltip, modded);
+        Widgets.Tooltip(overMark ? "Loops" : tooltip, overMark ? null : modded);
         ImGui.SetCursorPos(start);
         Widgets.GameIcon(icon, rowHeight);
         ImGui.SameLine();
-        ImGui.SetCursorPosY(start.Y + (rowHeight - ImGui.GetTextLineHeight()) / 2);
+        var textY = start.Y + (rowHeight - ImGui.GetTextLineHeight()) / 2;
+        ImGui.SetCursorPosY(textY);
         if (!enabled) Widgets.Muted(name);
         else if (modded != null) ImGui.TextColored(Theme.Danger, name);
         else ImGui.TextUnformatted(name);
+        if (loops)
+        {
+            ImGui.SameLine(start.X + full - markWidth);
+            ImGui.SetCursorPosY(textY);
+            Widgets.Icon(FontAwesomeIcon.SyncAlt, Theme.Muted);
+        }
         return clicked;
     }
 

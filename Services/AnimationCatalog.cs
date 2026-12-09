@@ -51,6 +51,19 @@ public sealed record EmoteInfo(uint Id, string Name, uint Icon, ImmutableArray<E
     public EmoteTimeline? Start { get; init; }
 
     public bool IsLooped => Loop != null;
+
+    /// <summary>
+    /// Whether the emote is a dance or a cheer, going by its main timeline's key (see
+    /// <see cref="EmoteGroups.IsDance"/>). Only for the emote list.
+    /// </summary>
+    public bool IsDance { get; init; }
+
+    /// <summary>
+    /// Whether the emote plays on until stopped: its main timeline's Pause bit, which sits and
+    /// Change Pose have without being <see cref="IsLooped"/>, or a loop of its own. Only for the
+    /// emote list; idle swaps go by <see cref="IsLooped"/>.
+    /// </summary>
+    public bool Loops { get; init; }
 }
 
 /// <summary>
@@ -177,11 +190,15 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
                     var timelines = ImmutableArray.CreateBuilder<EmoteTimeline>();
                     var keys = new List<string>();
                     var index = 0;
+                    // The main timeline counts for the list's marks even when the game has no file for it.
+                    var mainKey = string.Empty;
+                    var mainPause = false;
                     foreach (var reference in emote.ActionTimeline)
                     {
                         var position = index++;
                         if (reference.RowId == 0 || !reference.IsValid) continue;
                         var key = reference.Value.Key.ExtractText();
+                        if (position == 0) (mainKey, mainPause) = (key, reference.Value.Pause);
                         if (key.Length == 0) continue;
                         keys.Add(key);
                         var papKey = AnimationKeys.PapKey(key);
@@ -191,8 +208,9 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
                         if (known >= 0) timelines[known] = timelines[known] with { Positions = timelines[known].Positions.Add(position) };
                         else timelines.Add(new EmoteTimeline(position, papKey));
                     }
-                    if (timelines.Count > 0)
-                        emotes.Add(Looped(new EmoteInfo(emote.RowId, name, emote.Icon, timelines.ToImmutable()), keys));
+                    if (timelines.Count == 0) continue;
+                    var info = Looped(new EmoteInfo(emote.RowId, name, emote.Icon, timelines.ToImmutable()), keys);
+                    emotes.Add(info with { IsDance = EmoteGroups.IsDance(mainKey), Loops = mainPause || info.IsLooped });
                 }
             }
             catch (Exception ex)

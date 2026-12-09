@@ -15,6 +15,7 @@ internal static class AnimationTests
         ("Timelines are rebuilt in the game's layout, with faces added", TimelineEditing),
         ("A face played by a C009 counts, and a face pack may sit in a folder", TimelineFaceNames),
         ("Animation game paths and idle slots", PathsAndSlots),
+        ("Dances are known by their main timeline's key, and the emote list's filter keeps its kind", EmoteKinds),
         ("Retarget keeps rest poses and scales translation", RetargetRestAndScale),
         ("Retarget transfers rotation and folds dropped bones", RetargetRotationAndDroppedBones),
         ("Retarget folds a dropped bone with uneven scale as Havok composes it, without shear", RetargetUnevenScaleFold),
@@ -187,6 +188,25 @@ internal static class AnimationTests
         Assert.Equal("emote/bed_liedown_start", slots[0].StartKey);
         Assert.Equal("emote/l_pose02_start", slots[2].StartKey);
         Assert.Equal(null, IdleSlots.Discover(IdleSlots.GetFamily("chair")!, new HashSet<string> { "emote/sit" }.Contains)[0].StartKey);
+    }
+
+    private static void EmoteKinds()
+    {
+        Assert.True(EmoteGroups.IsDance("emote/dance01"), "A key under emote/dance is a dance.");
+        Assert.True(EmoteGroups.IsDance("emote_sp/sp44"), "Little Ladies' Dance is listed by key.");
+        Assert.True(EmoteGroups.IsDance("emote_sp/sp10_loop"), "A cheer is listed by key.");
+        Assert.True(!EmoteGroups.IsDance("emote/sit"), "Sitting is no dance.");
+        Assert.True(!EmoteGroups.IsDance("emote/pose01_loop"), "A Change Pose idle is no dance.");
+        Assert.True(!EmoteGroups.IsDance(string.Empty), "No main timeline is no dance.");
+
+        // A looping dance, a one-shot dance, a looping emote and a one-shot emote, in that order.
+        (bool Dance, bool Loops)[] emotes = [(true, true), (true, false), (false, true), (false, false)];
+        bool[] Kept(EmoteFilter filter) => [.. emotes.Select(e => EmoteGroups.Matches(filter, e.Dance, e.Loops))];
+        Assert.Equal([true, true, true, true], Kept(EmoteFilter.All));
+        Assert.Equal([true, true, false, false], Kept(EmoteFilter.Dances));
+        Assert.Equal([false, false, true, true], Kept(EmoteFilter.Others));
+        Assert.Equal([true, false, true, false], Kept(EmoteFilter.Looping));
+        Assert.Equal([false, true, false, true], Kept(EmoteFilter.OneShot));
     }
 
     // ── Retarget math ───────────────────────────────────────────────────────
