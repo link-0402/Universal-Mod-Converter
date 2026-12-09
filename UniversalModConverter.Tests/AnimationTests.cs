@@ -1141,7 +1141,8 @@ internal static class AnimationTests
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped" && d.Message.Contains("Broken")),
                 string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
 
-            var created = plan.Result.Groups.Where(g => g.Name != "Dances").ToList();
+            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name.StartsWith("/Box ("));
+            var created = plan.Result.Groups.Where(g => g != dances).ToList();
             Assert.Equal(new[] { "/Three (", "/Five (" }, created.Select(g => g.Name[..(g.Name.IndexOf('(') + 1)]).ToArray());
             foreach (var group in created)
             {
@@ -1156,7 +1157,8 @@ internal static class AnimationTests
                 Assert.Equal(loop == Loop3 ? "cbem_pose03_1lp" : "cbem_pose05_1lp", new PapFile(written.Content!).Entries.Single().Name);
             }
 
-            var dances = plan.Result.Groups.SingleOrDefault(g => g.Name == "Dances");
+            // The group the versions came from, where it stays, is named after its emote and starts with "-".
+            Assert.True(plan.Result.Groups.All(g => g.Name != "Dances"), "the source group is renamed or gone");
             var left = dances?.Containers.Where(c => !c.IsEmpty).Select(c => Json.GetString(c.Node["Name"])).ToArray() ?? [];
             if (mode == ConversionOutputMode.AddToMod)
                 Assert.Equal(new[] { "Sway", "Spin", "Broken" }, left);
@@ -1164,12 +1166,17 @@ internal static class AnimationTests
                 Assert.Equal(new[] { "Broken" }, left); // the version no emote takes stays where it was
             else
                 Assert.True(dances == null, "a new mod holds only the new groups");
+            if (dances != null)
+            {
+                Assert.Equal(new[] { "-", "Off", "Sway", "Spin", "Broken" }, dances.Options.Select(o => Json.GetString(o["Name"])).ToArray());
+                Assert.Equal(1, Json.GetInt(dances.Node["DefaultSettings"], 0));
+            }
         }
 
         // One emote alone gets its group too, and two emotes sharing a file leave it to the first.
         var alone = Planner(BoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
         Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
-        Assert.Equal(new[] { "Dances", "/Three (" }, alone.Result.Groups.Select(g => g.Name.Contains('(') ? g.Name[..(g.Name.IndexOf('(') + 1)] : g.Name).ToArray());
+        Assert.Equal(new[] { "/Box (", "/Three (" }, alone.Result.Groups.Select(g => g.Name.Contains('(') ? g.Name[..(g.Name.IndexOf('(') + 1)] : g.Name).ToArray());
         var alias = Swap("/Alias", Loop3, Start3);
         var shared = Planner(BoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine([toThree, alias], ConversionOutputMode.AddToMod, "/Box"));
         Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));

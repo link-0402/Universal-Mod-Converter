@@ -256,7 +256,6 @@ public sealed record RetargetedPap(byte[] Bytes, ImmutableArray<string> Notes, s
 
 /// <summary>A file the plan produces, used to verify the published mod.</summary>
 public sealed record AnimationOutput(string Scope, string GamePath, string Local, string Hash);
-
 public sealed class AnimationConversionPlan : ModFilePlan
 {
     internal AnimationConversionPlan(AnimationConversionRequest request, PenumbraMod result) : base(result)
@@ -810,13 +809,49 @@ public sealed class AnimationConversionPlanner(
                 Note("version_copies", $"Every version is written once per emote: {copies.Count} files, about " +
                                        $"{copies.Sum(f => (long)f.Content!.Length) / (1024 * 1024)} MB.");
 
-            if (Keeps || !_request.Mode.EditsSourceMod()) return;
-            var emptied = Result.Groups[versions[0].Address.Group].Node;
+            // A new mod holds only the new groups; the source group, left empty, is pruned.
+            if (!_request.Mode.EditsSourceMod()) return;
+            var source = Result.Groups[versions[0].Address.Group].Node;
+            var sourceRaces = versions.SelectMany(v => sources.Where(p => p.Container.Address == v.Address).Select(p => p.Path.Race)).Distinct().ToList();
+            // Swaps planned together carry the source emote's name; one alone says it first in its description.
+            var wanted = (_request.SlotGroupName ?? _request.Description.Split(" → ")[0]) +
+                         (sourceRaces.Count == 1 ? $" ({RaceNames.Name(sourceRaces[0])})" : string.Empty);
             _context.AddFinalizer(mod =>
             {
-                if (ModGroupPruning.RemoveEmptied(mod, emptied) is { } removed)
+                if (!Keeps && ModGroupPruning.RemoveEmptied(mod, source) is { } removed)
                     _plan.Changes.Add(new GearPlanChange("Group", removed, "option group", "removed (every version moved to the new groups)"));
+                else if (NameAsSourceChoice(mod, source, wanted) is { } changed)
+                    _plan.Changes.Add(new GearPlanChange("Group", changed.From, "option group",
+                        $"renamed {changed.To}, with \"-\" first so its emote can play the game's own"));
             });
+        }
+
+        /// <summary>
+        /// The group the versions came from, where it stays, plays them for the emote they were
+        /// made for, beside the new groups: it is named like them, after that emote
+        /// (<paramref name="wanted"/>), and a single-select one gets an empty "-" first, which keeps
+        /// its default on the option it was. The collections' choices in it are not carried over:
+        /// Penumbra keeps them by name and position, so they start from the default again. Returns
+        /// the old and new name, or null when nothing changed.
+        /// </summary>
+        private static (string From, string To)? NameAsSourceChoice(PenumbraMod mod, JsonObject node, string wanted)
+        {
+            var index = mod.Groups.FindIndex(g => ReferenceEquals(g.Node, node));
+            if (index < 0) return null;
+            var group = mod.Groups[index];
+            var from = group.Name;
+            var to = string.Equals(from, wanted, StringComparison.OrdinalIgnoreCase) ? from : ModGroupBuilder.UniqueName(mod, wanted);
+            node["Name"] = to;
+            var off = false;
+            if (group.Type.Equals("Single", StringComparison.OrdinalIgnoreCase) && node["Options"] is JsonArray options &&
+                !(options.FirstOrDefault() is JsonObject first && Json.GetString(first["Name"]) == ModGroup.OffOptionName))
+            {
+                options.Insert(0, ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()));
+                node["DefaultSettings"] = Json.GetInt(node["DefaultSettings"], 0) + 1;
+                off = true;
+            }
+            mod.Groups[index] = new ModGroup(node, index);
+            return to != from || off ? (from, to) : null;
         }
 
         /// <summary>The name each version's option gets: its option's own, kept apart from "-" and from each other.</summary>
