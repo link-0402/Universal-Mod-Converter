@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FF0D8"/>
+      <stop offset="1" stop-color="#2E93C4"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="100" fill="url(#bg)"/>
+  <!-- line cube (the mod) -->
+  <g fill="none" stroke="#141925" stroke-width="30" stroke-linejoin="round" stroke-linecap="round">
+    <polygon points="256.0,152.0 346.1,204.0 346.1,308.0 256.0,360.0 165.9,308.0 165.9,204.0"/><polyline points="165.9,204.0 256,256 346.1,204.0"/><line x1="256" y1="256" x2="256.0" y2="360.0"/>
+  </g>
+  <!-- conversion arrows around it -->
+  <g fill="none" stroke="#141925" stroke-width="30" stroke-linecap="round">
+    <path d="M90.6,195.8 A176,176 0 0 1 380.5,131.6"/>
+    <path d="M421.4,316.2 A176,176 0 0 1 131.5,380.4"/>
+  </g>
+  <g fill="#141925" stroke="#141925" stroke-width="8" stroke-linejoin="round">
+    <polygon points="413.0,164.1 404.6,107.6 356.5,155.6"/>
+    <polygon points="99.0,347.9 107.4,404.4 155.5,356.4"/>
+  </g>
+</svg>
