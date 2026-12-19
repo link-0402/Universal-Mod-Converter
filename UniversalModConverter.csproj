@@ -34,4 +34,10 @@
   <ItemGroup>
     <ProjectReference Include="LinkUi\LinkUi\LinkUi.csproj" />
   </ItemGroup>
+
+  <!-- Dalamud reads a dev plugin's installer icon from images\icon.png beside the DLL; DalamudPackager leaves it out of latest.zip. -->
+  <ItemGroup>
+    <None Remove="images\icon.png" />
+    <None Include="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

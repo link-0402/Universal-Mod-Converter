@@ -16,6 +16,7 @@
     "Modding"
   ],
   "RepoUrl": "https://github.com/link-0402/Universal-Mod-Converter",
+  "IconUrl": "https://raw.githubusercontent.com/link-0402/Universal-Mod-Converter/main/images/icon.png",
   "DalamudApiLevel": 15,
   "LoadRequiredState": 0,
   "LoadSync": false,
