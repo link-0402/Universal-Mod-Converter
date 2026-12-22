@@ -1,0 +1,47 @@
+name: Build and test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Dalamud SDK
+        shell: pwsh
+        run: |
+          $dalamudHome = Join-Path $env:AppData 'XIVLauncher\addon\Hooks\dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'dalamud.zip'
+          New-Item -ItemType Directory -Force -Path $dalamudHome | Out-Null
+          Invoke-WebRequest -Uri 'https://goatcorp.github.io/dalamud-distrib/latest.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $dalamudHome -Force
+
+      - name: Restore dependencies
+        run: dotnet restore UniversalModConverter.sln
+
+      - name: Build
+        run: dotnet build UniversalModConverter.sln --configuration Release --no-restore
+
+      - name: Run tests
+        run: dotnet run --project UniversalModConverter.Tests --configuration Release --no-build
