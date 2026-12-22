@@ -19,6 +19,9 @@ internal static partial class GearConversionTests
         ("Race conversion: an extra skeleton the mod ships for the target race comes along", RaceConversionShippedTargetSkeleton),
         ("Race conversion: a new mod keeps the materials of the item's other variants", RaceConversionOtherVariantMaterials),
         ("Race conversion: an IMC group that only sets attributes stays as it is", RaceConversionLeavesImcGroup),
+        ("Race conversion: a new mod keeps the effects, decals and IMC groups of every variant", RaceConversionKeepsEveryVariantsLook),
+        ("Race conversion: a new mod keeps the target race's own skeleton", RaceConversionKeepsTheTargetsSkeleton),
+        ("Race conversion: in place, a skeleton another item loads stays for the source race", RaceConversionLeavesASharedSkeleton),
     ];
 
     private const string HatRoot = "chara/equipment/e0350";
@@ -294,8 +297,9 @@ internal static partial class GearConversionTests
 
     /// <summary>
     /// The mod has a skeleton of its own for each race, though Au Ra women show the Midlander model.
-    /// Their entry names it in the new mod, so all of its files come along, and so does the file
-    /// one of them is swapped to; another skeleton of the race's does not.
+    /// Their entry names it in the new mod, so all of its files come along. One is swapped, which
+    /// loads the game's file, so what the mod has at that path does not; nor does another skeleton
+    /// of the race's.
     /// </summary>
     private static void RaceConversionShippedTargetSkeleton()
     {
@@ -327,9 +331,87 @@ internal static partial class GearConversionTests
             .Single(m => Json.StringEquals(m["Type"], "Est"))["Manipulation"]!["Entry"], 0));
         var keys = plan.Result.Default.FileEntries().Concat(plan.Result.Default.SwapEntries())
             .Select(e => GamePath.Normalize(e.Item1)).ToHashSet();
-        foreach (var path in new[] { folder + "skl_c1401m0900.sklb", folder + "phy_c1401m0900.phyb", folder + "skl_c1401m0900.skp", swapped })
+        foreach (var path in new[] { folder + "skl_c1401m0900.sklb", folder + "phy_c1401m0900.phyb", folder + "skl_c1401m0900.skp" })
             Assert.True(keys.Contains(path), $"{path} comes along: {string.Join(", ", keys)}");
+        Assert.True(!keys.Contains(swapped), "the mod's file at the swapped path is not what the swap loads");
+        Assert.Equal(swapped, plan.Result.Default.SwapEntries().Single().Target);
         Assert.True(!keys.Contains(other), "a skeleton the hat does not name is left out");
+    }
+
+    /// <summary>
+    /// Every variant of the hat shows the converted race's model, so the effect and decal of the
+    /// second one and the group that switches its parts come along into a new mod.
+    /// </summary>
+    private static void RaceConversionKeepsEveryVariantsLook()
+    {
+        const string decal = "chara/common/texture/decal_equip/-decal_005.tex";
+        using var mod = HatMod(manipulations: """
+            ,{"Type":"Imc","Manipulation":{"ObjectType":"Equipment","PrimaryId":350,"SecondaryId":0,"Variant":2,"EquipSlot":"Head",
+              "BodySlot":"Unknown","Entry":{"MaterialId":1,"DecalId":5,"VfxId":3,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0} } }
+            """, groups: $",\"Groups\":[{HatImcGroup("Second", 350).Replace("\"Variant\":1", "\"Variant\":2")}]",
+            files: $",\"{HatRoot}/vfx/eff/ve0003.avfx\":\"glow.avfx\",\"{HatRoot}/vfx/eff/ve0009.avfx\":\"other.avfx\",\"{decal}\":\"decal.tex\"");
+        foreach (var name in new[] { "glow.avfx", "other.avfx", "decal.tex" }) mod.File(name, [1]);
+
+        var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
+        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+        Assert.True(keys.Contains($"{HatRoot}/vfx/eff/ve0003.avfx") && keys.Contains(decal), $"effect and decal come along: {string.Join(", ", keys)}");
+        Assert.True(!keys.Contains($"{HatRoot}/vfx/eff/ve0009.avfx"), "an effect no entry names is left out");
+        Assert.Equal("Second", string.Join(", ", plan.Result.Groups.Select(g => g.Name)));
+    }
+
+    /// <summary>
+    /// What Au Ra women load for the hat apart from what the conversion gives them goes on applying
+    /// in a new mod: the skeleton the mod's own entry names, and the files the mod has for the one
+    /// the game's entry does.
+    /// </summary>
+    private static void RaceConversionKeepsTheTargetsSkeleton()
+    {
+        const string own = "chara/human/c1401/skeleton/met/m0900/skl_c1401m0900.sklb";
+        const string physics = "chara/human/c1401/skeleton/met/m0007/phy_c1401m0007.phyb";
+        foreach (var withEntry in new[] { true, false })
+        {
+            using var mod = HatMod(manipulations: withEntry
+                ? """,{"Type":"Est","Manipulation":{"Entry":900,"Gender":"Female","Race":"AuRa","SetId":350,"Slot":"Head"}}""" : "",
+                files: $",\"{own}\":\"own.sklb\",\"{physics}\":\"own.phyb\"");
+            mod.File("own.sklb", [8]);
+            mod.File("own.phyb", [9]);
+            var game = HatGame();
+            game.Files["chara/xls/charadb/extra_met.est"] = TestAssets.CreateEst((350, 101, 7), (350, 1401, 7));
+            game.Files["chara/human/c0101/skeleton/met/m0007/skl_c0101m0007.sklb"] = [5];
+            game.Files["chara/human/c1401/skeleton/met/m0007/skl_c1401m0007.sklb"] = [7];
+
+            var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
+            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            var skeletons = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Where(k => k.Contains("/skeleton/")).ToArray();
+            Assert.Equal(new[] { withEntry ? own : physics }, skeletons);
+            Assert.Equal(withEntry ? "AuRa|900" : "", string.Join(";", plan.Result.Default.Manipulations!.OfType<JsonObject>()
+                .Where(m => Json.StringEquals(m["Type"], "Est")).Select(m => $"{m["Manipulation"]!["Race"]}|{m["Manipulation"]!["Entry"]}")));
+        }
+    }
+
+    /// <summary>
+    /// Midlander men load the hat's skeleton for another hat too when the mod's or the game's entry
+    /// of that one names it: then its files stay for them, and are added for Au Ra women.
+    /// </summary>
+    private static void RaceConversionLeavesASharedSkeleton()
+    {
+        const string source = "chara/human/c0101/skeleton/met/m0900/skl_c0101m0900.sklb";
+        const string target = "chara/human/c1401/skeleton/met/m0900/skl_c1401m0900.sklb";
+        static string Est(int set) => $$$""",{"Type":"Est","Manipulation":{"Entry":900,"Gender":"Male","Race":"Midlander","SetId":{{{set}}},"Slot":"Head"}}""";
+        foreach (var (user, stays) in new[] { ("nobody", false), ("the mod", true), ("the game", true) })
+        {
+            using var mod = HatMod(manipulations: Est(350) + (user == "the mod" ? Est(351) : ""), files: $",\"{source}\":\"skel.sklb\"");
+            mod.File("skel.sklb", [8]);
+            var game = HatGame();
+            if (user == "the game") game.Files["chara/xls/charadb/extra_met.est"] = TestAssets.CreateEst((350, 101, 900), (351, 101, 900));
+
+            var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.InPlace);
+            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+            Assert.True(keys.Contains(target), $"shared with {user}: Au Ra women have the skeleton: {string.Join(", ", keys)}");
+            Assert.Equal(stays, keys.Contains(source));
+        }
     }
 
     /// <summary>

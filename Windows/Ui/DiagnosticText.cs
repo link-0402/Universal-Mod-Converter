@@ -132,6 +132,7 @@ internal static class DiagnosticText
         ["additive_shared_path"]         = "Shared with the original",
         ["additive_default_dependency"]  = "Game files added to default",
         ["additive_imc_group_duplicated"] = "IMC group copied",
+        ["imc_group_order"]        = "IMC group order changed",
 
         // Converting several things at once
         ["queue_conflict"]               = "Overlaps another conversion",

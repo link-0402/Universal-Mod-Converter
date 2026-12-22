@@ -98,6 +98,9 @@ public sealed class ModPlanContext
         => _keptGroups.Where(k => Result.Containers.Any(c => c.FileEntries().Any(e => GamePath.Normalize(e.Key) == k.GamePath)))
             .Select(k => k.Group).ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>The gear conversions of the run that move their source's paths away, rolled back ones included.</summary>
+    internal List<MovedGear> MovedGear { get; } = [];
+
     /// <summary>
     /// Registers work that finishes the whole mod rather than one entry — pruning empty groups,
     /// stamping a new identifier, deleting orphaned files. Running these per entry would undo
@@ -119,3 +122,6 @@ public sealed class ModPlanContext
         foreach (var key in _finalizerOrder) _finalizers[key](Result);
     }
 }
+
+/// <summary>What one in-place gear conversion of a run moves: its source's root and slot suffix, and the target of each source path.</summary>
+internal sealed record MovedGear(string Root, string Slot, IReadOnlyDictionary<string, string> Map, GearConversionPlan Plan);

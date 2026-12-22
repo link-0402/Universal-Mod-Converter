@@ -120,9 +120,12 @@ public static class GearConversionVerifier
             foreach (var (key, value) in container.SwapEntries()) swaps.TryAdd(GamePath.Normalize(key), GamePath.Normalize(value));
         }
 
-        bool Exists(string path) => files.ContainsKey(path) || swaps.ContainsKey(path) || game.FileExists(path);
+        // A swap loads the game's file at its target, never the mod's own one there.
+        string InGame(string path) => swaps.GetValueOrDefault(path, path);
 
-        IEnumerable<byte[]> Contents(string path, int depth = 0)
+        bool Exists(string path) => files.ContainsKey(path) || game.FileExists(InGame(path));
+
+        IEnumerable<byte[]> Contents(string path)
         {
             if (files.TryGetValue(path, out var locals))
                 foreach (var local in locals)
@@ -131,18 +134,7 @@ public static class GearConversionVerifier
                     if (File.Exists(full)) yield return File.ReadAllBytes(full);
                     else issues.Add(new VerificationIssue(true, $"{local} (for {path}) does not exist."));
                 }
-            else if (swaps.TryGetValue(path, out var swapped) && depth < 8)
-            {
-                // A swap loads what its target resolves to, the mod's own file before the game's.
-                var found = false;
-                foreach (var bytes in Contents(swapped, depth + 1))
-                {
-                    found = true;
-                    yield return bytes;
-                }
-                if (!found && game.ReadFile(path) is { } original) yield return original;
-            }
-            else if (game.ReadFile(path) is { } vanilla)
+            else if (game.ReadFile(InGame(path)) is { } vanilla)
                 yield return vanilla;
         }
 

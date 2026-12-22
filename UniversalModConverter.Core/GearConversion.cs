@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -460,8 +461,14 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             if (_race != null)
             {
                 // Only the model changes: it is the only path named for its race. Its materials and
-                // textures stay where they are, loaded by both races' models.
+                // textures stay where they are, loaded by both races' models, and so do the effects
+                // and decals of the item's IMC entries, which every race and variant shares.
                 Enqueue(RaceSourceModel);
+                foreach (var entry in ItemEntries())
+                {
+                    if (entry.VfxId != 0) Enqueue(GamePath.Normalize(GearSlots.VfxPath(_src, entry.VfxId)));
+                    if (entry.DecalId != 0) Enqueue(GamePath.Normalize(GearSlots.DecalPath(entry.DecalId)));
+                }
                 PlanRaceSkeletons();
                 while (_queue.Count > 0) Visit(_queue.Dequeue());
                 return;
@@ -520,6 +527,15 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
             while (_queue.Count > 0) Visit(_queue.Dequeue());
         }
+
+        /// <summary>Every IMC entry the source item has, whatever the variant: the game's, those of the mod's options and those of its IMC groups.</summary>
+        private IEnumerable<ImcEntry> ItemEntries()
+            => ReadImc(_src).Values
+                .Concat(_mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? [])
+                    .Where(m => GearManipulations.IsImcFor(m, _src, null))
+                    .Select(m => ImcEntry.FromJson(m["Manipulation"]?["Entry"])).OfType<ImcEntry>())
+                .Concat(_mod.Groups.Where(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, null))
+                    .Select(g => GearManipulations.ImcGroupEntry(g.Node, _sourceVanilla)).OfType<ImcEntry>());
 
         /// <summary>
         /// The folders of the extra skeletons the converted item uses: those the mod's EST entries
@@ -641,10 +657,6 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     foreach (var reference in references)
                         Enqueue(GamePath.Normalize(reference));
             }
-
-            if (_swaps.TryGetValue(path, out var swaps))
-                foreach (var swap in swaps)
-                    Enqueue(GamePath.Normalize(swap.Target));
         }
 
         /// <param name="containers">Every container shipping this file as the model, none for the game's own.</param>
@@ -712,7 +724,10 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             return _mod.Containers.Where(c => !c.Address.IsDefault).All(c => Folders(c).All(f => f == own)) ? own : null;
         }
 
-        /// <summary>Every byte source the game could load for a path (all options, swaps, vanilla copies), with the containers that ship it.</summary>
+        /// <summary>
+        /// Every byte source the game could load for a path (all options, swaps, vanilla copies), with the containers that
+        /// ship it. A swap loads the game's file at its target, never the mod's own one there.
+        /// </summary>
         private IEnumerable<(string Origin, byte[] Bytes, IReadOnlyList<ModContainer> Containers)> ContentSources(string path)
         {
             if (!ResourceReferences.CanContainReferences(path)) yield break;
@@ -724,17 +739,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 yield return ($"game file {path}", generated, []);
             if (_swaps.TryGetValue(path, out var swaps))
                 foreach (var swap in swaps)
-                {
-                    var target = GamePath.Normalize(swap.Target);
-                    if (_files.TryGetValue(target, out var swapped))
-                    {
-                        foreach (var file in swapped)
-                            if (Local(file.FullPath) is { } bytes)
-                                yield return ($"{swap.Container.Label}: swap to {target}", bytes, [swap.Container]);
-                    }
-                    else if (Game(target) is { } vanilla)
-                        yield return ($"{swap.Container.Label}: swap to game file {target}", vanilla, [swap.Container]);
-                }
+                    if (Game(swap.Target) is { } vanilla)
+                        yield return ($"{swap.Container.Label}: swap to game file {GamePath.Normalize(swap.Target)}", vanilla, [swap.Container]);
         }
 
         private void Generate(string path, byte[] bytes)
@@ -792,7 +798,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         // ── Content rewriting ───────────────────────────────────────────────
 
-        /// <summary>Rewritten bytes per source (absolute local path or game path of a vanilla copy).</summary>
+        /// <summary>Rewritten bytes per source (absolute local path, game path of a vanilla copy, or <see cref="SwapSource"/>).</summary>
         private Dictionary<string, byte[]> RewriteContents()
         {
             var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -805,6 +811,11 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                             Rewrite(file.FullPath, $"{file.Container.Label}: {file.Local}", path, bytes);
                 if (_generated.TryGetValue(path, out var generated))
                     Rewrite(path, $"game file {path}", path, generated);
+                // A race conversion renames nothing a swapped file could name.
+                if (_race == null && _swaps.TryGetValue(path, out var swaps))
+                    foreach (var swap in swaps.DistinctBy(s => GamePath.Normalize(s.Target)))
+                        if (Game(swap.Target) is { } swapped)
+                            Rewrite(SwapSource(path, swap), $"game file {GamePath.Normalize(swap.Target)}", path, swapped);
             }
 
             if (_accessoryTags.Count > 0)
@@ -961,13 +972,69 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             return _map.TryGetValue(GamePath.Normalize(reference), out var mapped) ? mapped : reference;
         }
 
+        /// <summary>What <see cref="RewriteContents"/> files a swapped game file under.</summary>
+        private static string SwapSource(string path, SwapProvider swap) => $"{path}>{GamePath.Normalize(swap.Target)}";
+
+        /// <summary>Converted copies of swapped game files, by <see cref="SwapSource"/>.</summary>
+        private readonly Dictionary<string, string> _swapCopies = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The game's file a swap loads names things under their old names. Where the conversion
+        /// renames one of them, the target gets a converted copy of that file in place of the swap;
+        /// null when the swap still does.
+        /// </summary>
+        private string? SwapCopy(string path, SwapProvider swap, string target, Dictionary<string, byte[]> rewritten)
+        {
+            var source = SwapSource(path, swap);
+            if (!rewritten.TryGetValue(source, out var content)) return null;
+            // A file of the same option wins over its swap, which then never loads.
+            if (_files.TryGetValue(path, out var files) && files.Any(f => f.Container == swap.Container)) return null;
+            if (_swapCopies.TryGetValue(source, out var known)) return known;
+            if (SharesAcrossRun(path) && _context.CopyOf(source, content) is { } shared)
+            {
+                _reusedCopies.Add(shared);
+                return _swapCopies[source] = shared;
+            }
+
+            var destination = _context.Locals.Reserve(target, null);
+            _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Write, null, destination, content,
+                $"game file {GamePath.Normalize(swap.Target)}, references retargeted"));
+            _context.NoteCopy(source, content, destination);
+            return _swapCopies[source] = destination;
+        }
+
+        /// <summary>
+        /// Adds a redirect or swap for <paramref name="target"/> to a container's list and returns the key it has there. The
+        /// same one there already (from another slot of the set converted earlier in the run, say) is no conflict; a
+        /// different one blocks, whether the mod's own or another source path's that comes to the same target.
+        /// </summary>
+        private string? Place(JsonObject entries, string target, string value, Func<string, string> normalize, string label)
+        {
+            if (GamePath.FindKey(entries, target) is { } existing)
+            {
+                if (normalize(Json.GetString(entries[existing]) ?? string.Empty) != normalize(value))
+                {
+                    var normalized = GamePath.Normalize(target);
+                    Block("target_conflict", _map.Values.Count(t => t == normalized) > 1
+                        ? $"{label}: two different files map to {target}."
+                        : $"{label} already redirects {target}.");
+                    return null;
+                }
+                target = existing;
+            }
+            entries[target] = value;
+            return target;
+        }
+
         // ── Output: in place ────────────────────────────────────────────────
+
+        private const string KeptNote = " (the source path stays as well: another file of the mod or the game loads it)";
 
         private void BuildInPlace(Dictionary<string, byte[]> rewritten)
         {
             var result = _plan.Result;
             // Additive mode moves nothing, so the (expensive) question of what may move is moot.
-            var exclusive = KeepsSource ? [] : ExclusiveSourcePaths();
+            var exclusive = KeepsSource ? [] : ExclusiveSourcePaths(_map.Keys, new HashSet<string> { _src.Slot.Suffix() });
             var locals = _context.Locals;
 
             // Which (container, key) pairs reference each local file, and whether each pair moves.
@@ -986,12 +1053,24 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             foreach (var original in _mod.Containers)
             {
                 var container = result.GetContainer(original.Address);
-                foreach (var (key, local) in original.FileEntries())
+                // Paths that stay go first, so that one coming to the same target finds them settled,
+                // and what moves away makes room before anything is added.
+                var files = original.FileEntries()
+                    .Select(e => (e.Key, e.Local, Path: GamePath.Normalize(e.Key)))
+                    .Where(e => _map.ContainsKey(e.Path))
+                    .Select(e => (e.Key, e.Local, e.Path, Provider: Provider(e.Path, original, e.Key)))
+                    .Where(e => e.Provider != null).OrderBy(e => _map[e.Path] != e.Path).ToList();
+                var swaps = original.SwapEntries()
+                    .Select(e => (e.Key, e.Target, Path: GamePath.Normalize(e.Key)))
+                    .Where(e => _map.ContainsKey(e.Path)).ToList();
+                bool Moves(string path) => !KeepsSource && _map[path] != path && exclusive.Contains(path);
+                foreach (var file in files.Where(f => Moves(f.Path))) container.Files?.Remove(file.Key);
+                foreach (var swap in swaps.Where(s => Moves(s.Path))) container.FileSwaps?.Remove(swap.Key);
+
+                foreach (var (key, local, path, found) in files)
                 {
-                    var path = GamePath.Normalize(key);
-                    if (!_map.TryGetValue(path, out var target)) continue;
-                    var provider = Provider(path, original, key);
-                    if (provider == null) continue;
+                    var target = _map[path];
+                    var provider = found!;
                     if (target == path)
                     {
                         // Same root (cross-slot within one set): the key stays, only references change.
@@ -1013,48 +1092,29 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     }
 
                     var newLocal = InPlaceLocal(provider, usage, rewritten, locals, localTargets);
-                    var files = container.GetOrCreateFiles();
-                    if (GamePath.FindKey(files, target) is { } existing && !_map.ContainsKey(GamePath.Normalize(existing)))
-                    {
-                        // The same file there already, from another slot of the set converted
-                        // earlier in the run, say, is no conflict.
-                        if (!string.Equals(GamePath.NormalizeLocal(Json.GetString(files[existing]) ?? string.Empty),
-                                GamePath.NormalizeLocal(newLocal), StringComparison.Ordinal))
-                        {
-                            Block("target_conflict", $"{original.Label} already redirects {target}.");
-                            continue;
-                        }
-                        target = existing;
-                    }
-
-                    var moves = !KeepsSource && exclusive.Contains(path);
-                    if (moves) files.Remove(key);
-                    files[target] = GamePath.ToLocal(newLocal);
+                    if (Place(container.GetOrCreateFiles(), target, GamePath.ToLocal(newLocal), GamePath.NormalizeLocal, original.Label)
+                        is not { } placed) continue;
                     _plan.Changes.Add(new GearPlanChange("Game path", original.Label, key,
-                        moves ? target
-                        : KeepsSource ? $"{target} (added; the original stays)"
-                        : $"{target} (the source path stays as well: another file of the mod or the game loads it)"));
+                        Moves(path) ? placed
+                        : KeepsSource ? $"{placed} (added; the original stays)"
+                        : placed + KeptNote));
                 }
 
-                foreach (var (key, value) in original.SwapEntries())
+                foreach (var (key, value, path) in swaps)
                 {
-                    var path = GamePath.Normalize(key);
-                    if (!_map.TryGetValue(path, out var target) || target == path) continue;
-                    var swaps = container.GetOrCreateFileSwaps();
-                    var swapTo = _map.GetValueOrDefault(GamePath.Normalize(value), value);
-                    if (GamePath.FindKey(swaps, target) is { } existing && !_map.ContainsKey(GamePath.Normalize(existing)))
+                    var target = _map[path];
+                    // The original goes on using a key both items have.
+                    if (target == path && KeepsSource) continue;
+                    var copy = SwapCopy(path, new SwapProvider(original, key, value), target, rewritten);
+                    if (target == path)
                     {
-                        if (GamePath.Normalize(Json.GetString(swaps[existing]) ?? string.Empty) != GamePath.Normalize(swapTo))
-                        {
-                            Block("target_conflict", $"{original.Label} already swaps {target}.");
-                            continue;
-                        }
-                        target = existing;
+                        if (copy == null) continue;
+                        container.FileSwaps?.Remove(key);
                     }
-
-                    if (!KeepsSource && exclusive.Contains(path)) swaps.Remove(key);
-                    swaps[target] = swapTo;
-                    _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, target));
+                    var placed = copy != null
+                        ? Place(container.GetOrCreateFiles(), target, copy, GamePath.NormalizeLocal, original.Label)
+                        : Place(container.GetOrCreateFileSwaps(), target, value, GamePath.Normalize, original.Label);
+                    if (placed != null) _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, placed));
                 }
             }
 
@@ -1064,6 +1124,11 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             InjectDefaults(result);
             RetargetImcGroups(result);
             var moved = MoveIntoConvertedOption(result);
+            if (!KeepsSource && _race == null)
+            {
+                _context.MovedGear.Add(new MovedGear(_srcRoot, _src.Slot.Suffix(), _map, _plan));
+                _context.AddFinalizerOnce("gear-shared|" + _srcRoot, DropSharedSources);
+            }
 
             // Game files the target needs but the mod does not ship land in the default container,
             // so they apply even when the option holding the converted item is switched off.
@@ -1072,6 +1137,42 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     $"{_generated.Count} file(s) the game provides were added to the mod's default files so the " +
                     "converted item is complete. They apply whenever the mod is enabled, not only when the " +
                     "option holding the converted item is on.");
+        }
+
+        /// <summary>
+        /// Slots of one set converted in one run each leave behind what the other still loaded in the
+        /// original. Once all have planned, what only they loaded goes, with the files nothing uses then.
+        /// </summary>
+        private void DropSharedSources(PenumbraMod result)
+        {
+            var moved = _context.MovedGear.Where(g => g.Root == _srcRoot &&
+                g.Map.Values.Any(target => result.Containers.Any(c => Redirects(c, target)))).ToList();
+            if (moved.Count < 2) return;
+            var unused = ExclusiveSourcePaths(moved.SelectMany(g => g.Map.Keys).ToHashSet(StringComparer.Ordinal),
+                moved.Select(g => g.Slot).ToHashSet(StringComparer.Ordinal));
+            unused.ExceptWith(_context.MovedGear.SelectMany(g => g.Map.Values));
+
+            var locals = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var container in result.Containers)
+            {
+                foreach (var (key, local) in container.FileEntries().ToList())
+                    if (GamePath.Normalize(key) is var path && unused.Contains(path) &&
+                        _files.TryGetValue(path, out var files) && files.Any(f => f.Local == local))
+                    {
+                        container.Files!.Remove(key);
+                        locals[GamePath.NormalizeLocal(local)] = GamePath.ToLocal(local);
+                    }
+                foreach (var (key, _) in container.SwapEntries().ToList())
+                    if (unused.Contains(GamePath.Normalize(key))) container.FileSwaps!.Remove(key);
+            }
+
+            foreach (var (_, local) in result.Containers.SelectMany(c => c.FileEntries())) locals.Remove(GamePath.NormalizeLocal(local));
+            foreach (var local in locals.Values)
+                moved[^1].Plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Delete, local, local, null, "no longer used"));
+            foreach (var changes in moved.Select(g => g.Plan.Changes))
+                for (var i = 0; i < changes.Count; i++)
+                    if (changes[i].To.EndsWith(KeptNote, StringComparison.Ordinal) && unused.Contains(GamePath.Normalize(changes[i].From)))
+                        changes[i] = changes[i] with { To = changes[i].To[..^KeptNote.Length] };
         }
 
         /// <summary>
@@ -1087,7 +1188,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 .Select(f => GamePath.NormalizeLocal(f.Destination))
                 .Concat(_reusedCopies.Select(GamePath.NormalizeLocal))
                 .ToHashSet(StringComparer.Ordinal);
-            var outcome = Core.ConvertedOption.Move(_before, result, written, request.Name, request.Description);
+            var outcome = Core.ConvertedOption.Move(_before, result, written, request.Name, request.Description, _dependencies);
             if (outcome.Refusal is { } reason)
                 Warn("converted_option_refused", $"The converted item gets no option of its own: {reason} Everything is added beside the original's.");
             if (outcome.Kept is { } kept) Warn("converted_option_kept", kept);
@@ -1162,15 +1263,16 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         /// conversion loads (one of the mod's, or the game's for the set's other slots) stays in
         /// place so the rest of the mod and the set keep working. File names decide nothing.
         /// </summary>
-        private HashSet<string> ExclusiveSourcePaths()
+        /// <param name="mapped">The source paths the conversion maps, or those of every conversion of the set in a run.</param>
+        /// <param name="slots">The slots, by suffix, those conversions move.</param>
+        private HashSet<string> ExclusiveSourcePaths(IReadOnlyCollection<string> mapped, IReadOnlySet<string> slots)
         {
-            var external = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (path, providers) in _files)
+            var external = SharedRaceSkeletonFiles();
+            foreach (var path in _files.Keys.Union(_swaps.Keys))
             {
-                if (_map.ContainsKey(path) || !ResourceReferences.CanContainReferences(path)) continue;
-                foreach (var provider in providers.DistinctBy(p => p.FullPath, StringComparer.OrdinalIgnoreCase))
+                if (mapped.Contains(path) || !ResourceReferences.CanContainReferences(path)) continue;
+                foreach (var (_, bytes, _) in ContentSources(path))
                 {
-                    if (Local(provider.FullPath) is not { } bytes) continue;
                     IReadOnlyList<string> references;
                     try { references = ResourceReferences.Read(path, bytes); }
                     catch (Exception) { continue; }
@@ -1180,7 +1282,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                         {
                             var root = path[..Math.Max(0, path.IndexOf("/model/", StringComparison.Ordinal))];
                             if (root == _srcRoot)
-                                foreach (var candidate in _map.Keys.Where(k =>
+                                foreach (var candidate in mapped.Where(k =>
                                              k.EndsWith("/" + GamePath.Normalize(reference), StringComparison.Ordinal)))
                                     external.Add(candidate);
                         }
@@ -1189,7 +1291,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 }
             }
 
-            foreach (var path in OtherSlotLoads()) external.Add(path);
+            foreach (var path in OtherSlotLoads(slots)) external.Add(path);
 
             // A file that stays keeps its old references, so what it loads stays too.
             var pending = new Queue<string>(external);
@@ -1198,35 +1300,68 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 var path = pending.Dequeue();
                 if (!IsOwned(path)) continue;
                 var loads = new List<string>();
-                if (_swaps.TryGetValue(path, out var swaps)) loads.AddRange(swaps.Select(s => s.Target));
                 if (ResourceReferences.CanContainReferences(path) && !path.EndsWith(".mdl", StringComparison.Ordinal))
-                {
-                    var sources = _files.TryGetValue(path, out var files)
-                        ? files.DistinctBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase).Select(f => Local(f.FullPath))
-                        : [Game(path)];
-                    foreach (var bytes in sources.OfType<byte[]>())
+                    foreach (var bytes in Loaded(path))
                         try { loads.AddRange(ResourceReferences.Read(path, bytes)); }
                         catch (Exception) { /* Unreadable: it loads nothing we can know of. */ }
-                }
                 foreach (var load in loads)
                     if (external.Add(GamePath.Normalize(load))) pending.Enqueue(GamePath.Normalize(load));
             }
 
-            return _map.Keys.Where(p => !external.Contains(p)).ToHashSet(StringComparer.Ordinal);
+            return mapped.Where(p => !external.Contains(p)).ToHashSet(StringComparer.Ordinal);
+        }
+
+        /// <summary>What the mod loads at a path, or the game's file where it has nothing there.</summary>
+        private IEnumerable<byte[]> Loaded(string path)
+            => _files.ContainsKey(path) || _swaps.ContainsKey(path)
+                ? ContentSources(path).Select(s => s.Bytes)
+                : Game(path) is { } vanilla ? [vanilla] : [];
+
+        /// <summary>
+        /// A race conversion takes the source race's extra skeleton along. Another item's EST entry,
+        /// the mod's or the game's, may name the same skeleton for that race: then its files stay too.
+        /// </summary>
+        private HashSet<string> SharedRaceSkeletonFiles()
+        {
+            var files = new HashSet<string>(StringComparer.Ordinal);
+            if (_race is not { } race || _src.Slot.EstFile() is not { } estFile) return files;
+            var skeletons = new HashSet<int>();
+            foreach (var manipulation in _mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? []))
+                if (Json.StringEquals(manipulation["Type"], "Est") && manipulation["Manipulation"] is JsonObject m &&
+                    Json.StringEquals(m["Slot"], _src.Slot.EstType()!) && !GearManipulations.IsEstFor(manipulation, _src) &&
+                    GenderRaces.TryParse(Json.GetString(m["Race"]), Json.GetString(m["Gender"]), out var own) && own == race.Source &&
+                    Json.TryGetInt(m["Entry"], out var skeleton))
+                    skeletons.Add(skeleton);
+            if (Game(estFile) is { } est) AddOthers(est);
+            foreach (var folder in skeletons.Select(s => GearSlots.ExtraSkeletonFolder(_src.Slot, race.Source, s)!))
+                files.UnionWith(_map.Keys.Where(p => p.StartsWith(folder, StringComparison.Ordinal)));
+            return files;
+
+            // The table holds its count, then the set and race of each entry, then their skeletons.
+            void AddOthers(byte[] table)
+            {
+                try { ExtraSkeletonTable.Skeletons(table, race.Source); }
+                catch (InvalidDataException) { return; } // PlanRaceSkeletons reports it.
+                var count = (int)BinaryPrimitives.ReadUInt32LittleEndian(table);
+                for (var i = 0; i < count; i++)
+                    if (BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(4 + i * 4 + 2)) == race.Source &&
+                        BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(4 + i * 4)) != _src.SetId)
+                        skeletons.Add(BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(4 + count * 4 + i * 2)));
+            }
         }
 
         /// <summary>
         /// What the set's other slots load from its folder: the materials their models (the mod's
         /// or the game's) name in the material folders their IMC entries use, and their effects.
-        /// The source slot's own game files are left out: moving its files is the point, and the
-        /// source item falls back to the game's look.
+        /// The game files of the converted <paramref name="slots"/> are left out: moving their files
+        /// is the point, and the source item falls back to the game's look.
         /// </summary>
-        private HashSet<string> OtherSlotLoads()
+        private HashSet<string> OtherSlotLoads(IReadOnlySet<string> slots)
         {
             var loads = new HashSet<string>(StringComparer.Ordinal);
             // Head gear and facewear share their model paths, so they count as one slot.
             var others = Enum.GetValues<GearSlot>()
-                .Where(s => s.IsAccessory() == _src.IsAccessory && s.Suffix() != _src.Slot.Suffix())
+                .Where(s => s.IsAccessory() == _src.IsAccessory && !slots.Contains(s.Suffix()))
                 .DistinctBy(s => s.Suffix())
                 .Select(s => new GearItem(s, _src.SetId, 0));
             foreach (var item in others)
@@ -1244,10 +1379,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 foreach (var race in GenderRaces.Playable)
                 {
                     var model = GamePath.Normalize(GearSlots.ModelPath(item, race));
-                    var sources = _files.TryGetValue(model, out var files)
-                        ? files.DistinctBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase).Select(f => Local(f.FullPath))
-                        : [Game(model)];
-                    foreach (var bytes in sources.OfType<byte[]>())
+                    foreach (var bytes in Loaded(model))
                     {
                         IReadOnlyList<string> materials;
                         try { materials = ResourceReferences.Read(model, bytes); }
@@ -1287,28 +1419,21 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
                     var newKey = converted ? target! : path;
                     var newLocal = NewModLocal(provider, rename: converted, useRewritten: owned);
-                    var files = container.GetOrCreateFiles();
-                    if (GamePath.FindKey(files, newKey) is { } clash &&
-                        !string.Equals(GamePath.NormalizeLocal(Json.GetString(files[clash]) ?? string.Empty),
-                            GamePath.NormalizeLocal(newLocal), StringComparison.Ordinal))
-                    {
-                        Block("target_conflict", $"{original.Label}: two different files map to {newKey}.");
-                        continue;
-                    }
-
-                    files[newKey] = GamePath.ToLocal(newLocal);
-                    if (converted)
-                        _plan.Changes.Add(new GearPlanChange("Game path", original.Label, key, newKey));
+                    if (Place(container.GetOrCreateFiles(), newKey, GamePath.ToLocal(newLocal), GamePath.NormalizeLocal, original.Label)
+                        is { } placed && converted)
+                        _plan.Changes.Add(new GearPlanChange("Game path", original.Label, key, placed));
                 }
 
                 foreach (var (key, value) in original.SwapEntries())
                 {
                     var path = GamePath.Normalize(key);
-                    var converted = _map.TryGetValue(path, out var target) && target != path;
-                    if (!converted && !_map.ContainsKey(path) && !_dependencies.Contains(path)) continue;
-                    container.GetOrCreateFileSwaps()[converted ? target! : path] =
-                        _map.GetValueOrDefault(GamePath.Normalize(value), value);
-                    if (converted) _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, target!));
+                    var owned = _map.TryGetValue(path, out var target);
+                    if (!owned && !_dependencies.Contains(path)) continue;
+                    var newKey = owned ? target! : path;
+                    var placed = owned && SwapCopy(path, new SwapProvider(original, key, value), newKey, rewritten) is { } copy
+                        ? Place(container.GetOrCreateFiles(), newKey, copy, GamePath.NormalizeLocal, original.Label)
+                        : Place(container.GetOrCreateFileSwaps(), newKey, value, GamePath.Normalize, original.Label);
+                    if (placed != null && newKey != path) _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, placed));
                 }
             }
 
@@ -1617,11 +1742,12 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private void RetargetImcGroups(PenumbraMod result)
         {
             // Every race of an item shares its IMC entries, and the groups that switch them. They stay
-            // as they are, and a new mod keeps the item's for as long as it has the converted model.
+            // as they are, and a new mod keeps the item's for as long as it has the converted model,
+            // which every variant of the item shows.
             if (_race != null)
             {
                 if (!EditsSourceMod)
-                    foreach (var group in result.Groups.Where(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, _sourceVariant)))
+                    foreach (var group in result.Groups.Where(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, null)))
                         _context.KeepGroup(PenumbraMod.Serialize(group.Node), RaceTargetModel);
                 return;
             }
@@ -1652,6 +1778,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     _plan.Changes.Add(new GearPlanChange("IMC group", group.Name, Describe(_src), Describe(_tgt with { Variant = TargetVariant })));
                     if (KeepsSource)
                     {
+                        KeepOrder(group, node, result);
                         added.Add(new ModGroup(node, result.Groups.Count + added.Count));
                         Warn("additive_imc_group_duplicated",
                             $"'{group.Name}' controls the IMC attributes of a single item, so the converted item " +
@@ -1662,6 +1789,25 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
 
             result.Groups.AddRange(added);
+        }
+
+        /// <summary>
+        /// Of groups with the same priority the later one wins, and the copy of an IMC group comes last. One that sets
+        /// the item's IMC entry after the original won over it, so the copy goes one priority below, where being last
+        /// still puts it above everything the original won over. With such groups on both sides there is no place for it.
+        /// </summary>
+        private void KeepOrder(ModGroup original, JsonObject copy, PenumbraMod result)
+        {
+            var priority = Json.GetInt(copy["Priority"], 0);
+            var rivals = result.Groups.Where(g => !g.IsImc && Json.GetInt(g.Node["Priority"], 0) == priority &&
+                g.Containers.Any(c => (c.Manipulations?.OfType<JsonObject>() ?? []).Any(m => GearManipulations.ImcGroupCovers(copy, m)))).ToList();
+            if (rivals.All(g => g.Index < original.Index)) return;
+            if (rivals.Any(g => g.Index < original.Index))
+                Warn("imc_group_order",
+                    $"'{original.Name}' sits between option groups of the same priority that set the same IMC entry. The converted " +
+                    "item's copy of it comes after them all, so it wins over the ones that won over the original. Give those a " +
+                    "higher priority in Penumbra if the converted item looks different.");
+            else copy["Priority"] = priority - 1;
         }
 
         /// <summary>A copy of an IMC group with its own identity, ready to be retargeted.</summary>
@@ -1810,6 +1956,23 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
 
             foreach (var skeleton in skeletons) ProvideRaceSkeleton(skeleton);
+
+            // What the target race loads by itself comes along as well: the skeletons the mod's entries for it name, where
+            // no converted entry takes their place, and the game's own, whose files the mod may replace.
+            foreach (var container in _mod.Containers)
+                if (EstEntry(container, from) == null && EstEntry(container, to) is { } own && own != 0)
+                    EnqueueSkeleton(to, own);
+            if (EstEntry(_mod.Default, from) == null && EstEntry(_mod.Default, to) == null && gameTarget != 0)
+                EnqueueSkeleton(to, gameTarget);
+        }
+
+        /// <summary>An entry names a skeleton, not a file, so what the mod ships of it is brought along here.</summary>
+        private void EnqueueSkeleton(ushort race, ushort skeleton)
+        {
+            var folder = GearSlots.ExtraSkeletonFolder(_src.Slot, race, skeleton)!;
+            foreach (var path in _files.Keys.Concat(_swaps.Keys))
+                if (path.StartsWith(folder, StringComparison.Ordinal))
+                    Enqueue(path);
         }
 
         /// <summary>Makes sure the target race has extra skeleton <paramref name="skeleton"/>; see <see cref="PlanRaceSkeletons"/>.</summary>
@@ -1819,11 +1982,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             var target = SkeletonFile(to, skeleton);
             if (_files.ContainsKey(target) || _swaps.ContainsKey(target) || Game(target) != null)
             {
-                // The entry names it, not a file, so what the mod ships of it comes along here.
-                var folder = GearSlots.ExtraSkeletonFolder(_src.Slot, to, skeleton)!;
-                foreach (var path in _files.Keys.Concat(_swaps.Keys))
-                    if (path.StartsWith(folder, StringComparison.Ordinal))
-                        Enqueue(path);
+                EnqueueSkeleton(to, skeleton);
                 return;
             }
 
@@ -1913,7 +2072,9 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     }
                     if (race != from)
                     {
-                        if (keepUnrelated) output.Add(manipulation.DeepClone());
+                        // A new mod is about the target race, whose own skeleton goes on applying to it.
+                        if (keepUnrelated || race == to && GearManipulations.IsEstFor(manipulation, _src))
+                            output.Add(manipulation.DeepClone());
                         continue;
                     }
 

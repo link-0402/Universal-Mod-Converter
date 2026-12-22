@@ -66,7 +66,12 @@ internal static partial class GearConversionTests
         ("An IMC group that only sets attributes takes the source's look to the target", ImcGroupTakesTheSourceLook),
         ("What an IMC group shows instead of Default's IMC entry comes along", ImcGroupLookBesideDefaultEntry),
         ("Verification reads the material folders IMC groups give the target", VerifyReadsImcGroups),
-        ("Verification follows a swap to the mod's own file", VerifyFollowsSwaps),
+        ("Verification follows a swap to the game's file", VerifyFollowsSwaps),
+        ("A swapped material loads the game's file, whatever the mod has there", SwapLoadsTheGamesFile),
+        ("A texture the material loads by its -- name comes along under that name", FlaggedTextureComesAlong),
+        ("Two materials that come to one target path are refused in every mode", TwoSourcesForOneTarget),
+        ("The converted item's IMC group stays below the options that won over the original's", ImcGroupCopyKeepsItsPlace),
+        ("The converted item's own option holds the textures its model's option had", OwnOptionHoldsReusedFiles),
         ("VFX options of an item that only an option gives a VFX come along, renamed for an accessory", OptionVfxComesAlong),
         ("Extra skeletons and decals the item's metadata loads come along into a new mod", MetadataLoadedFilesComeAlong),
         .. RaceTests,
@@ -389,7 +394,7 @@ internal static partial class GearConversionTests
         }
     }
 
-    /// <summary>A swapped material is checked the way the game loads it: the mod's own file at the swap's target.</summary>
+    /// <summary>A swapped material is checked the way the game loads it: its own file at the swap's target, not the mod's there.</summary>
     private static void VerifyFollowsSwaps()
     {
         using var mod = new TempDir();
@@ -401,9 +406,161 @@ internal static partial class GearConversionTests
         mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0300_top_a.mtrl"));
         mod.File("swap.mtrl", Mtrl("chara/common/umc/nowhere_d.tex"));
 
-        var issues = GearConversionVerifier.Verify(mod.Path, new GearItem(GearSlot.Body, 300, 1), null, new FakeGame());
-        Assert.True(issues.Any(i => i.IsError && i.Message.Contains("chara/common/umc/nowhere_d.tex")),
+        var game = new FakeGame();
+        game.Files["chara/common/umc/swap_a.mtrl"] = Mtrl("chara/common/umc/missing_d.tex");
+        var issues = GearConversionVerifier.Verify(mod.Path, new GearItem(GearSlot.Body, 300, 1), null, game);
+        Assert.True(issues.Count == 1 && issues[0].IsError && issues[0].Message.Contains("chara/common/umc/missing_d.tex"),
             string.Join("; ", issues.Select(i => i.Message)));
+        // The game has nothing there, so neither has the swap.
+        Assert.True(GearConversionVerifier.Verify(mod.Path, new GearItem(GearSlot.Body, 300, 1), null, new FakeGame())
+            .Any(i => i.IsError && i.Message.Contains("mt_c0201e0300_top_a.mtrl")), "a swap to a file the game does not have is reported");
+    }
+
+    /// <summary>
+    /// The top's material is swapped to another item's. The swap loads the game's file, which names
+    /// the top's textures: the target gets a converted copy of that, not of the mod's own file for
+    /// the other item. A swap to one of the top's own paths goes on loading the game's file there.
+    /// </summary>
+    private static void SwapLoadsTheGamesFile()
+    {
+        const string root = "chara/equipment/e0100";
+        const string target = "chara/equipment/e0300";
+        const string other = "chara/equipment/e0200/material/v0001/mt_c0201e0200_top_a.mtrl";
+        const string diffuse = $"{root}/texture/v01_c0201e0100_top_d.tex";
+        const string normal = $"{root}/texture/v01_c0201e0100_top_n.tex";
+        foreach (var mode in new[] { ConversionOutputMode.NewMod, ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Swapped","DefaultData":{
+                  "Files":{"{{{root}}}/model/c0201e0100_top.mdl":"top.mdl","{{{diffuse}}}":"d.tex","{{{other}}}":"other.mtrl"},
+                  "FileSwaps":{"{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"{{{other}}}","{{{normal}}}":"{{{diffuse}}}"} } }
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            mod.File("d.tex", [1]);
+            mod.File("other.mtrl", Mtrl("chara/common/umc/nowhere_d.tex"));
+            var game = StandardGame();
+            game.Files[other] = Mtrl(diffuse, normal);
+            game.Files[diffuse] = [2];
+
+            var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), mode);
+            var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            using var output = new TempDir(create: false);
+            if (mode.IsNewMod()) GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Swapped");
+            else GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+            var written = mode.IsNewMod() ? output.Path : mod.Path;
+
+            var result = PenumbraMod.Load(written).Default;
+            var files = result.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
+            var swaps = result.SwapEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Target);
+            var material = $"{target}/material/v0001/mt_c0201e0300_top_a.mtrl";
+            Assert.True(files.ContainsKey(material) && !swaps.ContainsKey(material), $"{mode}: a converted copy: {string.Join(", ", files.Keys)}");
+            Assert.Equal(new[] { $"{target}/texture/v01_c0201e0300_top_d.tex", $"{target}/texture/v01_c0201e0300_top_n.tex" },
+                MtrlFile.ReadTexturePaths(File.ReadAllBytes(Path.Combine(written, GamePath.ToLocal(files[material])))).ToArray());
+            Assert.Equal(diffuse, swaps[$"{target}/texture/v01_c0201e0300_top_n.tex"]);
+            Assert.Equal(!mode.IsNewMod(), files.ContainsKey(other));
+            Assert.Equal(mode.KeepsSource(), swaps.ContainsKey(normal));
+            var issues = GearConversionVerifier.Verify(written, request.Target, null, game);
+            Assert.True(issues.Count == 0, $"{mode}: " + string.Join("; ", issues.Select(i => i.Message)));
+        }
+    }
+
+    /// <summary>
+    /// A material flags a texture to load the file with "--" before its name, which is the path the
+    /// mod redirects. That path is converted, and the material goes on asking for it by the flag.
+    /// </summary>
+    private static void FlaggedTextureComesAlong()
+    {
+        const string root = "chara/equipment/e0100";
+        const string converted = "chara/equipment/e0300/texture/--v01_c0201e0300_top_d.tex";
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.NewMod })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Flagged","DefaultData":{"Files":{
+                  "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl","{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"top.mtrl",
+                  "{{{root}}}/texture/--v01_c0201e0100_top_d.tex":"d.tex"} } }
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            var material = Mtrl($"{root}/texture/v01_c0201e0100_top_d.tex");
+            BinaryPrimitives.WriteUInt16LittleEndian(material.AsSpan(18), 0x8000);
+            mod.File("top.mtrl", material);
+            mod.File("d.tex", [1]);
+
+            var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
+                new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), mode));
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+            Assert.True(keys.Contains(converted), $"{mode}: {string.Join(", ", keys)}");
+            Assert.True(!keys.Contains($"{root}/texture/--v01_c0201e0100_top_d.tex"), $"{mode}: the source's path is gone");
+            var written = plan.Files.Single(f => f.Content != null && f.Destination.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)).Content!;
+            Assert.Equal(new[] { converted }, MtrlFile.ReadTexturePaths(written).ToArray());
+            Assert.Equal((ushort)0x8000, BinaryPrimitives.ReadUInt16LittleEndian(written.AsSpan(18)));
+        }
+    }
+
+    /// <summary>
+    /// A top that loads a material named for legs beside its own becomes the set's legs, where both
+    /// have the same name. One would replace the other, unless they are the same file anyway.
+    /// </summary>
+    private static void TwoSourcesForOneTarget()
+    {
+        const string root = "chara/equipment/e0100";
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
+        foreach (var same in new[] { false, true })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Two","DefaultData":{"Files":{
+                  "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl","{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"top.mtrl",
+                  "{{{root}}}/material/v0001/mt_c0201e0100_dwn_a.mtrl":"{{{(same ? "top.mtrl" : "dwn.mtrl")}}}"} } }
+                """);
+            mod.File("top.mdl", TestAssets.CreateMultiMeshMdl(["/mt_c0201e0100_top_a.mtrl", "/mt_c0201e0100_dwn_a.mtrl"]));
+            mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+            mod.File("dwn.mtrl", Mtrl("chara/common/texture/black.tex"));
+            var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
+                new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Legs, 100, 1), mode));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "target_conflict" && d.IsBlocker) == !same,
+                $"{mode}, same file {same}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        }
+    }
+
+    /// <summary>
+    /// Of groups with the same priority the later one wins. A colour option after the item's IMC
+    /// group decides the original's look, so it decides the converted item's as well, although the
+    /// copy of the group comes last. With one on each side no place is right, which is pointed out.
+    /// </summary>
+    private static void ImcGroupCopyKeepsItsPlace()
+    {
+        const string model = "\"chara/equipment/e0100/model/c0201e0100_top.mdl\":\"top.mdl\"";
+        var parts = PartToggles(100, 1, onlyAttributes: false);
+        static string Colour(string name) => $$"""
+            {"Type":"Single","Name":"{{name}}","Options":[{"Name":"No {{name}}"},{"Name":"Red {{name}}","Manipulations":[{{BodyImc(5)}}]},{"Name":"Blue {{name}}","Manipulations":[{{BodyImc(6)}}]}]}
+            """;
+        foreach (var own in new[] { false, true })
+        foreach (var (form, groups, places) in new[]
+                 {
+                     ("after", $"{parts},{Colour("A")}", true),
+                     ("before", $"{Colour("A")},{parts}", true),
+                     ("both", $"{Colour("A")},{parts},{Colour("B")}", false),
+                 })
+        {
+            using var mod = LookMod(model, groups, "top.mdl");
+            var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1),
+                new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.AddToMod)
+                { ConvertedOption = own ? new ConvertedOptionRequest("Target body", "Converted.") : null });
+            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Equal(!places, plan.Diagnostics.Any(d => d.Code == "imc_group_order"));
+            if (!places) continue;
+            foreach (var colour in new[] { "No A", "Red A", "Blue A" })
+            {
+                bool IsOn(string name) => name == colour || !name.EndsWith(" A", StringComparison.Ordinal);
+                var (source, target) = (Look(plan.Result, 100, IsOn)!.Value, Look(plan.Result, 300, IsOn)!.Value);
+                Assert.True(source.MaterialId == target.MaterialId && source.AttributeMask == target.AttributeMask,
+                    $"{form}, own option {own}, {colour}: the original shows {source}, the converted item {target}");
+            }
+        }
     }
 
     /// <summary>
@@ -1694,8 +1851,18 @@ internal static partial class GearConversionTests
         context.RunFinalizers();
         var merged = merger.Build();
         Assert.True(!merged.HasBlockers, string.Join("; ", merged.Diagnostics.Select(d => d.Message)));
+        // Each slot's conversion found the other still loading what they share; with both gone, nothing does.
+        var changes = merged.Entries.SelectMany(e => ((GearConversionPlan)e.Plan!).Changes).Select(c => c.To).ToList();
+        Assert.True(changes.All(c => !c.Contains("stays as well")), string.Join("; ", changes));
         GearConversionExecutor.ApplyInPlace(merged, mod.Path);
-        return PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
+        var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
+        Assert.True(files.Keys.All(k => !k.StartsWith("chara/equipment/e0100/", StringComparison.Ordinal)),
+            $"nothing of the source is left: {string.Join(", ", files.Keys)}");
+        var loaded = files.Values.Select(GamePath.NormalizeLocal).ToHashSet();
+        var unused = Directory.EnumerateFiles(mod.Path, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(mod.Path, f))
+            .Where(f => f != "meta.json" && !loaded.Contains(GamePath.NormalizeLocal(f))).ToList();
+        Assert.True(unused.Count == 0, $"no file is left that nothing loads: {string.Join(", ", unused)}");
+        return files;
     }
 
     /// <summary>
@@ -2436,7 +2603,8 @@ internal static partial class GearConversionTests
         Assert.Equal("3", group.Node["DefaultSettings"]!.ToJsonString());
         Assert.Equal(1, after.Groups[1].Containers.Count);
         var option = group.Containers[1];
-        Assert.Equal(new[] { model }, option.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
+        // The texture the target's path now loads too stays beside the original's, and the option, which may be on alone, has it as well.
+        Assert.Equal(new[] { model, "chara/shared.tex" }, option.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
         Assert.Equal(new[] { 182 }, option.Manipulations!.OfType<JsonObject>()
             .Select(m => m["Manipulation"]!["Entry"]!.GetValue<int>()).ToArray());
         Assert.True(after.Default.IsEmpty, "Default's fallback skeleton is not needed once the option holds its own");
@@ -2770,6 +2938,36 @@ internal static partial class GearConversionTests
         var material = $"chara/equipment/e0300/material/v{folder:D4}/mt_c0201e0300_top_a.mtrl";
         Assert.Equal(new[] { material, "chara/equipment/e0300/model/c0201e0300_top.mdl" }, Files("Target body"));
         Assert.True(Files("Suit").Contains(material), $"the model that stays keeps the material: {string.Join(", ", Files("Suit"))}");
+    }
+
+    /// <summary>
+    /// The option that has the model also has the texture its material loads and one of no item's. The conversion changes
+    /// neither, so they stay there, and the converted item's option has them too: it may be on alone.
+    /// </summary>
+    private static void OwnOptionHoldsReusedFiles()
+    {
+        const string root = "chara/equipment/e0100";
+        const string shared = "chara/common/texture/umc_shared_n.tex";
+        foreach (var type in new[] { "Multi", "Single" })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Top","Groups":[
+                  {"Type":"{{{type}}}","Name":"Items","Options":[{"Name":"Top","Files":{"{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+                    "{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"top.mtrl","{{{root}}}/texture/v01_c0201e0100_top_d.tex":"d.tex",
+                    "{{{shared}}}":"n.tex"} }]}]}
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            mod.File("top.mtrl", Mtrl($"{root}/texture/v01_c0201e0100_top_d.tex", shared));
+            mod.File("d.tex", [1]);
+            mod.File("n.tex", [2]);
+            var group = AddBodyOption(mod).Result.Groups.Single();
+            var own = group.Containers[1].FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
+            const string texture = "chara/equipment/e0300/texture/v01_c0201e0300_top_d.tex";
+            Assert.True(own.Count == 4 && own.GetValueOrDefault(texture) == "d.tex" && own.GetValueOrDefault(shared) == "n.tex",
+                $"{type}: {string.Join(", ", own)}");
+            Assert.True(group.Containers[0].FileEntries().Any(e => GamePath.Normalize(e.Key) == shared), $"{type}: the original keeps its texture");
+        }
     }
 
     /// <summary>

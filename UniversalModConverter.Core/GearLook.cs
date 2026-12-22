@@ -10,15 +10,20 @@ namespace UniversalModConverter.Core;
 /// </summary>
 /// <param name="Entry">The variant's IMC entry, or null when neither the game nor the mod has one.</param>
 /// <param name="Options">The entries the mod's options give the variant, by option.</param>
-/// <param name="Groups">The indices of the mod's IMC groups that apply to the variant.</param>
-public sealed record GearLook(ImcEntry? Entry, IReadOnlyList<(ContainerAddress Option, ImcEntry Entry)> Options, IReadOnlyList<int> Groups)
+/// <param name="Groups">
+/// The indices of the mod's IMC groups that apply to the variant, with the entry each gives it: one that only sets
+/// attributes takes the rest from the game's own entry of the variant, whatever the mod's default option says.
+/// </param>
+public sealed record GearLook(ImcEntry? Entry, IReadOnlyList<(ContainerAddress Option, ImcEntry Entry)> Options,
+    IReadOnlyList<(int Group, ImcEntry? Entry)> Groups)
 {
     /// <summary>
     /// Whether converting either variant makes the same: the same entry but for its sound, which a
-    /// conversion takes from the target, the same option entries and the same IMC groups.
+    /// conversion takes from the target, the same option entries and the same from the same IMC groups.
     /// </summary>
     public bool SameAs(GearLook other)
-        => Silent(Entry) == Silent(other.Entry) && Options.SequenceEqual(other.Options) && Groups.SequenceEqual(other.Groups);
+        => Silent(Entry) == Silent(other.Entry) && Options.SequenceEqual(other.Options) &&
+           Groups.Select(g => (g.Group, Silent(g.Entry))).SequenceEqual(other.Groups.Select(g => (g.Group, Silent(g.Entry))));
 
     private static ImcEntry? Silent(ImcEntry? entry) => entry is { } e ? e with { SoundId = 0 } : null;
 
@@ -62,6 +67,11 @@ public sealed record GearLook(ImcEntry? Entry, IReadOnlyList<(ContainerAddress O
                 ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } optionEntry)
                 options.Add((container.Address, optionEntry));
 
-        return new GearLook(entry, options, groups);
+        return new GearLook(entry, options, [.. groups.Select(i => (i, GroupEntry(mod.Groups[i].Node)))]);
+
+        ImcEntry? GroupEntry(JsonObject group)
+            => GearManipulations.ImcGroupEntry(group, vanilla.TryGetValue(variant, out var game) ? game : null) is { } given
+                ? given.MaterialId == 0 ? given with { MaterialId = 1 } : given
+                : null;
     }
 }

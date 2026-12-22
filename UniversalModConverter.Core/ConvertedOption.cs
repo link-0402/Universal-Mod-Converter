@@ -42,8 +42,9 @@ public sealed record ConvertedOptionOutcome(
 /// Adding to this mod with the converted item in an option of its own. A conversion added to the
 /// mod puts the target's paths beside the source's, in the same options. Most of them load the
 /// mod's own files (textures, shared materials); those stay there, so the mod's options keep
-/// choosing them. What the conversion made new, though (a converted model, a copy it had to patch,
-/// a file it took from the game) and the metadata it added or changed for the target belong to the converted
+/// choosing them, and the option gets a copy of the paths only the options its model came from
+/// have, which would be missing with them off. What the conversion made new, though (a converted
+/// model, a copy it had to patch, a file it took from the game) and the metadata it added or changed for the target belong to the converted
 /// item alone: they move into an option of their own beside the original's, so the converted item
 /// is switched on and off by itself. That option goes into the group whose option holds the
 /// original's model: a multi-select group (a toggle per item) as it is, a single-select one that
@@ -85,11 +86,14 @@ public static class ConvertedOption
     /// <see cref="GamePath.NormalizeLocal"/>. Nothing moves when nothing is new, or when no
     /// converted model can move; the outcome then says why.
     /// </summary>
+    /// <param name="dependencies">Normalized game paths of the mod's that the converted item loads as they are, if known.</param>
     public static ConvertedOptionOutcome Move(PenumbraMod before, PenumbraMod after, IReadOnlySet<string> newFiles,
-        string optionName, string optionDescription)
+        string optionName, string optionDescription, IReadOnlySet<string>? dependencies = null)
     {
         // What the conversion added: paths an option did not have, loading a file it made.
         var files = new List<(ModContainer Container, string Key, string Local)>();
+        // The paths it added for files the mod already had.
+        var reused = new HashSet<string>(StringComparer.Ordinal);
         // Metadata it added, and what it changed in Default (a race given a model of its own, say).
         // Penumbra applies Default after every option, so a changed entry goes into the option and
         // Default gets the mod's own back, which is what applies with the option off. An option's own
@@ -101,8 +105,11 @@ public static class ConvertedOption
             if (Original(before, container) is not { } original) continue; // a group the conversion added itself
             var had = original.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet(StringComparer.Ordinal);
             foreach (var (key, local) in container.FileEntries())
-                if (!had.Contains(GamePath.Normalize(key)) && newFiles.Contains(GamePath.NormalizeLocal(local)))
-                    files.Add((container, key, local));
+            {
+                if (had.Contains(GamePath.Normalize(key))) continue;
+                if (newFiles.Contains(GamePath.NormalizeLocal(local))) files.Add((container, key, local));
+                else reused.Add(GamePath.Normalize(key));
+            }
 
             var entries = (original.Manipulations?.OfType<JsonObject>() ?? [])
                 .ToLookup(GearManipulations.Identity, StringComparer.Ordinal);
@@ -214,6 +221,9 @@ public static class ConvertedOption
 
         var moved = files.Where(f => moving.Contains(GamePath.Normalize(f.Key))).ToList();
         var home = HomeGroup(moved.Where(f => IsModel(GamePath.Normalize(f.Key))).Select(f => f.Container));
+        // The mod's own files the item loads only from the options its model came from would be missing with those off.
+        var beside = after.Containers.Where(withModel.Contains).SelectMany(c => c.FileEntries())
+            .Where(e => OnlyBesideTheModel(GamePath.Normalize(e.Key))).ToList();
         var movedMeta = manipulations.Where(m => GearManipulations.Identity(m.Manipulation) is var identity && chosen.ContainsKey(identity) && !copied.Contains(identity)).ToList();
         foreach (var (container, key, _) in moved) container.Files!.Remove(key);
         foreach (var (container, manipulation, original) in movedMeta)
@@ -221,7 +231,8 @@ public static class ConvertedOption
             else container.Manipulations![container.Manipulations.IndexOf(manipulation)] = original.DeepClone();
 
         var optionFiles = new JsonObject();
-        foreach (var (_, key, local) in files.Where(f => copied.Contains(GamePath.Normalize(f.Key))).Concat(moved).OrderBy(f => GamePath.Normalize(f.Key), StringComparer.Ordinal))
+        foreach (var (key, local) in files.Where(f => copied.Contains(GamePath.Normalize(f.Key))).Concat(moved).Select(f => (f.Key, f.Local))
+                     .Concat(beside).OrderBy(f => GamePath.Normalize(f.Item1), StringComparer.Ordinal))
             if (GamePath.FindKey(optionFiles, key) == null) optionFiles[key] = local;
         var option = ModGroupBuilder.Option(optionName, optionDescription, optionFiles);
         var optionManipulations = (JsonArray)option["Manipulations"]!;
@@ -247,6 +258,12 @@ public static class ConvertedOption
             placement);
 
         static bool IsModel(string path) => path.EndsWith(".mdl", StringComparison.Ordinal);
+
+        // A lone option of a single-select group is always chosen until the converted item's goes beside it.
+        bool OnlyBesideTheModel(string path)
+            => (reused.Contains(path) || dependencies?.Contains(path) == true) && !IsModel(path) && Blocker(path) == null &&
+               loaded[path].All(h => withModel.Contains(h.Container)) &&
+               (home != null || !LoadsWhateverIsChosen(loaded[path].Select(h => h.Container)));
 
         // Whether an EQDP entry says which race has a model that moves: its own, or the one the race borrows for having none.
         bool AboutMovingModel(JsonObject manipulation)

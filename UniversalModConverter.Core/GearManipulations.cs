@@ -141,11 +141,11 @@ public static class GearManipulations
            IsSet(m["SetId"], item) &&
            Json.StringEquals(m["Slot"], estType);
 
-    /// <summary>True when an IMC group applies to the item's given variant.</summary>
-    public static bool ImcGroupMatches(JsonObject group, GearItem item, ushort variant)
+    /// <summary>True when an IMC group applies to the item's given variant (null: to any of them).</summary>
+    public static bool ImcGroupMatches(JsonObject group, GearItem item, ushort? variant)
     {
         if (group["Identifier"] is not JsonObject identifier || !ImcIdentifierMatches(identifier, item)) return false;
-        return Json.GetInt(identifier["Variant"], -1) == variant ||
+        return variant == null || Json.GetInt(identifier["Variant"], -1) == variant ||
                (Json.TryGetBool(group["AllVariants"], out var all) && all);
     }
 
