@@ -106,6 +106,15 @@ internal static class AnimationTests
         ("A version only followers got stays in its option, and followers alone write nothing", FollowersDoNotTakeAVersionAway),
         ("Followers leave a file the mod has in any container alone", FollowersKeepTheModsOwnFiles),
         ("A version without a race's own file lets the followers keep that file", FollowersKeepAFileOtherVersionsHold),
+        ("Followers in an option leave another race's own animation of Default alone", FollowersLeaveOtherContainersAlone),
+        ("A race chosen without a file for the slot groups plays Default's, not another option's", ChosenVersionFallsBackToDefault),
+        ("A group that also chooses other emotes keeps its name", MixedGroupKeepsItsName),
+        ("One file for several races is written and copied once", SharedSourceIsWrittenOnce),
+        .. PerMode("A version keeps Default's sound where another version has its own", DefaultSoundBesideAnotherVersions),
+        ("An expression group brings the chosen version's sound along", ExpressionGroupBringsCompanions),
+        ("A new mod numbers a group only while another keeps its name", NewModNumbersOnlyTakenNames),
+        ("A race's slot group holds a borrowed file the lender's group does not", SlotGroupsHoldWhatTheLenderLacks),
+        ("A file that cannot be saved while it is rebuilt fails alone", RetargetSaveFailureStaysWithItsFile),
     ];
 
     private const string Loop3 = "chara/human/c0101/animation/a0001/bt_common/emote/pose03_loop.pap";
@@ -557,6 +566,22 @@ internal static class AnimationTests
         Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(edited.AsSpan(track + 16)));
 
         Assert.Throws<InvalidDataException>(() => TmbTimeline.Parse(built).AddFace("cbem_other", "cfxf_smile"));
+
+        // Entries that all point at one long id list would take many times the file's size.
+        const int entries = 4, ids = 4096;
+        var crafted = new byte[12 + entries * 16 + ids * 2];
+        "TMLB"u8.CopyTo(crafted);
+        BinaryPrimitives.WriteInt32LittleEndian(crafted.AsSpan(4), crafted.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(crafted.AsSpan(8), entries);
+        for (var i = 0; i < entries; i++)
+        {
+            var at = 12 + i * 16;
+            "TMAL"u8.CopyTo(crafted.AsSpan(at));
+            BinaryPrimitives.WriteInt32LittleEndian(crafted.AsSpan(at + 4), 16);
+            BinaryPrimitives.WriteInt32LittleEndian(crafted.AsSpan(at + 8), 12 + entries * 16 - (at + 8));
+            BinaryPrimitives.WriteInt32LittleEndian(crafted.AsSpan(at + 12), ids);
+        }
+        Assert.Throws<InvalidDataException>(() => TmbTimeline.Parse(crafted));
     }
 
     /// <summary>
@@ -1582,10 +1607,10 @@ internal static class AnimationTests
         foreach (var group in sharing.Result.Groups)
             Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, SlotOptions(group).Keys.ToArray());
 
-        // A new mod gets a group per dance, named apart from the dances' own groups, above the rest.
+        // A new mod gets a group per dance, which takes the name of the dance's own group, as that is left out.
         var copied = Planner(BoxGame()).Plan(mod.Path, Both(ConversionOutputMode.NewMod));
         Assert.True(!copied.HasBlockers, Messages(copied));
-        Assert.Equal(new[] { "80s (2)", "Arcadia (2)" }, copied.Result.Groups.Select(g => g.Name).ToArray());
+        Assert.Equal(new[] { "80s", "Arcadia" }, copied.Result.Groups.Select(g => g.Name).ToArray());
         foreach (var group in copied.Result.Groups)
         {
             Assert.Equal(3, Json.GetInt(group.Node["Priority"], 0));
@@ -1811,9 +1836,11 @@ internal static class AnimationTests
         var copied = Planner(BoxGame()).Plan(own.Path, Both(ConversionOutputMode.NewMod));
         Assert.True(!copied.HasBlockers, Messages(copied));
         foreach (var name in new[] { "80s", "Arcadia" })
-        foreach (var (emote, option) in SourceOptions(copied, $"{name} (2)").Where(o => o.Key != "-"))
-            Assert.Equal($@"{name.ToLowerInvariant()}\hum.scd", option.GetValueOrDefault(hum) ?? $"no sound in {name} (2) / {emote}");
-        Assert.Equal(new[] { "80s (2)", "Arcadia (2)" }, copied.Result.Groups.Select(g => g.Name).ToArray());
+        foreach (var (emote, option) in SourceOptions(copied, name).Where(o => o.Key != "-"))
+            Assert.Equal($@"{name.ToLowerInvariant()}\hum.scd", option.GetValueOrDefault(hum) ?? $"no sound in {name} / {emote}");
+        Assert.Equal(new[] { "80s", "Arcadia" }, copied.Result.Groups.Select(g => g.Name).ToArray());
+        Assert.True(copied.Changes.All(c => !c.Scope.Contains("(2)")) && copied.Outputs.All(o => !o.Scope.Contains("(2)")),
+            "the preview names the groups as they are");
     }
 
     /// <summary>One run of <paramref name="run"/> per output mode, each a test of its own.</summary>
@@ -4286,6 +4313,305 @@ internal static class AnimationTests
             GamePath.NormalizeLocal(f.Destination) == filled["Green"][dance]).Content!).ModelId);
     }
 
+    /// <summary>
+    /// The Midlander female's own cheer plays the Miqo'te female's dance. "Slow" has only the Midlander
+    /// male's, whose followers would take that dance over while the option is on. The other way round,
+    /// Default's followers keep it, as the option with the Midlander female's wins anyway, and so do
+    /// those of an option that is never on together with hers.
+    /// </summary>
+    private static void FollowersLeaveOtherContainersAlone()
+    {
+        var (cheer, cheer201) = (Pap(101, Cheer).GamePath, Pap(201, Cheer).GamePath);
+        var (midlander, miqote, aura) = (Pap(101, Dance).GamePath, Pap(801, Dance).GamePath, Pap(1301, Dance).GamePath);
+        string Entry(string key, string local) => $"\"{key}\":\"{local}\"";
+        string Group(params string[] options)
+            => $"[{{\"Type\":\"Single\",\"Name\":\"Style\",\"Options\":[{string.Join(",", options.Select((o, i) => $"{{\"Name\":\"{i}\",\"Files\":{{{o}}}}}"))}]}}]";
+        AnimationConversionPlan Planned(TempDir mod, string defaults, string groups, ConversionOutputMode mode)
+        {
+            Definition(mod, $"{{\"Files\":{{{defaults}}}}}", groups);
+            mod.File("m.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
+            mod.File("f.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201));
+            mod.File("slow.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
+            var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, CheerToDance(ConversionOutputMode.InPlace).ForMode(mode));
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            return plan;
+        }
+        string[] Dances(ModContainer container)
+            => [.. container.FileEntries().Select(e => GamePath.Normalize(e.Key)).Where(k => k.Contains("dance16")).Order()];
+        var all = new[] { midlander, miqote, aura }.Order().ToArray();
+
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
+        {
+            using var mod = new TempDir();
+            var plan = Planned(mod, Entry(cheer, "m.pap") + "," + Entry(cheer201, "f.pap"), Group(Entry(cheer, "slow.pap")), mode);
+            Assert.Equal(all, Dances(plan.Result.Default));
+            Assert.Equal((ushort)201, WrittenAt(plan, miqote).ModelId);
+            Assert.Equal(new[] { midlander, aura }.Order().ToArray(), Dances(plan.Result.Groups[0].Containers[0]));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file" && d.Message.Contains("'Default' has another race's own animation, which stays")),
+                string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        }
+
+        using var below = new TempDir();
+        var kept = Planned(below, Entry(cheer, "m.pap"), Group(Entry(cheer201, "f.pap")), ConversionOutputMode.InPlace);
+        Assert.Equal(all, Dances(kept.Result.Default));
+        Assert.Equal(new[] { miqote }, Dances(kept.Result.Groups[0].Containers[0]));
+
+        using var beside = new TempDir();
+        var split = Planned(beside, "", Group(Entry(cheer, "m.pap") + "," + Entry(cheer201, "f.pap"), Entry(cheer, "slow.pap")), ConversionOutputMode.InPlace);
+        Assert.Equal(all, Dances(split.Result.Groups[0].Containers[0]));
+        Assert.Equal(all, Dances(split.Result.Groups[0].Containers[1]));
+    }
+
+    /// <summary>
+    /// Default has /Box for both races, "Slow men" only the men's and "Silly women" only the women's.
+    /// With "Slow men" chosen the women play Default's, as they do with it on, where the group is
+    /// single-select; the options of a multi-select one stand for each other as before.
+    /// </summary>
+    private static void ChosenVersionFallsBackToDefault()
+    {
+        foreach (var (type, folder) in new[] { ("Single", "def"), ("Multi", "silly") })
+        {
+            using var mod = new TempDir();
+            Definition(mod, $$$"""{"Files":{"{{{BoxLoop}}}":"def\\m.pap","{{{Female(BoxLoop)}}}":"def\\f.pap"}}""", $$$"""
+                [{"Type":"{{{type}}}","Name":"Style","Options":[
+                  {"Name":"Slow men","Files":{"{{{BoxLoop}}}":"slow\\m.pap"}},
+                  {"Name":"Silly women","Files":{"{{{Female(BoxLoop)}}}":"silly\\f.pap"}}]}]
+                """);
+            foreach (var (name, i) in new[] { "def/m", "def/f", "slow/m", "silly/f" }.Select((n, i) => (n, i)))
+                mod.File(name + ".pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i));
+            var plan = Planner(TwoRaceBoxGame()).Plan(mod.Path,
+                BoxToThreeAndFive(ConversionOutputMode.AddToMod, everyVersion: false, from: new ContainerAddress(0, 0)));
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            var three = SlotOptions(plan.Result.Groups.Single(g => g.Name == "/Box"))["/Three"];
+            Assert.True(three[Loop3].StartsWith(@"slow\"), $"the chosen version: {three[Loop3]}");
+            Assert.True(three[Female(Loop3)].StartsWith(folder + @"\"), $"{type}: {three[Female(Loop3)]}");
+        }
+    }
+
+    /// <summary>
+    /// "Style" chooses versions of /Box and of /Three. Swapping each with every version, in one run, must
+    /// not name it after either: it only gets "-", once.
+    /// </summary>
+    private static void MixedGroupKeepsItsName()
+    {
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Style","Description":"Mine","Options":[
+              {"Name":"Sway","Files":{"{{{BoxLoop}}}":"sway_box.pap","{{{Loop3}}}":"sway_three.pap"}},
+              {"Name":"Spin","Files":{"{{{BoxLoop}}}":"spin_box.pap","{{{Loop3}}}":"spin_three.pap"}}]}]
+            """);
+        mod.File("sway_box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+        mod.File("spin_box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+        mod.File("sway_three.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+        mod.File("spin_three.pap", BuildPap([("cbem_pose03_1lp", 0)], havokSize: 24));
+        AnimationConversionRequest Swap(string source, string from, string label, string to)
+            => new([BodyLocation(from)], AnimationOperation.Swap, ConversionOutputMode.InPlace, $"{source} → {label}")
+            {
+                Variants = [new AnimationSwapVariant(label, ImmutableDictionary<string, string>.Empty.Add(BodyLocation(from), BodyLocation(to)))],
+                EveryVersion = true,
+            };
+        var context = new ModPlanContext(mod.Path, ConversionOutputMode.InPlace, shared: true);
+        foreach (var request in new[] { Swap("/Box", BoxLoop, "/Five", Loop5), Swap("/Three", Loop3, "/Idle", Idle0) })
+        {
+            var plan = Planner(BoxGame()).Plan(context, request);
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        }
+        context.RunFinalizers();
+        Assert.Equal(new[] { "Style", "/Five", "/Idle" }, context.Result.Groups.Select(g => g.Name).ToArray());
+        var style = context.Result.Groups[0];
+        Assert.Equal("Mine", Json.GetString(style.Node["Description"]));
+        Assert.Equal(new[] { "-", "Sway", "Spin" }, style.Options.Select(o => Json.GetString(o["Name"])).ToArray());
+        Assert.Equal(1, Json.GetInt(style.Node["DefaultSettings"], 0));
+    }
+
+    /// <summary>
+    /// Each dance is one file for both races: every emote gets one file per dance, and a new mod with a
+    /// group per version one copy of each dance for /Box.
+    /// </summary>
+    private static void SharedSourceIsWrittenOnce()
+    {
+        foreach (var perVersion in new[] { false, true })
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
+        {
+            using var mod = new TempDir();
+            string Option(string name)
+                => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{name}}}.pap","{{{Female(BoxLoop)}}}":"{{{name}}}.pap"}}""";
+            Definition(mod, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway")},{Option("Spin")}]}}]");
+            mod.File("Sway.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
+            mod.File("Spin.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
+            var plan = Planner(TwoRaceBoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: true, perVersion));
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Equal(4, plan.Files.Count(f => f.Operation == LocalFileOperation.Write));
+            Assert.Equal(perVersion && mode == ConversionOutputMode.NewMod ? 2 : 0, plan.Files.Count(f => f.Operation == LocalFileOperation.Copy));
+            var three = SlotOptions(plan.Result.Groups.Single(g => g.Name == (perVersion ? "Spin" : "/Three")))[perVersion ? "/Three" : "Spin"];
+            Assert.Equal(new[] { Loop3, Female(Loop3) }.Order().ToArray(), three.Keys.Order().ToArray());
+            Assert.Equal(three[Loop3], three[Female(Loop3)]);
+            WritesWhole(mod, plan);
+        }
+    }
+
+    /// <summary>
+    /// Sway has a hum of its own; Spin plays Default's. Each new option of Spin's holds Default's, or it
+    /// would play Sway's while Sway is on elsewhere. Where "Sound" can silence it, it stays with Default.
+    /// </summary>
+    private static void DefaultSoundBesideAnotherVersions(ConversionOutputMode mode)
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        foreach (var silenced in new[] { false, true })
+        foreach (var (everyVersion, perVersion) in new[] { (true, false), (false, false), (true, true) })
+        {
+            using var mod = new TempDir();
+            var sound = $$$""",{"Type":"Single","Name":"Sound","Options":[{"Name":"On"},{"Name":"Off","Files":{"{{{hum}}}":"silent.scd"}}]}""";
+            Definition(mod, $$$"""{"Files":{"{{{hum}}}":"hum.scd"}}""", $$$"""
+                [{"Type":"Single","Name":"Dances","Options":[
+                  {"Name":"Sway","Files":{"{{{BoxLoop}}}":"sway.pap","{{{hum}}}":"sway.scd"}},
+                  {"Name":"Spin","Files":{"{{{BoxLoop}}}":"spin.pap"}}]}{{{(silenced ? sound : "")}}}]
+                """);
+            mod.File("sway.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+            mod.File("spin.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24, timeline: name => Timeline(name, sound: hum)));
+            foreach (var (name, i) in new[] { "hum", "sway", "silent" }.Select((n, i) => (n, i))) mod.File(name + ".scd", [(byte)i]);
+
+            var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion, perVersion, everyVersion ? null : new ContainerAddress(0, 1)));
+            var layout = $"every version {everyVersion}, per version {perVersion}, silenced {silenced}";
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            var spin = everyVersion && !perVersion ? SourceOptions(plan, "/Three")["Spin"] : SourceOptions(plan, everyVersion ? "Spin" : "/Box")["/Three"];
+            Assert.Equal(silenced ? "none" : "hum.scd", spin.GetValueOrDefault(hum) ?? "none");
+            if (everyVersion && !silenced)
+                Assert.Equal("sway.scd", (perVersion ? SourceOptions(plan, "Sway")["/Three"] : SourceOptions(plan, "/Three")["Sway"])[hum]);
+            // Default's own stays where it is, but for a new mod whose options hold it.
+            Assert.True(plan.Result.Default.FileEntries().Any() == (mode != ConversionOutputMode.NewMod || silenced), layout);
+            WritesWhole(mod, plan);
+        }
+    }
+
+    /// <summary>Spin with a face, in a group of its own, plays Spin's hum whatever "Dances" is on.</summary>
+    private static void ExpressionGroupBringsCompanions()
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        using var mod = new TempDir();
+        string Option(string name) => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{name}}}.pap","{{{hum}}}":"{{{name}}}.scd"}}""";
+        Definition(mod, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway")},{Option("Spin")}]}}]");
+        foreach (var (name, i) in new[] { ("Sway", 1), ("Spin", 2) })
+        {
+            mod.File(name + ".pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i, timeline: motion => Timeline(motion, sound: hum)));
+            mod.File(name + ".scd", [(byte)i]);
+        }
+        var game = BoxGame();
+        game.Files["chara/human/c0101/animation/f0002/nonresident/smile.pap"] = BuildPap([("cfxf_smile", 1)]);
+        var plan = Planner(game).Plan(mod.Path, new AnimationConversionRequest([BodyLocation(BoxLoop)], AnimationOperation.Expression,
+            ConversionOutputMode.AddToMod, "test")
+        {
+            Expression = new ExpressionDonor("/Smile", Pose: "smile"),
+            SourceContainer = new ContainerAddress(0, 1),
+        });
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == AnimationConversionPlanner.ExpressionGroupName));
+        Assert.Equal(0, options["-"].Count);
+        Assert.Equal("spin.scd", options["/Smile"].GetValueOrDefault(hum) ?? "no hum");
+        Assert.Equal("spin.scd", SlotOptions(plan.Result.Groups[0])["Spin"][hum]);
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// "Fast" has no hum of its own and plays "Dance"'s, so a new mod keeps the group "Dance" for it: the
+    /// version group of that name stays numbered. Nothing of the group "Speed" stays, so its is not.
+    /// </summary>
+    private static void NewModNumbersOnlyTakenNames()
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Dance","Options":[{"Name":"On","Files":{"{{{BoxLoop}}}":"box.pap","{{{hum}}}":"hum.scd"}}]},
+             {"Type":"Single","Name":"Speed","Options":[{"Name":"-"},{"Name":"Fast","Files":{"{{{BoxLoop}}}":"fast.pap"}}]}]
+            """);
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+        mod.File("fast.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24, timeline: name => Timeline(name, sound: hum)));
+        mod.File("hum.scd", [1]);
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.NewMod, everyVersion: true, perVersion: true));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { "Dance", "Dance (2)", "Speed" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+        Assert.True(plan.Changes.Any(c => c is { Category: "Option", Scope: "Speed / /Three" }), string.Join("; ", plan.Changes.Select(c => c.Scope)));
+        Assert.True(plan.Outputs.Any(o => o.Scope == "Speed / /Box") && plan.Outputs.Any(o => o.Scope == "Dance (2) / /Box"),
+            string.Join("; ", plan.Outputs.Select(o => o.Scope)));
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// Lalafell females play pose 5 from the male's files. The mod has the female's idle whole but only
+    /// the start for the male, so his group holds that start and hers the loop, which would otherwise be
+    /// nowhere. A race that followed the Midlander's loop gets it from the Midlander's group just the same.
+    /// </summary>
+    private static void SlotGroupsHoldWhatTheLenderLacks()
+    {
+        string[] names = ["emote/pose03_loop", "emote/pose03_start", "emote/pose05_loop", "emote/pose05_start"];
+        string At(ushort race, int name) => Pap(race, names[name]).GamePath;
+        FakeGame LalafellGame()
+        {
+            var game = Game();
+            foreach (var race in new ushort[] { 1101, 1201 })
+            {
+                game.Files[At(race, 0)] = BuildPap([("cbem_pose03_1lp", 0)], model: race);
+                game.Files[At(race, 1)] = BuildPap([("cbem_pose03_1st", 0)], model: race);
+            }
+            game.Files[At(1101, 2)] = BuildPap([("cbem_pose05_1lp", 0)], model: 1101);
+            game.Files[At(1101, 3)] = BuildPap([("cbem_pose05_1st", 0)], model: 1101);
+            return game;
+        }
+        Dictionary<string, string> PoseFive(AnimationConversionPlan plan, string race)
+            => SlotOptions(plan.Result.Groups.Single(g => g.Name == $"Standing idle ({race})"))["Standing idle 5"];
+
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{At(1101, 1)}}}":"m_start.pap","{{{At(1201, 0)}}}":"f_loop.pap","{{{At(1201, 1)}}}":"f_start.pap"}}""");
+        mod.File("m_start.pap", BuildPap([("cbem_pose03_1st", 0)], model: 1101));
+        mod.File("f_loop.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1201));
+        mod.File("f_start.pap", BuildPap([("cbem_pose03_1st", 0)], model: 1201));
+        var game = LalafellGame();
+        game.Files[PapLoadTable.FilePath] = LoadTable(names, (1201, names[2], 1101), (1201, names[3], 1101));
+        var plan = Planner(game).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { At(1101, 3) }, PoseFive(plan, "Lalafell Male").Keys.ToArray());
+        Assert.Equal(new[] { At(1101, 2) }, PoseFive(plan, "Lalafell Female").Keys.ToArray());
+
+        using var followed = new TempDir();
+        Definition(followed, $$$"""{"Files":{"{{{Loop3}}}":"loop.pap","{{{At(1101, 1)}}}":"m_start.pap"}}""");
+        followed.File("loop.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+        followed.File("m_start.pap", BuildPap([("cbem_pose03_1st", 0)], model: 1101));
+        game = LalafellGame();
+        game.Files[PapLoadTable.FilePath] = LoadTable(names, (1101, names[0], 101));
+        var along = Planner(game).Plan(followed.Path, SlotGroupRequest(ConversionOutputMode.InPlace));
+        Assert.True(!along.HasBlockers, string.Join(" ", along.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { At(1101, 3) }, PoseFive(along, "Lalafell Male").Keys.ToArray());
+        Assert.Equal(new[] { Loop5, At(1101, 2) }.Order().ToArray(), PoseFive(along, "Midlander Male").Keys.Order().ToArray());
+    }
+
+    /// <summary>Havok saves through a temporary file: where that is refused, the plan names the file and race and goes on.</summary>
+    private static void RetargetSaveFailureStaysWithItsFile()
+    {
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{Loop3}}}":"c0101\\loop.pap"}}""");
+        mod.File("c0101/loop.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 101));
+        var game = Game();
+        foreach (var race in new ushort[] { 801, 1101, 1201 })
+            game.Files[Pap(race, "emote/pose03_loop").GamePath] = BuildPap([("cbem_pose03_1lp", 0)], model: race);
+        var retargeter = new FakeRetargeter
+        {
+            Fails = race => race switch
+            {
+                801  => new IOException("Could not open the Havok output file."),
+                1101 => new UnauthorizedAccessException("Access is denied."),
+                _    => null,
+            },
+        };
+        var plan = new AnimationConversionPlanner(game, _ => null, retargeter).Plan(mod.Path,
+            new AnimationConversionRequest([BodyLocation(Loop3)], AnimationOperation.Retarget, ConversionOutputMode.AddToMod, "test")
+            {
+                SourceRace = 101,
+                TargetRaces = [801, 1101, 1201],
+            });
+        Assert.Equal(2, plan.Diagnostics.Count(d => d is { Code: "retarget_failed", IsBlocker: true }));
+        Assert.Equal(new[] { Loop3, Pap(1201, "emote/pose03_loop").GamePath }.Order().ToArray(), Keys(plan));
+    }
+
     private static FakeGame Game()
     {
         var game = new FakeGame();
@@ -4413,6 +4739,7 @@ internal static class AnimationTests
     {
         public string? Reason { get; init; }
         public string? Source { get; init; }
+        public Func<ushort, Exception?> Fails { get; init; } = _ => null;
         public List<RetargetRequest> Requests { get; } = [];
         public int Calls => Requests.Count;
         public string? UnavailableReason => Reason;
@@ -4420,6 +4747,7 @@ internal static class AnimationTests
         public RetargetedPap Retarget(RetargetRequest request)
         {
             Requests.Add(request);
+            if (Fails(request.TargetRace) is { } failure) throw failure;
             return new RetargetedPap(new PapFile(request.Pap).WithModel(request.TargetRace, 0), ["test note"], Source);
         }
     }

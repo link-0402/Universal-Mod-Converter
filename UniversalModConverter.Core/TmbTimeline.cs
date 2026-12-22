@@ -175,9 +175,9 @@ public sealed class TmbTimeline
                         break;
                 }
             }
-            // Every entry copies the data it points at, and a crafted timeline can point many entries at
-            // one large range; real ones never share data between entries.
-            copied += item.Fields.Sum(f => (long)f.Data.Length);
+            // Every entry copies the data and id lists it points at, and a crafted timeline can point many
+            // entries at one large range; real ones never share either between entries.
+            copied += item.Fields.Sum(f => f.Data.Length + 2L * f.Ids.Count);
             if (copied > length) throw new InvalidDataException("The animation's timeline entries share data.");
         }
         return new TmbTimeline(items.Select(i => i.Item).ToList());

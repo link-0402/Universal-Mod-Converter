@@ -230,7 +230,9 @@ internal sealed unsafe class HavokAnimation
             }
             finally
             {
-                if (File.Exists(path)) File.Delete(path);
+                // The bytes are read by now: a file something else still has open is only left behind.
+                try { File.Delete(path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
 
