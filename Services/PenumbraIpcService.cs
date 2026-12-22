@@ -61,6 +61,9 @@ public sealed class PenumbraIpcService : IDisposable
     /// </summary>
     public event Action? ModsChanged;
 
+    /// <summary>Raised when Penumbra has renamed a mod's folder, with the old and the new folder name. May be raised off the framework thread.</summary>
+    public event Action<string, string>? ModMoved;
+
     private ICallGateSubscriber<object>? _initializedSub;
     private ICallGateSubscriber<object>? _disposedSub;
     private ICallGateSubscriber<int, Guid, string, bool, object>? _modSettingChangedSub;
@@ -141,7 +144,11 @@ public sealed class PenumbraIpcService : IDisposable
 
     private void OnModSettingChanged(int change, Guid collection, string modDirectory, bool inherited) => ModsChanged?.Invoke();
     private void OnModAddedOrDeleted(string modDirectory) => ModsChanged?.Invoke();
-    private void OnModMoved(string oldDirectory, string newDirectory) => ModsChanged?.Invoke();
+    private void OnModMoved(string oldDirectory, string newDirectory)
+    {
+        ModsChanged?.Invoke();
+        ModMoved?.Invoke(oldDirectory, newDirectory);
+    }
 
     public void Dispose()
     {

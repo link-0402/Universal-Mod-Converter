@@ -45,7 +45,9 @@ public sealed class ModMergePlan
 /// <item>A path or metadata entry the top pack sets by default is removed from the lower pack's
 /// options, which would otherwise override it, since groups outrank the default.</item>
 /// <item>Groups taken from the top pack are raised above the lower pack's groups, so when an
-/// option of each is on, the top pack's wins in Penumbra too.</item>
+/// option of each is on, the top pack's wins in Penumbra too. A merged group is raised with them
+/// where the top pack's content in it would lose otherwise, and the options of a merged
+/// multi-select group are ordered the same way (see <c>RaiseTopLayers</c>).</item>
 /// </list>
 /// </summary>
 public static class ModMerger
@@ -311,6 +313,7 @@ public static class ModMerger
         private void MergeContainer(ModContainer target, JsonObject incoming)
         {
             var where = target.Label;
+            foreach (var (key, _) in Content(incoming)) _fromTop.Add((target.Node, key));
             foreach (var property in new[] { "Files", "FileSwaps" })
             {
                 if (incoming[property] is not JsonObject entries) continue;
@@ -386,31 +389,201 @@ public static class ModMerger
         private void MergeGroups()
         {
             var baseGroups = _result.Groups.Count;
-            var basePriority = _result.Groups.Select(g => Json.GetInt(g.Node["Priority"], 0)).DefaultIfEmpty(0).Max();
-            var added = new List<JsonObject>();
+            // What the lower pack's groups change and how they rank, before merging mixes the two packs.
+            var imc = ImcEntries(_result).Concat(ImcEntries(overlay)).ToList();
+            var layers = _result.Groups
+                .Select(g => new Layer(g.Name, g.Node, g.Index) { LowerRank = Rank(g.Node, g.Index), Held = Combined(Content(g, imc)) }).ToList();
 
             foreach (var group in overlay.Groups)
             {
                 var match = _result.Groups.Take(baseGroups).FirstOrDefault(g =>
                     string.Equals(g.Name, group.Name, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(g.Type, group.Type, StringComparison.OrdinalIgnoreCase));
+                Layer layer;
                 if (match != null && TryMerge(match, group))
                 {
                     _groupsMerged++;
-                    continue;
+                    var merged = _result.Groups[match.Index];
+                    layer = layers[match.Index];
+                    layer.Node = merged.Node;
+                    if (!merged.IsImc) (layer.Held, layer.Changes) = Shares(merged.Containers.Select(c => c.Node));
+                    // A merged IMC group is the top pack's.
+                    else (layer.Held, layer.Changes) = ([], Combined(Content(merged, imc)));
                 }
-                added.Add(Append(group));
+                else
+                {
+                    Append(group);
+                    var added = _result.Groups[^1];
+                    layers.Add(layer = new Layer(added.Name, added.Node, added.Index) { Changes = Combined(Content(added, imc)) });
+                }
+                layer.TopRank ??= Rank(group.Node, group.Index);
             }
 
-            if (added.Count == 0 || baseGroups == 0) return;
+            if (baseGroups > 0 && RaiseTopLayers(layers))
+                _notes.Add($"Groups from '{OverlayName}' were given a higher priority than those of '{BaseName}', " +
+                           "so its options win when options of both are enabled.");
+        }
 
-            // The top pack's groups go above the lower pack's, keeping their own order.
-            var lowest = added.Min(g => Json.GetInt(g["Priority"], 0));
-            var offset = Math.Max(0, basePriority + 1 - lowest);
-            if (offset == 0) return;
-            foreach (var node in added) node["Priority"] = Json.GetInt(node["Priority"], 0) + offset;
-            _notes.Add($"Groups from '{OverlayName}' were given a higher priority than those of '{BaseName}', " +
-                       "so its options win when options of both are enabled.");
+        /// <summary>
+        /// A group of the merged mod, or an option of a multi-select group: several can be on together, and then the highest
+        /// wins. Of equal priorities the larger <paramref name="place"/> does, which is the later group or the earlier option.
+        /// </summary>
+        private sealed class Layer(string name, JsonObject node, int place)
+        {
+            public string Name { get; } = name;
+            public JsonObject Node { get; set; } = node;
+
+            /// <summary>Where it stands now.</summary>
+            public (int Priority, int Place) Rank => Builder.Rank(Node, place);
+
+            /// <summary>Where it stood in the lower pack, and in the top pack; null for a pack without it.</summary>
+            public (int Priority, int Place)? LowerRank { get; init; }
+            public (int Priority, int Place)? TopRank { get; set; }
+
+            /// <summary>What it still has from the lower pack, and what the top pack changes in it (see <see cref="Combined"/>).</summary>
+            public Dictionary<string, string?> Held { get; set; } = [];
+            public Dictionary<string, string?> Changes { get; set; } = [];
+        }
+
+        private static (int Priority, int Place) Rank(JsonObject node, int place) => (Json.GetInt(node["Priority"], 0), place);
+
+        /// <summary>What the top pack put into each container.</summary>
+        private readonly HashSet<(JsonObject Container, string Key)> _fromTop = [];
+
+        /// <summary>Each game path and metadata entry a container changes, and what it has there.</summary>
+        private static IEnumerable<(string Key, string? Value)> Content(JsonObject container)
+            => new[] { "Files", "FileSwaps" }
+                .SelectMany(property => (container[property] as JsonObject)?.Select(e =>
+                    (GamePath.Normalize(e.Key), (string?)$"{property} {GamePath.NormalizeLocal(Json.GetString(e.Value) ?? string.Empty)}")) ?? [])
+                .Concat((container["Manipulations"] as JsonArray)?.OfType<JsonObject>()
+                    .Select(m => (GearManipulations.Identity(m), (string?)m.ToJsonString())) ?? []);
+
+        /// <summary>
+        /// Every game path and metadata entry an option of <paramref name="group"/> changes; an IMC group changes the entries of
+        /// <paramref name="imc"/> it covers, which can be those of every variant, to what its options make of them.
+        /// </summary>
+        private static IEnumerable<(string Key, string? Value)> Content(ModGroup group, IEnumerable<JsonObject> imc)
+            => group.IsImc
+                ? imc.Where(m => GearManipulations.ImcGroupCovers(group.Node, m)).Append(GroupImc(group)).Select(m => (GearManipulations.Identity(m), (string?)null))
+                : group.Containers.SelectMany(c => Content(c.Node));
+
+        /// <summary>What is at each path and entry; null where that differs from option to option.</summary>
+        private static Dictionary<string, string?> Combined(IEnumerable<(string Key, string? Value)> content)
+        {
+            var combined = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var (key, value) in content)
+                combined[key] = !combined.TryGetValue(key, out var other) || other == value ? value : null;
+            return combined;
+        }
+
+        /// <summary>What merged containers still have from the lower pack, and what the top pack put into them.</summary>
+        private (Dictionary<string, string?> Lower, Dictionary<string, string?> Top) Shares(IEnumerable<JsonObject> containers)
+        {
+            var fromTop = containers.SelectMany(c => Content(c).Select(e => (Entry: e, Top: _fromTop.Contains((c, e.Key))))).ToLookup(e => e.Top, e => e.Entry);
+            return (Combined(fromTop[false]), Combined(fromTop[true]));
+        }
+
+        /// <summary>Whether it matters which of the two wins: they have something different at one path or entry.</summary>
+        private static bool Clash(Dictionary<string, string?> one, Dictionary<string, string?> other)
+        {
+            if (one.Count > other.Count) (one, other) = (other, one);
+            return one.Any(e => other.TryGetValue(e.Key, out var value) && (value == null || value != e.Value));
+        }
+
+        /// <summary>The IMC entries a mod's options and IMC groups name.</summary>
+        private static IEnumerable<JsonObject> ImcEntries(PenumbraMod mod)
+            => mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? []).Where(m => Json.StringEquals(m["Type"], "Imc"))
+                .Concat(mod.Groups.Where(g => g.IsImc).Select(GroupImc));
+
+        private static JsonObject GroupImc(ModGroup group)
+            => new() { ["Type"] = "Imc", ["Manipulation"] = group.Node["Identifier"]?.DeepClone() ?? new JsonObject() };
+
+        /// <summary>
+        /// Puts what the top pack added above what the lower pack had, in the top pack's own order. One that was merged goes along
+        /// only where its place there would let something else win over what the top pack changes in it: raising it takes the
+        /// lower pack's content in it along, which can change which of the lower pack's own files wins. Returns whether the
+        /// priorities had to go up for that.
+        /// </summary>
+        private bool RaiseTopLayers(List<Layer> layers)
+        {
+            // What each has to be above for what the top pack changes in it to win: those whose content from the lower pack
+            // would hide it, and the top pack's own that it wins over there.
+            var top = layers.Where(l => l.TopRank != null).ToList();
+            var hiding = top.ToDictionary(t => t, t => layers.Where(l => l != t && Clash(l.Held, t.Changes)).ToHashSet());
+            var below = top.ToDictionary(t => t, t => top.Where(l => t.TopRank!.Value.CompareTo(l.TopRank!.Value) > 0 &&
+                                                                     Clash(l.Changes, t.Changes)).ToHashSet());
+            static bool Outranks(Layer layer, Layer other) => layer.Rank.CompareTo(other.Rank) > 0;
+
+            var raised = top.Where(t => t.LowerRank == null).ToList();
+            bool Loses(Layer layer) => hiding[layer].Concat(below[layer]).Any(l => raised.Contains(l) || Outranks(l, layer));
+            while (top.Find(t => !raised.Contains(t) && Loses(t)) is { } loser) raised.Add(loser);
+            if (raised.Count == 0) return false;
+
+            var kept = layers.Except(raised).ToList();
+            var offset = kept.Count == 0 ? 0 : Math.Max(0, kept.Max(l => l.Rank.Priority) + 1 - raised.Min(l => l.TopRank!.Value.Priority));
+            var last = (Priority: int.MinValue, Place: int.MinValue);
+            foreach (var layer in LowestFirst(raised, hiding, below))
+            {
+                // Of equal priorities the place decides, and one that was merged has the lower pack's.
+                var priority = Math.Max(layer.TopRank!.Value.Priority + offset, layer.Rank.Place > last.Place ? last.Priority : last.Priority + 1);
+                layer.Node["Priority"] = priority;
+                last = layer.Rank;
+            }
+
+            // One that wins over nothing more than it would where the lower pack had it goes back there.
+            bool Idles(Layer layer) => layer.LowerRank is { } was && layer.Rank.CompareTo(was) > 0 &&
+                !hiding[layer].Concat(below[layer]).Any(l => Outranks(layer, l) && l.Rank.CompareTo(was) > 0);
+            while (raised.Find(Idles) is { } idle) idle.Node["Priority"] = idle.LowerRank!.Value.Priority;
+
+            static string Names(IEnumerable<Layer> named) => string.Join(", ", named.Select(l => $"'{l.Name}'"));
+            foreach (var layer in raised)
+            {
+                var winning = hiding[layer].Union(below[layer]).Where(l => Outranks(l, layer)).ToList();
+                if (winning.Count > 0)
+                    _notes.Add($"Where both change the same file, '{layer.Name}' loses to {Names(winning)}, the other way " +
+                               $"round from '{OverlayName}' alone: no order in the merged mod suits every file they share.");
+
+                // Where raising turned two of the lower pack's own around, over a file both still have.
+                var passed = layers.Where(l => layer.LowerRank is { } was && l.LowerRank is { } above && above.CompareTo(was) > 0 &&
+                                               Outranks(layer, l) && Clash(l.Held, layer.Held)).ToList();
+                if (passed.Count > 0)
+                    _notes.Add($"'{layer.Name}' now wins over {Names(passed)} where both change the same " +
+                               $"file, the other way round from '{BaseName}', so that what '{OverlayName}' changes in it wins.");
+            }
+            return offset > 0;
+        }
+
+        /// <summary>
+        /// The layers in the order they go above each other, by rank where nothing decides it. Where some have to be above
+        /// each other in a circle, what the top pack changes stays above the lower pack's content before its own order counts.
+        /// </summary>
+        private static IEnumerable<Layer> LowestFirst(List<Layer> layers, Dictionary<Layer, HashSet<Layer>> hiding, Dictionary<Layer, HashSet<Layer>> below)
+        {
+            var left = layers.OrderBy(l => l.TopRank).ToList();
+            while (left.Count > 0)
+            {
+                var among = left;
+                bool Free(Layer layer, Dictionary<Layer, HashSet<Layer>> under) => !among.Exists(under[layer].Contains);
+                var next = left.Find(l => Free(l, hiding) && Free(l, below));
+                if (next == null)
+                {
+                    // Every one left has to be above another. Those with the fewest under them, however far down, are a circle.
+                    among = left.Select(Under).MinBy(u => u.Count)!;
+                    next = among.Find(l => Free(l, hiding)) ?? among[0];
+                }
+                left.Remove(next);
+                yield return next;
+            }
+
+            List<Layer> Under(Layer layer)
+            {
+                var found = new HashSet<Layer>();
+                var pending = new Queue<Layer>([layer]);
+                while (pending.TryDequeue(out var at))
+                    foreach (var other in left.Where(l => hiding[at].Contains(l) || below[at].Contains(l)))
+                        if (found.Add(other)) pending.Enqueue(other);
+                return left.Where(found.Contains).ToList();
+            }
         }
 
         private bool TryMerge(ModGroup target, ModGroup group)
@@ -428,39 +601,47 @@ public static class ModMerger
                 return false;
             }
 
-            // In a multi-select group several options are on at once, so the top pack's added ones
-            // go above the lower pack's to win where both are on, and the ones it starts with on
-            // start on here too.
+            // In a multi-select group several options are on at once, so what the top pack adds and
+            // changes goes above the lower pack's to win where both are on, and the added ones it
+            // starts with on start on here too.
             var isMulti = group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase);
+            Layer OptionLayer(JsonObject option, int index, (int, int)? lowerRank)
+                => new($"{target.Name} / {Json.GetString(option["Name"])}", option, -index) { LowerRank = lowerRank };
+            var layers = options.Select((o, i) => OptionLayer(o, i, Rank(o, -i))).ToList();
             Json.TryGetULong(target.Node["DefaultSettings"], out var defaults);
             Json.TryGetULong(group.Node["DefaultSettings"], out var incomingDefaults);
             var mergedDefaults = defaults;
-            var above = options.Select(o => Json.GetInt(o["Priority"], 0)).DefaultIfEmpty(0).Max() + 1;
-            var lowest = incoming.Select(o => Json.GetInt(o["Priority"], 0)).DefaultIfEmpty(0).Min();
 
             if (target.Node["Options"] is not JsonArray array) target.Node["Options"] = array = [];
             for (var i = 0; i < incoming.Count; i++)
             {
                 var option = incoming[i];
+                Layer layer;
                 if (FindOption(options, option) is { } existing)
                 {
                     var index = options.IndexOf(existing);
                     MergeContainer(target.Containers[index], Remapped(option));
                     MapId(option, existing);
-                    continue;
+                    layer = layers[index];
                 }
-
-                var clone = Remapped(option);
-                FreshId(clone);
-                if (isMulti)
+                else
                 {
-                    clone["Priority"] = above + Json.GetInt(option["Priority"], 0) - lowest;
-                    if (i < 64 && (incomingDefaults >> i & 1) != 0) mergedDefaults |= 1UL << array.Count;
+                    var clone = Remapped(option);
+                    FreshId(clone);
+                    if (isMulti && i < 64 && (incomingDefaults >> i & 1) != 0) mergedDefaults |= 1UL << array.Count;
+                    foreach (var (key, _) in Content(clone)) _fromTop.Add((clone, key));
+                    layers.Add(layer = OptionLayer(clone, array.Count, null));
+                    array.Add(clone);
+                    _appended.Add(clone);
                 }
-                array.Add(clone);
-                _appended.Add(clone);
+                layer.TopRank ??= Rank(option, -i);
             }
 
+            if (isMulti)
+            {
+                foreach (var layer in layers) (layer.Held, layer.Changes) = Shares([layer.Node]);
+                RaiseTopLayers(layers);
+            }
             if (mergedDefaults != defaults) target.Node["DefaultSettings"] = mergedDefaults;
             MapId(group.Node, target.Node);
             Rebuild(target);

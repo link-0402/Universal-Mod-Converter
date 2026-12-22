@@ -713,33 +713,12 @@ public sealed class ModConverterService
         {
             static bool SameRoot(string x, string y)
                 => string.Equals(Path.GetPathRoot(x), Path.GetPathRoot(y), StringComparison.OrdinalIgnoreCase);
-            return SameRoot(Path.GetFullPath(a), Path.GetFullPath(b)) && SameRoot(ResolvedPath(a), ResolvedPath(b));
+            return SameRoot(Path.GetFullPath(a), Path.GetFullPath(b)) && SameRoot(PathSafety.Resolved(a), PathSafety.Resolved(b));
         }
         catch (Exception)
         {
             return false;
         }
-    }
-
-    /// <summary><paramref name="path"/> with every junction and symbolic link on the way resolved.</summary>
-    private static string ResolvedPath(string path)
-    {
-        var full = Path.GetFullPath(path).TrimEnd('\\', '/');
-        for (var depth = 0; depth < 16; depth++)
-        {
-            string? resolved = null;
-            for (var current = full; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
-            {
-                var info = new DirectoryInfo(current);
-                if (!info.Exists || info.LinkTarget == null) continue;
-                if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
-                    resolved = Path.Join(target.FullName, Path.GetRelativePath(current, full));
-                break;
-            }
-            if (resolved == null) return full;
-            full = Path.GetFullPath(resolved).TrimEnd('\\', '/');
-        }
-        return full;
     }
 
     /// <summary>Applies a customization plan (hair, face, tail, ear) to a staged directory.</summary>
@@ -879,7 +858,7 @@ public sealed class ModConverterService
                 var stagedTask = RemapTask(task, stageDir);
                 ApplyConversionCore(stagedTask, Log);
                 if (!task.KeepsWholeMod)
-                    CustomizationOutput.KeepOnly(stageDir, task.CustomizationOutputKeys, CustomizationTarget(task), Log);
+                    CustomizationOutput.KeepOnly(stageDir, task.CustomizationOutputKeys, CustomizationTarget(task), Log, _gameFiles.ReadFile);
                 UpdateMetaJsonName(stageDir, modDisplayName, Log);
             }
             // The copy of a customization's mod keeps its layout, so its models are where the plan says.
@@ -1187,9 +1166,21 @@ public sealed class ModConverterService
         if (MovedCustomizationPaths(task) is not { } moved) return hits;
         var flagged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // A file another item loads stays as it is, whatever it is called; the converted one has a copy.
+        var target = CustomizationTarget(task);
+        var materials = CustomizationPaths.GetMaterialEndpoint(target);
+        bool OfOthers(string key) => !Moved(key) && !CustomizationPaths.Owns(key, target) && !CustomizationPaths.Owns(key, materials);
+        var mod = PenumbraMod.Load(task.ModDirectory);
+        var uses = new ModFileUses(mod, task.ModDirectory);
+        var kept = Directory.EnumerateFiles(task.ModDirectory, "*", SearchOption.AllDirectories)
+            .Where(file => uses.Loading(file, OfOthers).Count > 0)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool IsKept(string entry) => kept.Contains(entry) ||
+                                     kept.Any(f => f.StartsWith(entry + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+
         foreach (var entry in Directory.EnumerateFileSystemEntries(task.ModDirectory, "*", SearchOption.AllDirectories))
         {
-            if (!Moved(entry)) continue;
+            if (!Moved(entry) || IsKept(entry)) continue;
             flagged.Add(entry);
             hits.Add(new LeftoverHit
             {
@@ -1199,9 +1190,17 @@ public sealed class ModConverterService
             });
         }
 
+        // Left out of what is read: the names of such files, and what swaps name, which is the game's own.
+        foreach (var container in mod.Containers)
+        {
+            foreach (var (key, local) in container.FileEntries().ToList())
+                if (uses.Loading(Path.Combine(task.ModDirectory, GamePath.ToLocal(local)), OfOthers).Count > 0)
+                    container.Files![key] = string.Empty;
+            foreach (var (key, _) in container.SwapEntries().ToList()) container.FileSwaps![key] = string.Empty;
+        }
         foreach (var jsonFile in PenumbraMod.DefinitionFiles(task.ModDirectory).Where(File.Exists))
         {
-            if (!Moved(File.ReadAllText(jsonFile)) || !flagged.Add(jsonFile)) continue;
+            if (!Moved(mod.ToJson().ToJsonString()) || !flagged.Add(jsonFile)) continue;
             hits.Add(new LeftoverHit
             {
                 FilePath = jsonFile,
@@ -1216,7 +1215,7 @@ public sealed class ModConverterService
         foreach (var binaryFile in Directory.EnumerateFiles(task.ModDirectory, "*", SearchOption.AllDirectories)
                      .Where(file => structuredExtensions.Contains(Path.GetExtension(file))))
         {
-            if (!BinaryPathRewriter.ExtractPaths(File.ReadAllBytes(binaryFile))
+            if (kept.Contains(binaryFile) || !BinaryPathRewriter.ExtractPaths(File.ReadAllBytes(binaryFile))
                     .Any(Moved) || !flagged.Add(binaryFile)) continue;
             hits.Add(new LeftoverHit
             {
@@ -1370,21 +1369,7 @@ public sealed class ModConverterService
         {
             if (change.ChangeType == "manipulation_insert")
             {
-                // Appends a manipulation to a container, creating the container if needed
-                // (Penumbra 1.7 omits DefaultData when the default option is empty).
-                JsonNode? container = root;
-                foreach (var segment in ParseJsonPath(change.JsonPath[6..]))
-                {
-                    if (segment.Kind == PathSegKind.Property && container is JsonObject parent)
-                    {
-                        // Only a missing container is created; Groups is an array on the way to an option.
-                        var child = parent[segment.Name];
-                        if (child == null) parent[segment.Name] = child = new JsonObject();
-                        container = child;
-                    }
-                    else container = segment.Kind == PathSegKind.Index ? (container as JsonArray)?[segment.Index] : null;
-                }
-                if (container is not JsonObject target) return false;
+                if (Container(root, change.JsonPath) is not { } target) return false;
                 if (target["Manipulations"] is not JsonArray manipulations)
                     target["Manipulations"] = manipulations = new JsonArray();
                 var manipulation = (JsonObject)JsonNode.Parse(change.NewValue)!;
@@ -1396,16 +1381,8 @@ public sealed class ModConverterService
 
             if (change.ChangeType is "dependency_files" or "dependency_swaps")
             {
-                // This insertion is scoped to the exact option containing the model.
-                JsonNode? option = root;
-                foreach (var segment in ParseJsonPath(change.JsonPath[6..]))
-                    option = segment.Kind switch
-                    {
-                        PathSegKind.Property => (option as JsonObject)?[segment.Name],
-                        PathSegKind.Index => (option as JsonArray)?[segment.Index],
-                        _ => null,
-                    };
-                if (option is not JsonObject obj) return false;
+                // This insertion is scoped to the exact option containing the model, or to Default.
+                if (Container(root, change.JsonPath) is not { } obj) return false;
                 var dictionary = change.ChangeType == "dependency_swaps" ? "FileSwaps" : "Files";
                 var files = obj[dictionary] as JsonObject;
                 if (files == null) obj[dictionary] = files = new JsonObject();
@@ -1526,6 +1503,25 @@ public sealed class ModConverterService
             }
         }
         catch { return false; }
+
+        // The container a change adds to, created if needed (Penumbra 1.7 omits DefaultData when the
+        // default option is empty).
+        static JsonObject? Container(JsonNode root, string path)
+        {
+            JsonNode? container = root;
+            foreach (var segment in ParseJsonPath(path[6..]))
+            {
+                if (segment.Kind == PathSegKind.Property && container is JsonObject parent)
+                {
+                    // Only a missing container is created; Groups is an array on the way to an option.
+                    var child = parent[segment.Name];
+                    if (child == null) parent[segment.Name] = child = new JsonObject();
+                    container = child;
+                }
+                else container = segment.Kind == PathSegKind.Index ? (container as JsonArray)?[segment.Index] : null;
+            }
+            return container as JsonObject;
+        }
     }
 
     /// <summary>Rewrites the resource paths inside a model or material, rebuilding its string table.</summary>

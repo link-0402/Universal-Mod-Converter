@@ -16,6 +16,9 @@ internal static partial class GearConversionTests
         ("Race conversion: the model keeps the material names it gives, a left ring's _rir and a hat's _top", RaceConversionKeepsMaterialNames),
         ("Race conversion: a new mod of only what's converted keeps the item's IMC groups", RaceConversionNewModKeepsImcGroups),
         ("Race conversion: an entry the mod had and the conversion changed goes into the own option", RaceConversionOwnOptionTakesChangedEntries),
+        ("Race conversion: an extra skeleton the mod ships for the target race comes along", RaceConversionShippedTargetSkeleton),
+        ("Race conversion: a new mod keeps the materials of the item's other variants", RaceConversionOtherVariantMaterials),
+        ("Race conversion: an IMC group that only sets attributes stays as it is", RaceConversionLeavesImcGroup),
     ];
 
     private const string HatRoot = "chara/equipment/e0350";
@@ -289,6 +292,89 @@ internal static partial class GearConversionTests
             $"Default is as it was: {string.Join(", ", defaults)}");
     }
 
+    /// <summary>
+    /// The mod has a skeleton of its own for each race, though Au Ra women show the Midlander model.
+    /// Their entry names it in the new mod, so all of its files come along, and so does the file
+    /// one of them is swapped to; another skeleton of the race's does not.
+    /// </summary>
+    private static void RaceConversionShippedTargetSkeleton()
+    {
+        const string folder = "chara/human/c1401/skeleton/met/m0900/";
+        const string swapped = "chara/human/c0101/skeleton/met/m0900/skl_c0101m0900.skp";
+        const string other = "chara/human/c1401/skeleton/met/m0901/skl_c1401m0901.sklb";
+        using var mod = new TempDir();
+        static string Est(string race, string gender)
+            => $$$"""{"Type":"Est","Manipulation":{"Entry":900,"Gender":"{{{gender}}}","Race":"{{{race}}}","SetId":350,"Slot":"Head"}}""";
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Physics hat","DefaultData":{
+              "Files":{"{{{HatRoot}}}/model/c0101e0350_met.mdl":"hat.mdl",
+                       "{{{HatRoot}}}/material/v0001/mt_c0101e0350_met_a.mtrl":"hat.mtrl",
+                       "chara/human/c0101/skeleton/met/m0900/skl_c0101m0900.sklb":"skel.sklb",
+                       "{{{swapped}}}":"skel.skp",
+                       "{{{folder}}}skl_c1401m0900.sklb":"aura.sklb",
+                       "{{{folder}}}phy_c1401m0900.phyb":"aura.phyb",
+                       "{{{other}}}":"other.sklb"},
+              "FileSwaps":{"{{{folder}}}skl_c1401m0900.skp":"{{{swapped}}}"},
+              "Manipulations":[{{{Est("Midlander", "Male")}}},{{{Est("AuRa", "Female")}}}]}}
+            """);
+        mod.File("hat.mdl", HatModel());
+        mod.File("hat.mtrl", Mtrl("chara/common/texture/white.tex"));
+        foreach (var name in new[] { "skel.sklb", "skel.skp", "aura.sklb", "aura.phyb", "other.sklb" }) mod.File(name, [8]);
+
+        var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
+        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(900, Json.GetInt(plan.Result.Default.Manipulations!.OfType<JsonObject>()
+            .Single(m => Json.StringEquals(m["Type"], "Est"))["Manipulation"]!["Entry"], 0));
+        var keys = plan.Result.Default.FileEntries().Concat(plan.Result.Default.SwapEntries())
+            .Select(e => GamePath.Normalize(e.Item1)).ToHashSet();
+        foreach (var path in new[] { folder + "skl_c1401m0900.sklb", folder + "phy_c1401m0900.phyb", folder + "skl_c1401m0900.skp", swapped })
+            Assert.True(keys.Contains(path), $"{path} comes along: {string.Join(", ", keys)}");
+        Assert.True(!keys.Contains(other), "a skeleton the hat does not name is left out");
+    }
+
+    /// <summary>
+    /// The hat's two variants use a material folder each. Every variant shows the converted race's
+    /// model, so a new mod keeps the material of the variant that was not chosen as well.
+    /// </summary>
+    private static void RaceConversionOtherVariantMaterials()
+    {
+        using var mod = HatMod(manipulations: """
+            ,{"Type":"Imc","Manipulation":{"ObjectType":"Equipment","PrimaryId":350,"SecondaryId":0,"Variant":2,"EquipSlot":"Head",
+              "BodySlot":"Unknown","Entry":{"MaterialId":2,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0} } }
+            """, files: $",\"{HatRoot}/material/v0002/mt_c0101e0350_met_a.mtrl\":\"hat2.mtrl\"" +
+                        $",\"{HatRoot}/material/v0002/mt_c0101e0350_met_z.mtrl\":\"unused.mtrl\"");
+        mod.File("hat2.mtrl", Mtrl("chara/common/texture/white.tex"));
+        mod.File("unused.mtrl", Mtrl("chara/common/texture/white.tex"));
+        var game = HatGame();
+        game.Files[$"{HatRoot}/e0350.imc"] = Imc(2, 5, (v, _) => new ImcEntry((byte)v, 0, 0x3FF, 0, 0, 0));
+
+        var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
+        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+        Assert.True(keys.Contains($"{HatRoot}/material/v0002/mt_c0101e0350_met_a.mtrl"),
+            $"the second variant's material comes along: {string.Join(", ", keys)}");
+        Assert.True(!keys.Contains($"{HatRoot}/material/v0002/mt_c0101e0350_met_z.mtrl"), "a material the model does not name is left out");
+        using var output = new TempDir(create: false);
+        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Hat");
+        var issues = GearConversionVerifier.Verify(output.Path, new GearItem(GearSlot.Head, 350, 1), null, game, 1401);
+        Assert.True(issues.Count == 0, string.Join("; ", issues.Select(i => i.Message)));
+    }
+
+    /// <summary>The item stays the same, and so does the entry the game has for it: its groups need no other.</summary>
+    private static void RaceConversionLeavesImcGroup()
+    {
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
+        {
+            var toggles = HatImcGroup("Parts", 350).Replace("\"Name\":\"Parts\"", "\"Name\":\"Parts\",\"OnlyAttributes\":true");
+            using var mod = HatMod(groups: $",\"Groups\":[{toggles}]");
+            var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, mode);
+            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            var group = plan.Result.Groups.Single().Node;
+            Assert.True(Json.TryGetBool(group["OnlyAttributes"], out var only) && only, $"{mode}: the group still only sets attributes");
+            Assert.Equal(PenumbraMod.Serialize(PenumbraMod.Load(mod.Path).Groups.Single().Node), PenumbraMod.Serialize(group));
+        }
+    }
+
     // ── Fixtures ────────────────────────────────────────────────────────────
 
     private static GearConversionPlan PlanRace(string directory, FakeGame game, GearSlot slot, ushort set,
@@ -300,15 +386,16 @@ internal static partial class GearConversionTests
 
     /// <summary>
     /// A Midlander man hat with an IMC entry and EQDP entries for both Midlanders, then the
-    /// <paramref name="manipulations"/> (each after a comma) and top-level <paramref name="groups"/> given.
+    /// <paramref name="manipulations"/> and <paramref name="files"/> (each after a comma) and top-level
+    /// <paramref name="groups"/> given.
     /// </summary>
-    private static TempDir HatMod(string manipulations = "", string groups = "")
+    private static TempDir HatMod(string manipulations = "", string groups = "", string files = "")
     {
         var mod = new TempDir();
         mod.Json("meta.json", $$$"""
             {"FileVersion":4,"Name":"Hat","DefaultData":{
               "Files":{"{{{HatRoot}}}/model/c0101e0350_met.mdl":"hat.mdl",
-                       "{{{HatRoot}}}/material/v0001/mt_c0101e0350_met_a.mtrl":"hat.mtrl"},
+                       "{{{HatRoot}}}/material/v0001/mt_c0101e0350_met_a.mtrl":"hat.mtrl"{{{files}}}},
               "Manipulations":[
                {"Type":"Imc","Manipulation":{"ObjectType":"Equipment","PrimaryId":350,"SecondaryId":0,"Variant":1,"EquipSlot":"Head",
                 "BodySlot":"Unknown","Entry":{"MaterialId":1,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0} } },

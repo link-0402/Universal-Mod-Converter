@@ -21,6 +21,8 @@ internal static class AnimationTests
         ("Retarget folds a dropped bone with uneven scale as Havok composes it, without shear", RetargetUnevenScaleFold),
         ("A race rebuild converts the clip as the game does", RetargetRaceConversion),
         ("A race rebuild plants standing feet and keeps raised, tipped and untracked legs", RetargetRaceFeet),
+        ("A race rebuild adds no leg motion to a clip that tracks no leg", RetargetUntrackedLegs),
+        ("A race rebuild of an additive clip adds no turn of its own", RetargetAdditiveKeepsRest),
         ("Deprecated-additive tracks encode as the game applies them", RetargetDeprecatedAdditive),
         ("Idle swap in place renames and moves the file", IdleSwapInPlace),
         ("An idle goes to several slots at once, moved or kept where it is", IdleSeveralSlots),
@@ -86,6 +88,21 @@ internal static class AnimationTests
         ("A group per version takes every part of a version for the source emote, so its group goes", GroupPerVersionTakesEveryPart),
         ("A version's options keep what its timeline plays from its own option", GroupPerVersionKeepsCompanions),
         ("Every version is offered for two options, a group per version first where the mod is laid out so", EveryVersionDefaults),
+        .. PerMode("A group per emote brings each version's effects along", VersionGroupsBringCompanions),
+        .. PerMode("An emote choice brings the chosen version's effects along", EmoteChoiceBringsCompanions),
+        .. PerMode("A group per version brings its version's effects along", GroupPerVersionBringsCompanions),
+        .. PerMode("Slot groups bring each race's sounds along", SlotGroupsBringCompanions),
+        .. PerMode("A group that switches a version's sound off still does", CompanionsLeaveASwitchAlone),
+        .. PerMode("Another dance with its own sound at the same path is no switch", ADanceBesideIsNoSwitch),
+        ("A sound an animation that stays still plays is not taken from it", SoundsStayForWhatElsePlaysThem),
+        ("A race that plays another option's sound keeps it", ASoundStaysForTheOtherRace),
+        .. PerMode("An option of the dance's own group still mutes it", AnOptionBesideMutesTheDance),
+        ("A sound reached through another container's effect stays", ASoundBehindAnEffectStays),
+        ("A sound reached through a swap to a game effect stays", ASoundBehindASwapStays),
+        .. PerMode("An option that mutes the dance and its effect still does", AnEffectBesideTheMuteIsNoDance),
+        .. PerMode("A choice of songs for one animation stays a choice", CompanionsOfASharedAnimationStay),
+        ("A new mod keeps the group whose sound another version plays", NewModKeepsAGroupStillNeeded),
+        ("An expression attached in place leaves other animations of the same file alone", ExpressionLeavesASharedFileAlone),
         ("A version only followers got stays in its option, and followers alone write nothing", FollowersDoNotTakeAVersionAway),
         ("Followers leave a file the mod has in any container alone", FollowersKeepTheModsOwnFiles),
         ("A version without a race's own file lets the followers keep that file", FollowersKeepAFileOtherVersionsHold),
@@ -405,6 +422,57 @@ internal static class AnimationTests
         var kept = convert.Map(kneeling);
         Assert.True(new[] { "j_asi_a_l", "j_asi_b_l", "j_asi_d_l" }.Max(bone => Degrees(kept[index[bone]].Rotation, kneeling[sourceIndex[bone]].Rotation)) < .01f,
             "A foot tipped well off flat on the floor (kneeling, sitting on the heels) keeps the copied rotations.");
+    }
+
+    /// <summary>
+    /// An upper-body emote tracks no leg bone. One off the target's rest becomes a track of the rebuilt file, which would hold
+    /// a standing leg pose over whatever the legs are doing.
+    /// </summary>
+    private static void RetargetUntrackedLegs()
+    {
+        var (source, other) = (Rig(false), Rig(true));
+        var rest = source.Bones.Select(b => b.Reference).ToArray();
+        void AtRest(BoneTransform[] pose, IEnumerable<int> bones, string what)
+        {
+            foreach (var i in bones)
+                Assert.True(pose[i].Near(other.Bones[i].Reference, 1e-6f),
+                    $"{what}: {other.Bones[i].Name} is {Degrees(pose[i].Rotation, other.Bones[i].Reference.Rotation):0.00} degrees off the target's rest.");
+        }
+
+        AtRest(new SkeletonRetarget(source, other, [], [], [2], convertsRace: true).Map(rest), Enumerable.Range(3, 10), "No leg tracked");
+        // The left thigh, shin, foot and toe tracked: that foot is planted, its calf link and the right leg stay at rest.
+        var pose = Pose(source, .04f, 0);
+        for (var i = 8; i < pose.Length; i++) pose[i] = rest[i];
+        var left = new SkeletonRetarget(source, other, [], [], [1, 2, 3, 4, 6, 7], convertsRace: true).Map(pose);
+        AtRest(left, [5, 8, 9, 10, 11, 12], "Only the left leg tracked");
+        var (toe, restToe) = (PoseMath.ModelSpace(other, left)[7], PoseMath.ModelSpace(other, other.Bones.Select(b => b.Reference).ToArray())[7]);
+        Assert.True(Math.Abs(toe.Position.Y - restToe.Position.Y) < .001f, "The tracked leg's foot is still planted.");
+    }
+
+    /// <summary>
+    /// An additive clip (the idle's hit reaction) stores moves off the reference, not poses: with the source's rotations copied,
+    /// a frame without motion turned the neck, hips and thighs by what the two races' rests differ.
+    /// </summary>
+    private static void RetargetAdditiveKeepsRest()
+    {
+        var (source, other) = (Rig(false), Rig(true));
+        var turn = new BoneTransform(Vector3.Zero, Quaternion.CreateFromYawPitchRoll(.2f, .1f, 0), Vector3.One);
+        foreach (sbyte hint in new sbyte[] { 1, 2 })
+        {
+            var retarget = new SkeletonRetarget(source, other, [], [], null, convertsRace: true, hint);
+            var pose = source.Bones.Select(b => b.Reference).ToArray();
+            var still = retarget.Map(pose);
+            for (var i = 0; i < still.Length; i++)
+            {
+                var delta = SkeletonRetarget.Encode(still[i], other.Bones[i].Reference, hint);
+                Assert.True(delta.Near(BoneTransform.Identity, 1e-4f),
+                    $"Hint {hint}: {other.Bones[i].Name} without motion turns {Degrees(delta.Rotation, Quaternion.Identity):0.00} degrees.");
+            }
+            pose[2] = hint == 1 ? PoseMath.Compose(turn, pose[2]) : PoseMath.Compose(pose[2], turn);
+            var moved = SkeletonRetarget.Encode(retarget.Map(pose)[2], other.Bones[2].Reference, hint);
+            Assert.True(Math.Abs(Degrees(moved.Rotation, Quaternion.Identity) - Degrees(turn.Rotation, Quaternion.Identity)) < .05f,
+                $"Hint {hint}: the clip's own turn keeps its size.");
+        }
     }
 
     /// <summary>The game plays a deprecated-additive track (1) as delta * reference, a QS product; the encoded delta gives the pose back.</summary>
@@ -1674,8 +1742,8 @@ internal static class AnimationTests
     /// Each dance's /Box timeline plays a sound its option holds. Choosing a new option of a group
     /// per version must not switch it off: every option a version gets holds the sound too, at the
     /// same file. A group of its own taking the emotes keeps it in its /Box option as well; versions
-    /// moving to new groups in place take it along, so their source group goes. A new mod keeps every
-    /// group name apart, the dances' own groups kept for the sound included.
+    /// moving to new groups in place take it along, so their source group goes. A new mod holds the new
+    /// groups alone: the dances' own would only repeat the sound.
     /// </summary>
     private static void GroupPerVersionKeepsCompanions()
     {
@@ -1739,14 +1807,550 @@ internal static class AnimationTests
             string.Join("; ", moved.Changes.Select(c => $"{c.Scope}: {c.To}")));
         Assert.True(!moved.Files.Any(f => f.Operation == LocalFileOperation.Delete), "every file is still played");
 
-        // A new mod keeps the dances' own groups for the sound, beside the new ones: no two share a name.
+        // A new mod gets the sound in the new groups, so nothing keeps the dances' own.
         var copied = Planner(BoxGame()).Plan(own.Path, Both(ConversionOutputMode.NewMod));
         Assert.True(!copied.HasBlockers, Messages(copied));
-        var names = copied.Result.Groups.Select(g => g.Name).ToList();
-        Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.True(names.Contains("80s") && names.Contains("80s (2)"), string.Join(", ", names));
+        foreach (var name in new[] { "80s", "Arcadia" })
+        foreach (var (emote, option) in SourceOptions(copied, $"{name} (2)").Where(o => o.Key != "-"))
+            Assert.Equal($@"{name.ToLowerInvariant()}\hum.scd", option.GetValueOrDefault(hum) ?? $"no sound in {name} (2) / {emote}");
+        Assert.Equal(new[] { "80s (2)", "Arcadia (2)" }, copied.Result.Groups.Select(g => g.Name).ToArray());
     }
 
+    /// <summary>One run of <paramref name="run"/> per output mode, each a test of its own.</summary>
+    private static IEnumerable<(string Name, Action Run)> PerMode(string name, Action<ConversionOutputMode> run)
+        => new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod }
+            .Select(mode => ($"{name} ({mode})", (Action)(() => run(mode))));
+
+    private const string Glow = "vfx/custom/dance.avfx";
+    private const string GlowTexture = "vfx/custom/dance.atex";
+    private const string SharedTexture = "vfx/custom/base.atex";
+    private const string Tone = "sound/custom/tone.scd";
+
+    /// <summary>
+    /// "Dances" holds Sway and Spin, each with /Box and an effect of its own that its timeline plays,
+    /// at the same game paths. The effect also loads a texture of Default's and a sound the unrelated
+    /// group "Sound" switches.
+    /// </summary>
+    private static TempDir DancesWithEffects()
+    {
+        var mod = new TempDir();
+        string Option(string name)
+            => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{name}}}\\box.pap","{{{Glow}}}":"{{{name}}}\\dance.avfx","{{{GlowTexture}}}":"{{{name}}}\\dance.atex"}}""";
+        Definition(mod, $$$"""{"Files":{"{{{SharedTexture}}}":"base.atex"}}""",
+            $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway")},{Option("Spin")}]}}," +
+            $"{{\"Type\":\"Single\",\"Name\":\"Sound\",\"Options\":[{{\"Name\":\"Off\"}},{{\"Name\":\"On\",\"Files\":{{\"{Tone}\":\"tone.scd\"}}}}]}}]");
+        foreach (var (name, i) in new[] { ("Sway", 1), ("Spin", 2) })
+        {
+            mod.File($"{name}/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i, timeline: motion => Timeline(motion, sound: Glow)));
+            mod.File($"{name}/dance.avfx", Encoding.ASCII.GetBytes($"{GlowTexture}\0{SharedTexture}\0{Tone}\0{name}"));
+            mod.File($"{name}/dance.atex", [(byte)i]);
+        }
+        mod.File("base.atex", [3]);
+        mod.File("tone.scd", [4]);
+        return mod;
+    }
+
+    /// <summary>/Box to /Three and /Five, planned together.</summary>
+    private static AnimationConversionRequest BoxToThreeAndFive(ConversionOutputMode mode, bool everyVersion, bool perVersion = false,
+        ContainerAddress? from = null)
+    {
+        ImmutableArray<string> sources = [BodyLocation(BoxLoop)];
+        AnimationConversionRequest Swap(string label, string loop, string start)
+            => new(sources, AnimationOperation.Swap, ConversionOutputMode.InPlace, $"/Box → {label}")
+            {
+                Variants = [LoopRoles.Variant(label, sources, BodyLocation(loop), BodyLocation(start))],
+                EveryVersion = everyVersion,
+                GroupPerVersion = perVersion,
+                SourceContainer = from,
+            };
+        return AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3), Swap("/Five", Loop5, Start5)], mode, "/Box");
+    }
+
+    /// <summary>A group's options as <see cref="SlotOptions"/> lists them, a new mod's copies as the files they are copies of.</summary>
+    private static Dictionary<string, Dictionary<string, string>> SourceOptions(AnimationConversionPlan plan, string group)
+        => SlotOptions(plan.Result.Groups.Single(g => g.Name == group)).ToDictionary(o => o.Key, o => o.Value.ToDictionary(e => e.Key,
+            e => plan.Files.FirstOrDefault(f => f.Operation == LocalFileOperation.Copy && GamePath.NormalizeLocal(f.Destination) == e.Value)
+                is { Source: { } source } ? GamePath.NormalizeLocal(source) : e.Value));
+
+    /// <summary>The option holds the dance's own effect with its texture, and nothing of Default's or of the group "Sound".</summary>
+    private static void HoldsEffects(Dictionary<string, string> option, string dance, string where)
+    {
+        Assert.Equal($@"{dance.ToLowerInvariant()}\dance.avfx", option.GetValueOrDefault(Glow) ?? $"no effect in {where}");
+        Assert.Equal($@"{dance.ToLowerInvariant()}\dance.atex", option.GetValueOrDefault(GlowTexture) ?? $"no texture in {where}");
+        Assert.True(!option.ContainsKey(SharedTexture) && !option.ContainsKey(Tone), $"{where}: what Default and \"Sound\" hold stays there");
+    }
+
+    /// <summary>
+    /// What every plan of <see cref="DancesWithEffects"/> keeps: Default's texture and the group
+    /// "Sound" where they were, one copy of each file, no line of the preview twice, and a mod whose
+    /// every redirect leads to a file once written.
+    /// </summary>
+    private static void KeepsTheRest(TempDir mod, AnimationConversionPlan plan)
+    {
+        Assert.Equal(new[] { SharedTexture }, Keys(plan));
+        Assert.Equal("tone.scd", SourceOptions(plan, "Sound")["On"][Tone]);
+        WritesWhole(mod, plan);
+    }
+
+    private static void WritesWhole(TempDir mod, AnimationConversionPlan plan)
+    {
+        var copies = plan.Files.Where(f => f.Operation == LocalFileOperation.Copy && !f.Destination.EndsWith(".pap")).ToList();
+        Assert.Equal(copies.Count, copies.Select(f => GamePath.NormalizeLocal(f.Source!)).Distinct().Count());
+        Assert.Equal(plan.Changes.Count, plan.Changes.Distinct().Count());
+        Assert.True(plan.Files.All(f => f.Operation != LocalFileOperation.Delete || f.Destination.EndsWith(".pap")), "no sound or effect goes");
+
+        using var output = new TempDir(create: false);
+        var written = mod.Path;
+        if (plan.Mode == ConversionOutputMode.NewMod) GearConversionExecutor.WriteNewMod(plan, mod.Path, written = output.Path, "Written");
+        else GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        Assert.Equal(0, AnimationConversionVerifier.Verify(written, plan).Count);
+        foreach (var container in PenumbraMod.Load(written).Containers)
+        foreach (var (key, local) in container.FileEntries())
+            Assert.True(File.Exists(Path.Combine(written, GamePath.ToLocal(local))), $"{container.Label}: {key} leads to {local}, which is there");
+    }
+
+    /// <summary>
+    /// A group per emote: choosing Spin as /Three must play Spin's effect whatever "Dances" is on, so
+    /// each version's option holds its own. "Dances" keeps its versions whole; a new mod has no such group.
+    /// </summary>
+    private static void VersionGroupsBringCompanions(ConversionOutputMode mode)
+    {
+        using var mod = DancesWithEffects();
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: true));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        foreach (var emote in new[] { "/Three", "/Five" })
+        foreach (var dance in new[] { "Sway", "Spin" })
+            HoldsEffects(SourceOptions(plan, emote)[dance], dance, $"{emote} / {dance}");
+        Assert.Equal(mode == ConversionOutputMode.NewMod ? new[] { "/Five", "/Three", "Sound" } : ["/Box", "/Five", "/Three", "Sound"],
+            plan.Result.Groups.Select(g => g.Name).Order(StringComparer.Ordinal).ToArray());
+        if (mode != ConversionOutputMode.NewMod)
+            foreach (var dance in new[] { "Sway", "Spin" })
+            {
+                HoldsEffects(SourceOptions(plan, "/Box")[dance], dance, $"/Box / {dance}");
+                Assert.True(SourceOptions(plan, "/Box")[dance].ContainsKey(BoxLoop), "the source emote still plays it");
+            }
+        KeepsTheRest(mod, plan);
+    }
+
+    /// <summary>
+    /// An emote choice made from Spin holds Spin's effect in every option. In place it leaves Spin's
+    /// option with the dance; Sway's, which is left out, stays in its own. A new mod has no "Dances",
+    /// which would play Sway's effect by default.
+    /// </summary>
+    private static void EmoteChoiceBringsCompanions(ConversionOutputMode mode)
+    {
+        using var mod = DancesWithEffects();
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false, from: new ContainerAddress(0, 1)));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        foreach (var emote in new[] { "/Three", "/Five" }) HoldsEffects(SourceOptions(plan, "/Box")[emote], "Spin", $"/Box / {emote}");
+        Assert.Equal(mode == ConversionOutputMode.NewMod ? new[] { "Sound", "/Box" } : ["Dances", "Sound", "/Box"],
+            plan.Result.Groups.Select(g => g.Name).ToArray());
+        if (mode != ConversionOutputMode.NewMod)
+        {
+            var dances = SourceOptions(plan, "Dances");
+            HoldsEffects(dances["Sway"], "Sway", "Dances / Sway");
+            if (mode == ConversionOutputMode.InPlace) Assert.Equal(0, dances["Spin"].Count);
+            else HoldsEffects(dances["Spin"], "Spin", "Dances / Spin");
+        }
+        KeepsTheRest(mod, plan);
+    }
+
+    /// <summary>
+    /// A group per version holds the version's effect in every option, for /Box too. Only adding to
+    /// the mod leaves "Dances", with everything it had.
+    /// </summary>
+    private static void GroupPerVersionBringsCompanions(ConversionOutputMode mode)
+    {
+        using var mod = DancesWithEffects();
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: true, perVersion: true));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        foreach (var dance in new[] { "Sway", "Spin" })
+        foreach (var emote in new[] { "/Box", "/Three", "/Five" })
+            HoldsEffects(SourceOptions(plan, dance)[emote], dance, $"{dance} / {emote}");
+        Assert.Equal(mode == ConversionOutputMode.AddToMod ? new[] { "Dances", "Sound", "Sway", "Spin" } : ["Sound", "Sway", "Spin"],
+            plan.Result.Groups.Select(g => g.Name).ToArray());
+        if (mode == ConversionOutputMode.AddToMod)
+            foreach (var dance in new[] { "Sway", "Spin" }) HoldsEffects(SourceOptions(plan, "Dances")[dance], dance, $"Dances / {dance}");
+        KeepsTheRest(mod, plan);
+    }
+
+    /// <summary>
+    /// An idle into slot groups, an option per race: the Midlander male's loop and start each play a
+    /// sound, the Lalafell's loop another file at the same path. Each race's options hold all of its
+    /// own. The sounds leave with the idle, but for the one another animation of the option plays.
+    /// </summary>
+    private static void SlotGroupsBringCompanions(ConversionOutputMode mode)
+    {
+        const string joy = "chara/human/c0101/animation/a0001/bt_common/emote/joy.pap";
+        const string loopHum = "sound/custom/idle_loop.scd";
+        const string startHum = "sound/custom/idle_start.scd";
+        var lala3 = Loop3.Replace("c0101", "c1101");
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Multi","Name":"Races","Options":[
+              {"Name":"Hyur","Files":{"{{{Loop3}}}":"hyur\\loop.pap","{{{Start3}}}":"hyur\\start.pap","{{{joy}}}":"hyur\\joy.pap",
+                                      "{{{loopHum}}}":"hyur\\loop.scd","{{{startHum}}}":"hyur\\start.scd"}},
+              {"Name":"Lalafell","Files":{"{{{lala3}}}":"lala\\loop.pap","{{{loopHum}}}":"lala\\loop.scd"}}]}]
+            """);
+        mod.File("hyur/loop.pap", BuildPap([("cbem_pose03_1lp", 0)], timeline: name => Timeline(name, sound: loopHum)));
+        mod.File("hyur/start.pap", BuildPap([("cbem_pose03_1st", 0)], timeline: name => Timeline(name, sound: startHum)));
+        mod.File("hyur/joy.pap", BuildPap([("cbem_joy", 0)], timeline: name => Timeline(name, sound: startHum)));
+        mod.File("lala/loop.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1101, timeline: name => Timeline(name, sound: loopHum)));
+        foreach (var (file, i) in new[] { ("hyur/loop", 1), ("hyur/start", 2), ("lala/loop", 3) }) mod.File(file + ".scd", [(byte)i]);
+        var game = Game();
+        game.Files[lala3] = BuildPap([("cbem_pose03_1lp", 0)], model: 1101);
+        game.Files[Loop5.Replace("c0101", "c1101")] = BuildPap([("cbem_pose05_1lp", 0)], model: 1101);
+
+        var plan = Planner(game).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace).ForMode(mode));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        string[] slotGroups = ["Standing idle (Midlander Male)", "Standing idle (Lalafell Male)"];
+        Assert.Equal(mode == ConversionOutputMode.NewMod ? slotGroups : ["Races", .. slotGroups], plan.Result.Groups.Select(g => g.Name).ToArray());
+        foreach (var (slot, option) in SourceOptions(plan, slotGroups[0]).Where(o => o.Key != "-"))
+        {
+            Assert.Equal(@"hyur\loop.scd", option.GetValueOrDefault(loopHum) ?? $"no loop sound in {slot}");
+            Assert.Equal(@"hyur\start.scd", option.GetValueOrDefault(startHum) ?? $"no start sound in {slot}");
+        }
+        foreach (var (slot, option) in SourceOptions(plan, slotGroups[1]).Where(o => o.Key != "-"))
+        {
+            Assert.Equal(@"lala\loop.scd", option.GetValueOrDefault(loopHum) ?? $"no loop sound in {slot}");
+            Assert.True(!option.ContainsKey(startHum), "the Lalafell's idle has no start");
+        }
+        if (mode != ConversionOutputMode.NewMod)
+        {
+            var races = SourceOptions(plan, "Races");
+            Assert.Equal(new[] { joy, startHum }, races["Hyur"].Keys.Order().ToArray());
+            Assert.Equal(0, races["Lalafell"].Count);
+        }
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// "Sound" silences the dances' own hum with a file that wins over theirs. The new groups outrank
+    /// it, so their options leave the hum to it, which is said, and each dance's hum stays in its
+    /// option for "Sound" to silence.
+    /// </summary>
+    private static void CompanionsLeaveASwitchAlone(ConversionOutputMode mode)
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        foreach (var (everyVersion, perVersion) in new[] { (true, false), (false, false), (true, true) })
+        {
+            using var mod = new TempDir();
+            string Option(string name) => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{name}}}\\box.pap","{{{hum}}}":"{{{name}}}\\hum.scd"}}""";
+            Definition(mod, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway")},{Option("Spin")}]}}," +
+                                  $"{{\"Type\":\"Single\",\"Name\":\"Sound\",\"Options\":[{{\"Name\":\"On\"}},{{\"Name\":\"Off\",\"Files\":{{\"{hum}\":\"silent.scd\"}}}}]}}]");
+            foreach (var (name, i) in new[] { ("Sway", 1), ("Spin", 2) })
+            {
+                mod.File($"{name}/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i, timeline: motion => Timeline(motion, sound: hum)));
+                mod.File($"{name}/hum.scd", [(byte)i]);
+            }
+            mod.File("silent.scd", [0]);
+
+            var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion, perVersion, everyVersion ? null : new ContainerAddress(0, 1)));
+            var layout = $"every version {everyVersion}, per version {perVersion}";
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Equal("silent.scd", SourceOptions(plan, "Sound")["Off"][hum]);
+            var top = ModGroupBuilder.TopPriority(plan.Result);
+            foreach (var group in plan.Result.Groups.Where(g => Json.GetInt(g.Node["Priority"], 0) == top))
+                Assert.True(SlotOptions(group).Values.All(o => !o.ContainsKey(hum)), $"{layout}: '{group.Name}' would keep \"Sound\" from silencing it");
+            var held = plan.Result.Groups.Single(g => g.Containers.Any(c => Json.GetString(c.Node["Name"]) == "Spin") && Json.GetInt(g.Node["Priority"], 0) < top);
+            Assert.Equal(@"spin\hum.scd", SourceOptions(plan, held.Name)["Spin"][hum]);
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "companion_switched" && d.Message.Contains("'Sound / Off'")), $"{layout}: the plan says so");
+            WritesWhole(mod, plan);
+        }
+    }
+
+    /// <summary>
+    /// "Waltz", another dance of the mod, has a song of its own at the path the converted ones use.
+    /// It chooses what it plays itself, not what they do, so each new option gets its dance's song.
+    /// </summary>
+    private static void ADanceBesideIsNoSwitch(ConversionOutputMode mode)
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        const string joy = "chara/human/c0101/animation/a0001/bt_common/emote/joy.pap";
+        foreach (var (everyVersion, perVersion) in new[] { (true, false), (false, false), (true, true) })
+        {
+            using var mod = new TempDir();
+            string Option(string name) => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{name}}}\\box.pap","{{{hum}}}":"{{{name}}}\\hum.scd"}}""";
+            Definition(mod, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway")},{Option("Spin")}]}}," +
+                                  $"{{\"Type\":\"Single\",\"Name\":\"Waltz\",\"Options\":[{{\"Name\":\"-\"}},{{\"Name\":\"On\",\"Files\":{{\"{joy}\":\"joy.pap\",\"{hum}\":\"waltz.scd\"}}}}]}}]");
+            foreach (var (name, i) in new[] { ("Sway", 1), ("Spin", 2) })
+            {
+                mod.File($"{name}/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i, timeline: motion => Timeline(motion, sound: hum)));
+                mod.File($"{name}/hum.scd", [(byte)i]);
+            }
+            mod.File("joy.pap", BuildPap([("cbem_joy", 0)], timeline: motion => Timeline(motion, sound: hum)));
+            mod.File("waltz.scd", [3]);
+
+            var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion, perVersion, everyVersion ? null : new ContainerAddress(0, 1)));
+            var layout = $"every version {everyVersion}, per version {perVersion}";
+            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.True(plan.Diagnostics.All(d => d.Code != "companion_switched"), $"{layout}: nothing switches the song");
+            var top = ModGroupBuilder.TopPriority(plan.Result);
+            var made = plan.Result.Groups.Where(g => g.Name is not ("Dances" or "Waltz") && Json.GetInt(g.Node["Priority"], 0) == top).ToList();
+            Assert.True(made.Count > 0, $"{layout}: no new group");
+            foreach (var group in made)
+            foreach (var (name, option) in SourceOptions(plan, group.Name).Where(o => o.Key != "-"))
+            {
+                var dance = name is "Sway" or "Spin" ? name : group.Name is "Sway" or "Spin" ? group.Name : "Spin";
+                Assert.Equal($@"{dance.ToLowerInvariant()}\hum.scd", option.GetValueOrDefault(hum) ?? $"{layout}: no song in {group.Name} / {name}");
+            }
+            if (mode != ConversionOutputMode.NewMod) Assert.Equal("waltz.scd", SourceOptions(plan, "Waltz")["On"][hum]);
+            WritesWhole(mod, plan);
+        }
+    }
+
+    /// <summary>
+    /// An idle moves into slot groups and takes the sound it plays along. Another animation of the mod plays that sound too,
+    /// and has no file for it: in Default, in another group or in an option that can be on beside it, it keeps the sound where
+    /// it is; not in an option of the same single-select group, which never had it.
+    /// </summary>
+    private static void SoundsStayForWhatElsePlaysThem()
+    {
+        const string joy = "chara/human/c0101/animation/a0001/bt_common/emote/joy.pap";
+        const string hum = "sound/custom/idle_loop.scd";
+        var joyFiles = $$$"""{"Files":{"{{{joy}}}":"joy.pap"}}""";
+        var joyOption = $$$"""{"Name":"Joy","Files":{"{{{joy}}}":"joy.pap"}}""";
+        var idle = $$$"""{"Name":"Idle","Files":{"{{{Loop3}}}":"loop.pap","{{{hum}}}":"hum.scd"}}""";
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        foreach (var (where, defaults, groups, stays) in new[]
+                 {
+                     ("Default", joyFiles, $$"""[{"Type":"Single","Name":"Idles","Options":[{{idle}}]}]""", true),
+                     ("another group", "{}", $$"""[{"Type":"Single","Name":"Idles","Options":[{{idle}}]},{"Type":"Multi","Name":"More","Options":[{{joyOption}}]}]""", true),
+                     ("an option beside it", "{}", $$"""[{"Type":"Multi","Name":"Idles","Options":[{{idle}},{{joyOption}}]}]""", true),
+                     ("the other choice", "{}", $$"""[{"Type":"Single","Name":"Idles","Options":[{{idle}},{{joyOption}}]}]""", false),
+                 })
+        {
+            using var mod = new TempDir();
+            Definition(mod, defaults, groups);
+            mod.File("loop.pap", BuildPap([("cbem_pose03_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+            mod.File("joy.pap", BuildPap([("cbem_joy", 0)], timeline: name => Timeline(name, sound: hum)));
+            mod.File("hum.scd", [1]);
+            var plan = Planner(Game()).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace).ForMode(mode));
+            Assert.True(!plan.HasBlockers, $"{mode}, {where}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            var made = plan.Result.Groups.Where(g => g.Name.StartsWith("Standing idle", StringComparison.Ordinal)).ToList();
+            Assert.True(made.Count > 0 && made.All(g => SourceOptions(plan, g.Name).Where(o => o.Key != "-").All(o => o.Value.ContainsKey(hum))),
+                $"{mode}, {where}: the idle's options play it");
+            Assert.True(SourceOptions(plan, "Idles")["Idle"].ContainsKey(hum) == stays, $"{mode}, {where}: the sound {(stays ? "stays" : "goes")}");
+            WritesWhole(mod, plan);
+        }
+    }
+
+    /// <summary>
+    /// The Lalafell's idle plays the sound the Midlander's option holds. Each race's idle goes into a group of its own, and
+    /// the Lalafell's has to play it with the Midlander's group off, so it stays in the option.
+    /// </summary>
+    private static void ASoundStaysForTheOtherRace()
+    {
+        const string hum = "sound/custom/idle_loop.scd";
+        var lala3 = Loop3.Replace("c0101", "c1101");
+        var game = Game();
+        game.Files[lala3] = BuildPap([("cbem_pose03_1lp", 0)], model: 1101);
+        game.Files[Loop5.Replace("c0101", "c1101")] = BuildPap([("cbem_pose05_1lp", 0)], model: 1101);
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
+        {
+            using var mod = new TempDir();
+            Definition(mod, "{}", $$$"""
+                [{"Type":"Multi","Name":"Races","Options":[
+                  {"Name":"Hyur","Files":{"{{{Loop3}}}":"hyur.pap","{{{hum}}}":"hum.scd"}},
+                  {"Name":"Lalafell","Files":{"{{{lala3}}}":"lala.pap"}}]}]
+                """);
+            mod.File("hyur.pap", BuildPap([("cbem_pose03_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+            mod.File("lala.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1101, timeline: name => Timeline(name, sound: hum)));
+            mod.File("hum.scd", [1]);
+            var plan = Planner(game).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace).ForMode(mode));
+            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Equal("hum.scd", SourceOptions(plan, "Races")["Hyur"].GetValueOrDefault(hum) ?? $"{mode}: the sound is gone");
+            WritesWhole(mod, plan);
+        }
+    }
+
+    /// <summary>
+    /// "Mute" is an option of the group the dance is in, above it. The new options leave the hum to the two, as they do to a
+    /// group that switches it.
+    /// </summary>
+    private static void AnOptionBesideMutesTheDance(ConversionOutputMode mode)
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Multi","Name":"Options","Options":[
+              {"Name":"Dance","Priority":0,"Files":{"{{{BoxLoop}}}":"box.pap","{{{hum}}}":"hum.scd"}},
+              {"Name":"Mute","Priority":1,"Files":{"{{{hum}}}":"mute.scd"}}]}]
+            """);
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+        mod.File("hum.scd", [1]);
+        mod.File("mute.scd", [2]);
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false, from: new ContainerAddress(0, 0)));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(plan.Diagnostics.Any(d => d.Code == "companion_switched" && d.Message.Contains("'Options / Mute'")), "the plan says so");
+        Assert.True(SourceOptions(plan, "/Box").Values.All(o => !o.ContainsKey(hum)), "the new options would play over \"Mute\"");
+        Assert.Equal("hum.scd", SourceOptions(plan, "Options")["Dance"][hum]);
+        Assert.Equal("mute.scd", SourceOptions(plan, "Options")["Mute"][hum]);
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// Another animation of the option stays in it and plays the option's hum through an effect that Default holds, so the hum
+    /// stays too.
+    /// </summary>
+    private static void ASoundBehindAnEffectStays()
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        const string joy = "chara/human/c0101/animation/a0001/bt_common/emote/joy.pap";
+        using var mod = new TempDir();
+        Definition(mod, $$$"""{"Files":{"{{{Glow}}}":"glow.avfx"}}""", $$$"""
+            [{"Type":"Single","Name":"Dance","Options":[{"Name":"On","Files":{"{{{BoxLoop}}}":"box.pap","{{{joy}}}":"joy.pap","{{{hum}}}":"hum.scd"}}]}]
+            """);
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: Glow)));
+        mod.File("joy.pap", BuildPap([("cbem_joy", 0)], timeline: name => Timeline(name, sound: Glow)));
+        mod.File("glow.avfx", Encoding.ASCII.GetBytes($"{hum}\0"));
+        mod.File("hum.scd", [1]);
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.InPlace, everyVersion: false, from: new ContainerAddress(0, 0)));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal("hum.scd", SourceOptions(plan, "Dance")["On"].GetValueOrDefault(hum) ?? "the hum is gone");
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>Joy plays an effect that its option swaps for one of the game's, and that one plays the hum of the dance beside it.</summary>
+    private static void ASoundBehindASwapStays()
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        const string joy = "chara/human/c0101/animation/a0001/bt_common/emote/joy.pap";
+        const string swapped = "vfx/game/other_glow.avfx";
+        var game = BoxGame();
+        game.Files[swapped] = Encoding.ASCII.GetBytes($"{hum}\0");
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Multi","Name":"Dances","Options":[
+              {"Name":"Box","Files":{"{{{BoxLoop}}}":"box.pap","{{{hum}}}":"hum.scd"}},
+              {"Name":"Joy","Files":{"{{{joy}}}":"joy.pap"},"FileSwaps":{"{{{Glow}}}":"{{{swapped}}}"}}]}]
+            """);
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+        mod.File("joy.pap", BuildPap([("cbem_joy", 0)], timeline: name => Timeline(name, sound: Glow)));
+        mod.File("hum.scd", [1]);
+        var plan = Planner(game).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.InPlace, everyVersion: false, from: new ContainerAddress(0, 0)));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal("hum.scd", SourceOptions(plan, "Dances")["Box"].GetValueOrDefault(hum) ?? "the hum is gone");
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>"Quiet" replaces the hum and an effect that names it too, but no animation: it is a switch, not a second dance to the hum.</summary>
+    private static void AnEffectBesideTheMuteIsNoDance(ConversionOutputMode mode)
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Dance","Options":[{"Name":"On","Files":{"{{{BoxLoop}}}":"box.pap","{{{hum}}}":"hum.scd"}}]},
+             {"Type":"Multi","Name":"Sound","Options":[{"Name":"Quiet","Files":{"{{{hum}}}":"quiet.scd","{{{Glow}}}":"dim.avfx"}}]}]
+            """);
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+        mod.File("dim.avfx", Encoding.ASCII.GetBytes($"{hum}\0"));
+        mod.File("hum.scd", [1]);
+        mod.File("quiet.scd", [2]);
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false, from: new ContainerAddress(0, 0)));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(plan.Diagnostics.Any(d => d.Code == "companion_switched" && d.Message.Contains("'Sound / Quiet'")), "the plan says so");
+        Assert.True(SourceOptions(plan, "/Box").Values.All(o => !o.ContainsKey(hum)), "the new options would play over \"Quiet\"");
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// "Speed" replaces only the dance and plays the hum "Dance" holds, so a new mod keeps "Dance" for
+    /// it, though the option made from "Dance" holds the hum itself.
+    /// </summary>
+    private static void NewModKeepsAGroupStillNeeded()
+    {
+        const string hum = "sound/custom/dance_hum.scd";
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Single","Name":"Dance","Options":[{"Name":"On","Files":{"{{{BoxLoop}}}":"box.pap","{{{hum}}}":"hum.scd"}}]},
+             {"Type":"Single","Name":"Speed","Options":[{"Name":"-"},{"Name":"Fast","Files":{"{{{BoxLoop}}}":"fast.pap"}}]}]
+            """);
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: hum)));
+        mod.File("fast.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24, timeline: name => Timeline(name, sound: hum)));
+        mod.File("hum.scd", [1]);
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.NewMod, everyVersion: true));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(new[] { "Dance", "/Three", "/Five" }, plan.Result.Groups.Select(g => g.Name).ToArray());
+        Assert.Equal("hum.scd", SourceOptions(plan, "/Three")["Dance"].GetValueOrDefault(hum) ?? "no hum");
+        Assert.Equal("hum.scd", SourceOptions(plan, "Dance")["On"][hum]);
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// "Music" plays one dance to two songs: the options hold the same animation, so none of them is
+    /// the version the emote choice was made from, and "Music" goes on choosing the song.
+    /// </summary>
+    private static void CompanionsOfASharedAnimationStay(ConversionOutputMode mode)
+    {
+        const string song = "sound/custom/song.scd";
+        using var mod = new TempDir();
+        string Option(string name) => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"box.pap","{{{song}}}":"{{{name}}}.scd"}}""";
+        Definition(mod, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Music\",\"Options\":[{Option("A")},{Option("B")}]}}]");
+        mod.File("box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], timeline: name => Timeline(name, sound: song)));
+        mod.File("A.scd", [1]);
+        mod.File("B.scd", [2]);
+        var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(SourceOptions(plan, "/Box").Values.All(o => !o.ContainsKey(song)), "the choice would silence \"Music\"");
+        Assert.Equal("a.scd", SourceOptions(plan, "Music")["A"][song]);
+        Assert.Equal("b.scd", SourceOptions(plan, "Music")["B"][song]);
+        WritesWhole(mod, plan);
+    }
+
+    /// <summary>
+    /// A walk mapped at two locations, and in an option: attaching a face to one of them in place must
+    /// not give it to the others, so the selected keys get a copy. With every key of the file selected
+    /// it is edited where it is.
+    /// </summary>
+    private static void ExpressionLeavesASharedFileAlone()
+    {
+        const string plain = "chara/human/c0101/animation/a0001/bt_common/resident/move_a.pap";
+        const string sword = "chara/human/c0101/animation/a0001/bt_swd_sld/resident/move_a.pap";
+        const string axe = "chara/human/c0101/animation/a0001/bt_2ax_emp/resident/move_a.pap";
+        var game = Game();
+        foreach (var path in new[] { plain, sword, axe }) game.Files[path] = BuildPap([("cbnm_move_a", 0)]);
+        game.Files["chara/human/c0101/animation/f0002/nonresident/smile.pap"] = BuildPap([("cfxf_smile", 1)]);
+        AnimationConversionRequest Smile(params string[] paths)
+            => new([.. paths.Select(BodyLocation)], AnimationOperation.Expression, ConversionOutputMode.InPlace, "test")
+            {
+                Expression = new ExpressionDonor("/Smile", Pose: "smile"),
+            };
+        void Mod(TempDir dir, string sharedAs)
+        {
+            Definition(dir, $$$"""{"Files":{"{{{plain}}}":"walk.pap","{{{sword}}}":"{{{sharedAs}}}"}}""",
+                $$$"""[{"Type":"Single","Name":"Axe","Options":[{"Name":"On","Files":{"{{{plain}}}":"walk.pap","{{{axe}}}":"{{{sharedAs}}}"}}]}]""");
+            dir.File("walk.pap", BuildPap([("cbnm_move_a", 0)]));
+        }
+        string At(PenumbraMod result, ContainerAddress address, string path)
+            => GamePath.NormalizeLocal(result.GetContainer(address).FileEntries().Single(e => GamePath.Normalize(e.Key) == path).Local);
+        string[] Faces(TempDir dir, string local) => [.. TmbTimeline.Parse(new PapFile(File.ReadAllBytes(Path.Combine(dir.Path, local))).Timeline(0)).Faces];
+
+        using var mod = new TempDir();
+        Mod(mod, sharedAs: "WALK.pap");
+        var original = File.ReadAllBytes(Path.Combine(mod.Path, "walk.pap"));
+        var plan = Planner(game).Plan(mod.Path, Smile(plain));
+        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
+        Assert.True(original.SequenceEqual(File.ReadAllBytes(Path.Combine(mod.Path, "walk.pap"))), "the file the other keys play stays byte for byte");
+        var result = PenumbraMod.Load(mod.Path);
+        var option = new ContainerAddress(0, 0);
+        Assert.Equal("walk.pap", At(result, ContainerAddress.Default, sword));
+        Assert.Equal("walk.pap", At(result, option, axe));
+        var copy = At(result, ContainerAddress.Default, plain);
+        Assert.True(copy != "walk.pap", "the selected key gets a file of its own");
+        Assert.Equal(copy, At(result, option, plain));
+        Assert.Equal(["cfxf_smile"], Faces(mod, copy));
+
+        using var all = new TempDir();
+        Mod(all, sharedAs: "walk.pap");
+        var whole = Planner(game).Plan(all.Path, Smile(plain, sword, axe));
+        Assert.True(!whole.HasBlockers, string.Join(" ", whole.Diagnostics.Select(d => d.Message)));
+        Assert.Equal("walk.pap", GamePath.NormalizeLocal(whole.Files.Single().Destination));
+        GearConversionExecutor.ApplyInPlace(whole, all.Path);
+        Assert.Equal(["cfxf_smile"], Faces(all, "walk.pap"));
+    }
     /// <summary>
     /// Every version is offered where two options of the mod at least hold the animation, of one
     /// group or several: one option beside Default (a speed choice) stays a plain swap. A group per

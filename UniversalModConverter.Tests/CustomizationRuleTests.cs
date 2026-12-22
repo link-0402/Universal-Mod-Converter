@@ -9,6 +9,10 @@ internal static class CustomizationRuleTests
         ("Shared material roots (hair 101-200, Hrothgar t0001)", SharedRoots),
         ("Midlander hair to another race's same ID keeps the shared material name", MidlanderHairSameId),
         ("Hair material names resolve the way the game resolves them", GameHairMaterialNames),
+        ("A hair material named after another hair keeps loading across material roots", ForeignHairNames),
+        ("A material in another hair's folder stays that hair's", OtherHairsMaterials),
+        ("A file another item loads too is told from the converted item's own", SharedFileUses),
+        ("A path only some options supply is told from one that always loads", OptionalPaths),
         ("Hair physics bones name their skeleton", HairSkeletonsFromBones),
         ("A hair skeleton's files move to another race's folder", HairSkeletonRaceFolder),
         ("Hrothgar tail materials use t0001 and five variant folders", HrothgarMaterialPaths),
@@ -164,6 +168,101 @@ internal static class CustomizationRuleTests
             CustomizationPaths.MaterialPath(Hair(1501, 111), "/mt_c0101h0111_hir_a.mtrl"));
         Assert.Equal("chara/human/c1701/obj/hair/h0201/material/v0001/mt_c0101h0201_hir_a.mtrl",
             CustomizationPaths.MaterialPath(Hair(1701, 201), "/mt_c0101h0201_hir_a.mtrl"));
+    }
+
+    /// <summary>
+    /// Whatever hair a material is named after, the converted model asks for the file's new key. A
+    /// shared root writes its own race over the name, a root of its own takes the name as it is, so
+    /// converting from one to the other the name has to change with it.
+    /// </summary>
+    private static void ForeignHairNames()
+    {
+        static void Converts(CustomizationPathEndpoint source, CustomizationPathEndpoint target, string name, string expected)
+        {
+            var key = CustomizationPaths.Rewrite(CustomizationPaths.MaterialPath(source, name), source, target);
+            var renamed = CustomizationPaths.RewriteOwnedReference(name, source, target);
+            Assert.Equal(key, CustomizationPaths.MaterialPath(target, renamed));
+            Assert.Equal(expected, renamed);
+        }
+
+        // Named after another hair: from a root of its own to a shared one, and back.
+        Converts(Hair(801, 5), Hair(1801, 120), "/mt_c0801h0010_hir_a.mtrl", "/mt_c0201h0010_hir_a.mtrl");
+        Converts(Hair(801, 5), Hair(101, 120), "/mt_c0801h0010_hir_a.mtrl", "/mt_c0101h0010_hir_a.mtrl");
+        Converts(Hair(201, 103), Hair(201, 5), "/mt_c0101h0001_hir_a.mtrl", "/mt_c0201h0001_hir_a.mtrl");
+        // The other gender's shared root writes another race.
+        Converts(Hair(201, 103), Hair(101, 120), "/mt_c0101h0001_hir_a.mtrl", "/mt_c0101h0001_hir_a.mtrl");
+        Converts(Hair(201, 103), Hair(101, 120), "/mt_c0801h0001_hir_a.mtrl", "/mt_c0101h0001_hir_a.mtrl");
+        // Named after another race's own ID, or marked as another race's.
+        Converts(Hair(801, 120), Hair(801, 5), "/mt_c1801h0120_hir_a.mtrl", "/mt_c0801h0005_c0801_hir_a.mtrl");
+        Converts(Hair(801, 120), Hair(1801, 7), "/mt_c0801h0120_c0601_hir_a.mtrl", "/mt_c0201h0120_c0601_hir_a.mtrl");
+        Converts(Hair(801, 5), Hair(801, 7), "/mt_c0801h0005_c0601_hir_a.mtrl", "/mt_c0801h0005_c0601_hir_a.mtrl");
+
+        // Right already, and left alone: both roots take the name as it is, or read it the same way.
+        Converts(Hair(801, 5), Hair(801, 7), "/mt_c0801h0010_hir_a.mtrl", "/mt_c0801h0010_hir_a.mtrl");
+        Converts(Hair(201, 103), Hair(801, 120), "/mt_c0101h0001_hir_a.mtrl", "/mt_c0101h0001_hir_a.mtrl");
+        // The source's own names get the target's, as ever.
+        Converts(Hair(801, 5), Hair(1801, 120), "/mt_c0801h0005_hir_a.mtrl", "/mt_c0201h0120_c1801_hir_a.mtrl");
+        Converts(Hair(801, 120), Hair(801, 5), "/mt_c0201h0120_c0801_hir_a.mtrl", "/mt_c0801h0005_c0801_hir_a.mtrl");
+        // A skin material is not the hair's to name.
+        Assert.Equal("/mt_c0801b0001_a.mtrl", CustomizationPaths.RewriteOwnedReference("/mt_c0801b0001_a.mtrl", Hair(801, 5), Hair(1801, 120)));
+    }
+
+    private static void OtherHairsMaterials()
+    {
+        // Two hairs with one model: hair 6 finds the material under the name of hair 5, in its own folder.
+        const string other = "chara/human/c0801/obj/hair/h0006/material/v0001/mt_c0801h0005_hir_a.mtrl";
+        Assert.Equal(other, CustomizationPaths.Rewrite(other, Hair(801, 5), Hair(801, 7)));
+        Assert.Equal(other, CustomizationPaths.RewriteOwnedReference(other, Hair(801, 5), Hair(1801, 120)));
+        // A local file that names no folder of the game's still follows.
+        Assert.Equal(@"custom\mt_c0801h0007_c0801_hir_a.mtrl",
+            CustomizationPaths.Rewrite(@"custom\mt_c0801h0005_hir_a.mtrl", Hair(801, 5), Hair(801, 7)));
+    }
+
+    private static ModFileUses Uses(string root, string meta, out PenumbraMod mod)
+        => new(mod = PenumbraMod.FromJson(System.Text.Json.Nodes.JsonNode.Parse(meta)!.AsObject()), root);
+
+    private static void SharedFileUses()
+    {
+        var root = Path.GetTempPath();
+        const string one = "chara/human/c1401/obj/tail/t0001/model/c1401t0001_til.mdl";
+        const string two = "chara/human/c1401/obj/tail/t0002/model/c1401t0002_til.mdl";
+        var uses = Uses(root, $$"""
+            {"FileVersion":4,"Name":"Tails","DefaultData":{"Files":{"{{one}}":"tail.mdl","chara/x.mdl":"..\\outside.mdl"} },
+             "Groups":[{"Name":"More","Type":"Multi","Options":[{"Name":"Two","Files":{"{{two}}":"Tail.mdl"} },{"Name":"Own","Files":{"{{one}}":"own.mdl"} }]}]}
+            """, out _);
+        bool Moves(string key) => CustomizationPaths.Moves(key, Tail(1401, 1), Tail(801, 2));
+        var shared = Path.Combine(root, "tail.mdl");
+        // Tail 2, in another option and however the file is written, keeps loading the model.
+        Assert.Equal("Default", uses.Loading(shared, Moves).Single().Label);
+        Assert.Equal("More / Two", uses.Loading(shared, key => !Moves(key)).Single().Label);
+        // The option's own model is only the converted tail's.
+        Assert.Equal(1, uses.Loading(Path.Combine(root, "own.mdl"), Moves).Count);
+        Assert.Equal(0, uses.Loading(Path.Combine(root, "own.mdl"), key => !Moves(key)).Count);
+        Assert.Equal(0, uses.Loading(Path.Combine(root, "nothing.mdl"), _ => true).Count);
+    }
+
+    private static void OptionalPaths()
+    {
+        const string material = "chara/human/c0801/obj/hair/h0005/material/v0001/mt_c0801h0005_hir_a.mtrl";
+        const string swapped = "chara/human/c0801/obj/hair/h0005/material/v0001/mt_c0801h0005_acc_b.mtrl";
+        var uses = Uses(Path.GetTempPath(), $$"""
+            {"FileVersion":4,"Name":"Hair","DefaultData":{"Files":{"chara/always.mtrl":"d.mtrl"} },"Groups":[
+             {"Name":"Colour","Type":"Single","Options":[{"Name":"Vanilla"},
+               {"Name":"Custom","Files":{"{{material}}":"a.mtrl","chara/always.mtrl":"e.mtrl"},"FileSwaps":{"{{swapped}}":"chara/b.mtrl"} }]},
+             {"Name":"Style","Type":"Single","Options":[{"Name":"A","Files":{"chara/any.mtrl":"f.mtrl"} },{"Name":"B","Files":{"chara/any.mtrl":"g.mtrl"} }]}]}
+            """, out var mod);
+        var custom = mod.Groups[0].Containers[1];
+        foreach (var path in new[] { material, swapped, material.ToUpperInvariant() })
+        {
+            // A model in Default needs it with the option off as well; one in the option itself has it.
+            Assert.True(uses.OnlySometimes(path, [mod.Default]), path);
+            Assert.True(uses.OnlySometimes(path, [custom, mod.Groups[1].Containers[0]]), path);
+            Assert.True(!uses.OnlySometimes(path, [custom]), path);
+            Assert.True(!uses.InEveryChoice(path), path);
+        }
+        Assert.True(!uses.OnlySometimes("chara/always.mtrl", mod.Containers), "Default always supplies it");
+        Assert.True(!uses.OnlySometimes("chara/none.mtrl", mod.Containers), "nothing supplies it");
+        Assert.True(uses.InEveryChoice("chara/any.mtrl"), "one of the options is always chosen");
     }
 
     private static void HairSkeletonsFromBones()

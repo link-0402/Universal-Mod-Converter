@@ -24,6 +24,13 @@ internal static partial class GearConversionTests
         ("The converted item's own option: group reuse, metadata, nothing new", OwnOptionRules),
         ("The converted item's own option keeps what the mod's options choose", OwnOptionKeepsWhatTheOptionsChoose),
         ("The converted item's own option leaves the IMC entries its IMC group decides", OwnOptionLeavesImcEntriesToTheirGroup),
+        ("The converted item's own option switches its IMC group and its look", OwnOptionSwitchesItsImcGroup),
+        ("The converted item's own option takes the metadata of the option its model was in", OwnOptionTakesTheModelsMetadata),
+        ("The converted item's IMC groups keep their order under the mod's options", OwnOptionKeepsTheOrderOfTheLook),
+        ("A converted model that stays keeps its materials and metadata", OwnOptionLeavesAStayingModelItsParts),
+        ("A converted model that moves has its material although another stays", OwnOptionHoldsWhatItsModelLoads),
+        ("The converted item's IMC groups still tell the options of its model apart", OwnOptionKeepsTheStylesApart),
+        ("A new mod keeps what a swapped game file loads, not the mod's file there", KeepsWhatASwapLoads),
         ("Two conversions merge into one mod", MergeTwoConversions),
         ("A run answers for every file it read and lets go of what it wrote", MergedPlanInputsAndContents),
         ("A conversion that overlaps another is rejected and rolled back", MergeRejectsOverlap),
@@ -43,6 +50,7 @@ internal static partial class GearConversionTests
         ("Customization detection skips roots that only hold borrowed textures", CustomizationBorrowedTextures),
         ("Customization detection skips a shared material root a model loads", CustomizationSharedMaterialRoot),
         ("A new mod of only a converted hair keeps its redirects, metadata and files", CustomizationKeepOnly),
+        ("A model keeps its own material, not another item's of the same name", KeepsTheModelsOwnMaterial),
         ("Gear detection skips a set only another item's model loads", GearBorrowedItems),
         ("Malformed paths and files are refused with an InvalidDataException", MalformedInputIsRefused),
         ("A binary path rewrite changes whole strings, whatever their casing", BinaryRewriteWholeStrings),
@@ -54,6 +62,10 @@ internal static partial class GearConversionTests
         ("A longer material name checks the LOD's edge geometry, not its polygon count", EdgeGeometryGuard),
         ("An option's own material folder comes along for the target", OptionMaterialFolders),
         ("A model only an option ships is checked in that option's material folder", OptionModelUsesOptionFolder),
+        ("A model file two options share is checked in the folder each of them gives it", SharedModelNeedsEveryOptionsFolder),
+        ("An IMC group that only sets attributes takes the source's look to the target", ImcGroupTakesTheSourceLook),
+        ("What an IMC group shows instead of Default's IMC entry comes along", ImcGroupLookBesideDefaultEntry),
+        ("Verification reads the material folders IMC groups give the target", VerifyReadsImcGroups),
         ("Verification follows a swap to the mod's own file", VerifyFollowsSwaps),
         ("VFX options of an item that only an option gives a VFX come along, renamed for an accessory", OptionVfxComesAlong),
         ("Extra skeletons and decals the item's metadata loads come along into a new mod", MetadataLoadedFilesComeAlong),
@@ -195,6 +207,185 @@ internal static partial class GearConversionTests
             var keys = plan.Result.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.Normalize(e.Key)).ToHashSet();
             Assert.True(keys.Contains("chara/equipment/e0300/material/v0003/mt_c0201e0300_top_sho_a.mtrl"),
                 $"the option's folder is there for the target: {string.Join(", ", keys)}");
+        }
+    }
+
+    /// <summary>
+    /// Two options ship the very same model file, and only one also switches the material folder.
+    /// With the other one chosen the item uses its default folder, whose game material the target
+    /// needs, whichever option comes first.
+    /// </summary>
+    private static void SharedModelNeedsEveryOptionsFolder()
+    {
+        const string root = "chara/equipment/e0100";
+        const string red = $$$"""
+            {"Name":"Red","Files":{"{{{root}}}/model/c0201e0100_top.mdl":"top.mdl","{{{root}}}/material/v0003/mt_c0201e0100_top_a.mtrl":"red.mtrl"},
+             "Manipulations":[{"Type":"Imc","Manipulation":{
+               "Entry":{"MaterialId":3,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0},
+               "PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"}}]}
+            """;
+        const string original = $$$"""{"Name":"Original colour","Files":{"{{{root}}}/model/c0201e0100_top.mdl":"top.mdl"}}""";
+        foreach (var options in new[] { $"{red},{original}", $"{original},{red}" })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Colours","Groups":[{"Name":"Colour","Type":"Single","Options":[{{{options}}}]}]}
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            mod.File("red.mtrl", Mtrl("chara/common/texture/white.tex"));
+            var game = StandardGame();
+            game.Files[$"{root}/material/v0001/mt_c0201e0100_top_a.mtrl"] = Mtrl("chara/common/texture/white.tex");
+            game.Files["chara/common/texture/white.tex"] = [1];
+
+            var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
+                ConversionOutputMode.NewMod);
+            var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+            Assert.True(keys.Contains("chara/equipment/e0300/material/v0001/mt_c0201e0300_top_a.mtrl"),
+                $"the original colour's material is copied from the game: {string.Join(", ", keys)}");
+            using var output = new TempDir(create: false);
+            GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Colours");
+            var issues = GearConversionVerifier.Verify(output.Path, request.Target, request.Source, game);
+            Assert.True(issues.Count == 0, string.Join("; ", issues.Select(i => i.Message)));
+        }
+    }
+
+    /// <summary>
+    /// With OnlyAttributes, Penumbra gives an item the game's own IMC entry and replaces only the
+    /// mask. Pointed at the target like that, the group would give each of its variants the folder,
+    /// decal and effect of the target, where nothing of the converted item is. It carries the
+    /// source's instead, but for the target's sound, with its own mask, which the options are applied to.
+    /// </summary>
+    private static void ImcGroupTakesTheSourceLook()
+    {
+        const string root = "chara/equipment/e0100";
+        foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Toggles","DefaultData":{"Files":{
+                  "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+                  "{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"top.mtrl"} },
+                 "Groups":[{{{PartToggles(100, 5)}}}]}
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+            // The source's folder 0 counts as 1; the target's two variants use folders 2 and 3.
+            var game = StandardGame();
+            game.Files[$"{root}/e0100.imc"] = Imc(1, 5, (_, _) => new ImcEntry(0, 4, 0x3FF, 0, 2, 0));
+            game.Files["chara/common/texture/white.tex"] = [1];
+
+            var source = PenumbraMod.Serialize(PenumbraMod.Load(mod.Path).Groups.Single().Node);
+            var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), mode);
+            var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
+            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+
+            var group = plan.Result.Groups.Single(g => Json.GetInt(g.Node["Identifier"]?["PrimaryId"], 0) == 300).Node;
+            Assert.True(!(Json.TryGetBool(group["OnlyAttributes"], out var only) && only), $"{mode}: the group sets the whole entry");
+            Assert.Equal(new ImcEntry(1, 4, 63, 7, 2, 0), ImcEntry.FromJson(group["DefaultEntry"])!.Value);
+            Assert.True(Json.TryGetBool(group["AllVariants"], out var all) && all, $"{mode}: it covers both of the target's variants");
+            Assert.Equal(1, Json.GetInt(group["Options"]![0]!["AttributeMask"], 0));
+            if (mode == ConversionOutputMode.AddToMod)
+                Assert.Equal(source, PenumbraMod.Serialize(plan.Result.Groups[0].Node));
+
+            using var output = new TempDir(create: false);
+            if (mode.IsNewMod()) GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Toggles");
+            else GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+            var issues = GearConversionVerifier.Verify(mode.IsNewMod() ? output.Path : mod.Path, request.Target, null, game);
+            Assert.True(issues.Count == 0, $"{mode}: " + string.Join("; ", issues.Select(i => i.Message)));
+        }
+    }
+
+    /// <summary>
+    /// A group wins over Default's IMC entry, so with OnlyAttributes the source shows the game's
+    /// folder and effect whatever Default says. That is what the target's group gets, and the game's
+    /// files for it come along; Default's own entry is still converted beside it.
+    /// </summary>
+    private static void ImcGroupLookBesideDefaultEntry()
+    {
+        const string root = "chara/equipment/e0100";
+        using var mod = new TempDir();
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Toggles","DefaultData":{"Files":{
+              "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+              "{{{root}}}/material/v0002/mt_c0201e0100_top_a.mtrl":"top.mtrl"},
+              "Manipulations":[{"Type":"Imc","Manipulation":{
+               "Entry":{"MaterialId":2,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":7,"SoundId":0},
+               "PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"}}]},
+             "Groups":[{{{PartToggles(100, 5)}}}]}
+            """);
+        mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+        mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+        var game = StandardGame();
+        game.Files[$"{root}/e0100.imc"] = Imc(1, 5, (_, _) => new ImcEntry(1, 0, 0x3FF, 0, 2, 0));
+        game.Files[$"{root}/material/v0001/mt_c0201e0100_top_a.mtrl"] = Mtrl("chara/common/texture/white.tex");
+        game.Files[$"{root}/vfx/eff/ve0002.avfx"] = Encoding.ASCII.GetBytes("glow");
+        game.Files["chara/common/texture/white.tex"] = [1];
+
+        var plan = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
+            new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.InPlace));
+        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+        foreach (var path in new[] { "material/v0001/mt_c0201e0300_top_a.mtrl", "material/v0002/mt_c0201e0300_top_a.mtrl", "vfx/eff/ve0002.avfx" })
+            Assert.True(keys.Contains("chara/equipment/e0300/" + path), $"{path} is there for the target: {string.Join(", ", keys)}");
+        Assert.Equal(new ImcEntry(1, 0, 63, 7, 2, 0), ImcEntry.FromJson(plan.Result.Groups.Single().Node["DefaultEntry"])!.Value);
+        Assert.Equal(new[] { 2, 2 }, plan.Result.Default.Manipulations!.OfType<JsonObject>().Where(m => Json.StringEquals(m["Type"], "Imc"))
+            .Select(m => Json.GetInt(m["Manipulation"]!["Entry"]!["MaterialId"], 0)).ToArray());
+    }
+
+    /// <summary>
+    /// Verification takes the target's material folder from where Penumbra does: an IMC group's
+    /// before Default's, and an option's or another group's by priority, then position. A group
+    /// that can be switched off leaves what it covers in use too.
+    /// </summary>
+    private static void VerifyReadsImcGroups()
+    {
+        const string root = "chara/equipment/e0300";
+        static string Imc(int variant, int folder) => $$$"""
+            {"Type":"Imc","Manipulation":{"Entry":{"MaterialId":{{{folder}}},"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0},
+             "PrimaryId":300,"SecondaryId":0,"Variant":{{{variant}}},"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"}}
+            """;
+        const string model = $"\"{root}/model/c0201e0300_top.mdl\":\"top.mdl\"";
+        const string off = """{"Name":"Off","IsDisableSubMod":true}""";
+        string Option(string priority) => $$$"""
+            {"Type":"Multi","Name":"Top"{{{priority}}},"Options":[{"Name":"On","Files":{{{{model}}}},"Manipulations":[{{{Imc(1, 1)}}},{{{Imc(2, 1)}}}]}]}
+            """;
+        // Default converts both variants to folder 1, the only one with a material; the game has 2 and 3.
+        var whole = PartToggles(300, 5, onlyAttributes: false);
+        foreach (var (name, inDefault, groups, missing) in new[]
+                 {
+                     ("no group", true, "", Array.Empty<int>()),
+                     ("attributes only", true, PartToggles(300, 1), [2, 3]),
+                     ("a whole entry", true, whole, [5]),
+                     ("a whole entry in the right folder", true, PartToggles(300, 1, onlyAttributes: false), []),
+                     ("another item's group", true, PartToggles(301, 5, onlyAttributes: false), []),
+                     ("a group before the option", false, $"{whole},{Option("")}", []),
+                     ("a group after the option", false, $"{Option("")},{whole}", [5]),
+                     ("a group after an option of higher priority", false, $"{Option(",\"Priority\":1")},{whole}", []),
+                 })
+        {
+            Assert.Equal(missing, Missing(inDefault, groups, 1));
+        }
+        // Switched off, the group leaves Default's folder in use.
+        Assert.Equal(new[] { 1 }, Missing(true, PartToggles(300, 5, onlyAttributes: false, extraOption: off), 5));
+        Assert.Equal(Array.Empty<int>(), Missing(true, whole, 5));
+
+        int[] Missing(bool inDefault, string groups, int shipped)
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Converted","DefaultData":{"Files":{{{{(inDefault ? model + "," : "")}}}
+                  "{{{root}}}/material/v{{{shipped:D4}}}/mt_c0201e0300_top_a.mtrl":"top.mtrl"},
+                  "Manipulations":[{{{Imc(1, 1)}}},{{{Imc(2, 1)}}}]},
+                 "Groups":[{{{groups}}}]}
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0300_top_a.mtrl"));
+            mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+            var game = StandardGame();
+            game.Files["chara/common/texture/white.tex"] = [1];
+            var issues = GearConversionVerifier.Verify(mod.Path, new GearItem(GearSlot.Body, 300, 1), null, game);
+            return Enumerable.Range(1, 9).Where(f => issues.Any(i => i.IsError && i.Message.Contains($"/v{f:D4}/"))).ToArray();
         }
     }
 
@@ -465,6 +656,28 @@ internal static partial class GearConversionTests
         // Face 1 only supplies a texture face 2's material loads; face 3's texture is its own retexture.
         Assert.Equal("Face c0801 #2, Face c0801 #3",
             string.Join(", ", roots.Select(r => $"{r.Kind} c{r.GenderRace:D4} #{r.ModelId}")));
+    }
+
+    /// <summary>
+    /// A model names its material without a folder. The redirect that is kept already is its own; another hair's of the same
+    /// name is left out. With none of its own kept, any redirect with that name may be the one it loads.
+    /// </summary>
+    private static void KeepsTheModelsOwnMaterial()
+    {
+        const string model = "chara/human/c0201/obj/hair/h0005/model/c0201h0005_hir.mdl";
+        const string own = "chara/human/c0201/obj/hair/h0005/material/v0001/mt_c0201h0001_hir_a.mtrl";
+        const string other = "chara/human/c0201/obj/hair/h0103/material/v0001/mt_c0201h0001_hir_a.mtrl";
+        foreach (var withOwn in new[] { true, false })
+        {
+            using var directory = new TempDir();
+            directory.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Hair","DefaultData":{"Files":{"{{{model}}}":"hair.mdl","{{{own}}}":"a.mtrl","{{{other}}}":"a.mtrl"} } }
+                """);
+            directory.File("hair.mdl", TestAssets.CreateMdl(material: "/mt_c0201h0001_hir_a.mtrl"));
+            directory.File("a.mtrl", [1]);
+            CustomizationOutput.KeepOnly(directory.Path, withOwn ? [model, own] : [model], new CustomizationPathEndpoint(AssetKind.Hair, 201, 5));
+            Assert.Equal(withOwn ? new[] { own, model } : [own, model, other], PenumbraMod.Load(directory.Path).Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order(StringComparer.Ordinal).ToArray());
+        }
     }
 
     /// <summary>
@@ -2317,9 +2530,8 @@ internal static partial class GearConversionTests
     /// <summary>
     /// Penumbra applies a mod's groups by descending priority and Default last, and the first entry
     /// for an identity wins. The converted item's copy of the mod's IMC group decides its IMC
-    /// entries, so the ones Default gives the target stay there, below the group, instead of moving
-    /// into the converted item's option at the top, where they would win over the group's toggles.
-    /// Its other metadata still goes into the option.
+    /// entries, so the ones that move from Default into the converted item's option must end up below
+    /// the copy, or they would win over its toggles.
     /// </summary>
     private static void OwnOptionLeavesImcEntriesToTheirGroup()
     {
@@ -2354,8 +2566,289 @@ internal static partial class GearConversionTests
             .Where(m => Json.GetInt(m["Manipulation"]?["SetId"] ?? m["Manipulation"]?["PrimaryId"], 0) == 300)
             .Select(m => Json.GetString(m["Type"])!).Order(StringComparer.Ordinal).ToArray();
         var option = result.Groups.Single(g => g.Name == ConvertedOption.GroupName).Containers.Single();
-        Assert.True(Types(option).Contains("Eqp") && !Types(option).Contains("Imc"), string.Join(", ", Types(option)));
-        Assert.True(Types(result.Default).Contains("Imc"), $"the IMC entries stay in Default: {string.Join(", ", Types(result.Default))}");
+        Assert.True(Types(option).Contains("Eqp"), string.Join(", ", Types(option)));
+        Assert.Equal(63, (int)Look(result, 300, _ => true)!.Value.AttributeMask); // the group's own, not the option's
+        Assert.True(Types(result.Default).Length == 0, $"Default keeps nothing for the target: {string.Join(", ", Types(result.Default))}");
+    }
+
+    /// <summary>
+    /// The item's IMC group in each form (always on, with an option that disables it, with a condition of its own, over an
+    /// entry of Default's), added to the mod with an option for the converted item. With the option on, the target looks as the
+    /// original does under the same choices; with it off, the mod sets nothing for the target. Above and below another group.
+    /// </summary>
+    private static void OwnOptionSwitchesItsImcGroup()
+    {
+        const string root = "chara/equipment/e0100";
+        const string disable = """{"Id":"33333333-3333-3333-3333-333333333333","Name":"Game's look","IsDisableSubMod":true}""";
+        const string other = "44444444-4444-4444-4444-444444444444";
+        foreach (var priority in new[] { 0, 7 })
+        foreach (var disables in new[] { false, true })
+        foreach (var conditional in new[] { false, true })
+        foreach (var attributesOnly in new[] { false, true })
+        {
+            using var mod = new TempDir();
+            var parts = (JsonObject)JsonNode.Parse(PartToggles(100, 5, attributesOnly, disables ? disable : null))!;
+            parts["Priority"] = priority;
+            if (conditional) parts["Condition"] = JsonNode.Parse($$"""{"Type":"Setting","Setting":"{{other}}"}""");
+            mod.Json("meta.json", $$$"""
+                {"FileVersion":4,"Name":"Toggles",
+                 "DefaultData":{
+                  "Files":{"{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+                           "{{{root}}}/material/v0005/mt_c0201e0100_top_a.mtrl":"top.mtrl",
+                           "{{{root}}}/material/v0001/mt_c0201e0100_top_a.mtrl":"top.mtrl"},
+                  "Manipulations":[{"Type":"Imc","Manipulation":{"PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment",
+                    "EquipSlot":"Body","BodySlot":"Unknown","Entry":{"MaterialId":5,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,
+                    "AttributeMask":1023,"SoundId":0} } }]},
+                 "Groups":[{{{parts.ToJsonString()}}},
+                   {"Type":"Single","Name":"Mode","Priority":3,"Options":[{"Id":"{{{other}}}","Name":"Toggles"},{"Name":"Plain"}]}]}
+                """);
+            mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+            mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+
+            var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
+                ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") };
+            var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, request);
+            var form = $"priority {priority}, disables {disables}, conditional {conditional}, attributes only {attributesOnly}";
+            Assert.True(!plan.HasBlockers && plan.ConvertedPlacement != null, form + ": " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+
+            foreach (var off in disables ? new[] { false, true } : [false])
+            foreach (var plain in conditional ? new[] { false, true } : [false])
+            {
+                bool IsOn(string option, bool converted) => option switch
+                {
+                    "Target body" => converted,
+                    "Game's look" => off,
+                    "Toggles" => !plain,
+                    "Plain" => plain,
+                    _ => true,
+                };
+                var where = $"{form}; group disabled {off}, mode plain {plain}";
+                var source = Look(plan.Result, 100, o => IsOn(o, true))!.Value;
+                var target = Look(plan.Result, 300, o => IsOn(o, true)) ?? throw new InvalidOperationException($"{where}: the target has no look");
+                // The original's entry in the game, where the group leaves it in use, comes with the game's own mask.
+                Assert.Equal(source.AttributeMask, target.AttributeMask);
+                if (!attributesOnly || off || plain) Assert.Equal((int)source.MaterialId, (int)target.MaterialId);
+                Assert.True(Look(plan.Result, 300, o => IsOn(o, false)) == null, $"{where}: the target changes with the option off");
+            }
+        }
+    }
+
+    /// <summary>A body 100 mod with its materials, its model at <paramref name="model"/> and the groups given.</summary>
+    private static TempDir LookMod(string defaults, string groups, params string[] models)
+    {
+        const string root = "chara/equipment/e0100";
+        var mod = new TempDir();
+        var materials = string.Join(",", new[] { 1, 5, 6 }.SelectMany(folder => new[] { 'a', 'b' }
+            .Select(letter => $"\"{root}/material/v{folder:D4}/mt_c0201e0100_top_{letter}.mtrl\":\"top.mtrl\"")));
+        mod.Json("meta.json", $$"""
+            {"FileVersion":4,"Name":"Look","DefaultData":{"Files":{ {{(defaults.Length > 0 ? defaults + "," : "")}}{{materials}} } },"Groups":[{{groups}}]}
+            """);
+        foreach (var (model, i) in models.Select((m, i) => (m, i)))
+            mod.File(model, TestAssets.CreateMdl(material: i % 2 == 0 ? "/mt_c0201e0100_top_a.mtrl" : "/mt_c0201e0100_top_b.mtrl"));
+        mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+        return mod;
+    }
+
+    private static string BodyImc(int folder) => $$"""
+        {"Type":"Imc","Manipulation":{"PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown",
+         "Entry":{"MaterialId":{{folder}},"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":0} } }
+        """;
+
+    private static GearConversionPlan AddBodyOption(TempDir mod, FakeGame? game = null)
+    {
+        var plan = new GearConversionPlanner(game ?? StandardGame()).Plan(mod.Path, new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1),
+            new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") });
+        Assert.True(!plan.HasBlockers && plan.ConvertedPlacement != null, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        return plan;
+    }
+
+    /// <summary>
+    /// The model is an option's, with an IMC entry beside it, and the item's part toggles work only while that option is on.
+    /// The converted item's option takes all of it over: with it off nothing is left for the target, and with only it on the
+    /// toggles work. An EQDP entry another option holds, written in another order, is the same entry.
+    /// </summary>
+    private static void OwnOptionTakesTheModelsMetadata()
+    {
+        const string top = "55555555-5555-5555-5555-555555555555";
+        var parts = (JsonObject)JsonNode.Parse(PartToggles(100, 5, onlyAttributes: false))!;
+        parts["Priority"] = 2;
+        parts["Condition"] = JsonNode.Parse($$"""{"Type":"Setting","Setting":"{{top}}"}""");
+        using var mod = LookMod("", $$$"""
+            {"Type":"Single","Name":"Main","Options":[{"Name":"Main","Manipulations":[
+              {"Type":"Eqdp","Manipulation":{"Slot":"Body","SetId":100,"Race":"Midlander","Gender":"Female","Entry":12} }]}]},
+            {"Type":"Multi","Name":"Install","Options":[{"Id":"{{{top}}}","Name":"Top",
+              "Files":{"chara/equipment/e0100/model/c0201e0100_top.mdl":"top.mdl"},"Manipulations":[{{{BodyImc(1)}}}]}]},
+            {{{parts.ToJsonString()}}}
+            """, "top.mdl");
+        var result = AddBodyOption(mod).Result;
+        Assert.True(Look(result, 300, name => name != "Target body") == null, "with the converted option off nothing sets the target's look");
+        var look = Look(result, 300, name => name is "Target body" or "Bow")!.Value;
+        Assert.True(look is { MaterialId: 5, AttributeMask: 63 }, $"with the original's option off the converted one's toggles work: {look}");
+        foreach (var container in result.Containers.Where(c => !c.Label.EndsWith("Target body", StringComparison.Ordinal)))
+            Assert.True((container.Manipulations?.OfType<JsonObject>() ?? []).All(m => !GearManipulations.IsEqdpFor(m, new GearItem(GearSlot.Body, 300, 1), null)),
+                $"{container.Label} says the target has a model with the option off");
+    }
+
+    /// <summary>
+    /// What decides the original's look decides the converted one's: a colour option above the IMC group, an entry beside the
+    /// model in a group above it, and the later of two IMC groups.
+    /// </summary>
+    private static void OwnOptionKeepsTheOrderOfTheLook()
+    {
+        const string model = "\"chara/equipment/e0100/model/c0201e0100_top.mdl\":\"top.mdl\"";
+        var parts = PartToggles(100, 1, onlyAttributes: false);
+        var later = (JsonObject)JsonNode.Parse(PartToggles(100, 6, onlyAttributes: false))!;
+        later["Name"] = "Later";
+        later["DefaultEntry"]!["AttributeMask"] = 7;
+        foreach (var (form, defaults, groups) in new[]
+                 {
+                     ("a colour above", model, $$"""{{parts}},{"Type":"Single","Name":"Colour","Priority":1,"Options":[{"Name":"None"},{"Name":"Red","Manipulations":[{{BodyImc(5)}}]},{"Name":"Blue","Manipulations":[{{BodyImc(6)}}]}]}"""),
+                     ("beside the model, above", "", $$"""{{parts}},{"Type":"Multi","Name":"Install","Priority":1,"Options":[{"Name":"Top","Files":{ {{model}} },"Manipulations":[{{BodyImc(5)}}]}]}"""),
+                     ("two IMC groups", model, $"{parts},{later.ToJsonString()}"),
+                 })
+        {
+            using var mod = LookMod(defaults, groups, "top.mdl");
+            var result = AddBodyOption(mod).Result;
+            foreach (var colour in new[] { "None", "Red", "Blue" })
+            {
+                bool IsOn(string name) => name == colour || name is not ("None" or "Red" or "Blue");
+                var (source, target) = (Look(result, 100, IsOn)!.Value, Look(result, 300, IsOn)!.Value);
+                Assert.True(source.MaterialId == target.MaterialId && source.AttributeMask == target.AttributeMask,
+                    $"{form}, {colour}: the original shows {source}, the converted item {target}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The female model is another one per option, so it stays in them; the male one moves into the converted item's option.
+    /// The materials and the IMC group both use stay on for the one that stays.
+    /// </summary>
+    private static void OwnOptionLeavesAStayingModelItsParts()
+    {
+        const string female = "chara/equipment/e0100/model/c0201e0100_top.mdl";
+        using var mod = LookMod("\"chara/equipment/e0100/model/c0101e0100_top.mdl\":\"male.mdl\"",
+            $$$"""{"Type":"Single","Name":"Cut","Options":[{"Name":"Long","Files":{"{{{female}}}":"long.mdl"} },{"Name":"Short","Files":{"{{{female}}}":"short.mdl"} }]},""" +
+            PartToggles(100, 5, onlyAttributes: false), "long.mdl", "short.mdl", "male.mdl");
+        // The game gives both Highlanders a model of the target's; the conversion makes them borrow the Midlanders'.
+        var game = StandardGame();
+        foreach (var race in new[] { "c0301", "c0401" }) game.Files[$"chara/xls/charadb/equipmentdeformerparameter/{race}.eqdp"] = Eqdp((300, 0b1100));
+        var result = AddBodyOption(mod, game).Result;
+        var option = result.Containers.Single(c => c.Label.EndsWith("Target body", StringComparison.Ordinal));
+        Assert.Equal(new[] { "chara/equipment/e0300/model/c0101e0300_top.mdl" }, option.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
+        static ushort[] Races(ModContainer container) => [.. container.Manipulations!.OfType<JsonObject>().Select(GearManipulations.EqdpAbout).OfType<(GearItem, ushort Race, bool)>().Select(e => e.Race).Order()];
+        Assert.Equal(new ushort[] { 101, 301 }, Races(option));
+        Assert.Equal(Races(option).Length, option.Manipulations!.Count);
+        var left = result.Containers.Where(c => c.Node != option.Node && c.Manipulations != null).SelectMany(Races).Distinct().Order().ToArray();
+        Assert.True(left.Contains((ushort)401) && !left.Contains((ushort)301), $"what borrows the model that stays is left beside it: {string.Join(", ", left)}");
+        Assert.True(result.Default.FileEntries().Any(e => GamePath.Normalize(e.Key).StartsWith("chara/equipment/e0300/material/", StringComparison.Ordinal)),
+            "the materials stay for the model that stays");
+        Assert.Equal(5, (int)Look(result, 300, name => name != "Target body")!.Value.MaterialId);
+    }
+
+    /// <summary>
+    /// The female model moves; the male one, another per option, stays. Their material is only in the option that has both, so
+    /// it stays there and the converted item's option gets a copy: with the original's options off, its model has it.
+    /// </summary>
+    private static void OwnOptionHoldsWhatItsModelLoads()
+    {
+        const string root = "chara/equipment/e0100";
+        using var mod = new TempDir();
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Look","DefaultData":{"Files":{"{{{root}}}/texture/v01_c0201e0100_top_n.tex":"n.tex"} },"Groups":[
+              {"Type":"Multi","Name":"Items","Options":[
+                {"Name":"Suit","Files":{"{{{root}}}/model/c0201e0100_top.mdl":"women.mdl","{{{root}}}/model/c0101e0100_top.mdl":"men.mdl",
+                  "{{{root}}}/material/v0005/mt_c0201e0100_top_a.mtrl":"top.mtrl"},"Manipulations":[{{{BodyImc(5)}}}]},
+                {"Name":"Slim men","Files":{"{{{root}}}/model/c0101e0100_top.mdl":"slim.mdl"} }]}]}
+            """);
+        foreach (var model in new[] { "women.mdl", "men.mdl", "slim.mdl" }) mod.File(model, TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl", boneName: model[..^4]));
+        mod.File("top.mtrl", Mtrl($"{root}/texture/v01_c0201e0100_top_n.tex"));
+        mod.File("n.tex", [1]);
+        var result = AddBodyOption(mod).Result;
+        string[] Files(string option) => [.. result.Containers.Single(c => c.Label.EndsWith(option, StringComparison.Ordinal)).FileEntries()
+            .Select(e => GamePath.Normalize(e.Key)).Where(k => k.StartsWith("chara/equipment/e0300/", StringComparison.Ordinal)).Order(StringComparer.Ordinal)];
+        var folder = Look(result, 300, name => name == "Target body")!.Value.MaterialId;
+        var material = $"chara/equipment/e0300/material/v{folder:D4}/mt_c0201e0300_top_a.mtrl";
+        Assert.Equal(new[] { material, "chara/equipment/e0300/model/c0201e0300_top.mdl" }, Files("Target body"));
+        Assert.True(Files("Suit").Contains(material), $"the model that stays keeps the material: {string.Join(", ", Files("Suit"))}");
+    }
+
+    /// <summary>
+    /// Both options load the model, and each has an IMC group of its own on a condition. The converted item's option takes the
+    /// model over from both, so the conditions go on telling them apart.
+    /// </summary>
+    private static void OwnOptionKeepsTheStylesApart()
+    {
+        const string model = "\"chara/equipment/e0100/model/c0201e0100_top.mdl\":\"top.mdl\"";
+        const string plain = "66666666-6666-6666-6666-666666666666", gold = "77777777-7777-7777-7777-777777777777";
+        static string Parts(string name, int folder, int mask, string option)
+        {
+            var parts = (JsonObject)JsonNode.Parse(PartToggles(100, folder, onlyAttributes: false))!;
+            parts["Name"] = name;
+            parts["DefaultEntry"]!["AttributeMask"] = mask;
+            parts["Condition"] = new JsonObject { ["Type"] = "Setting", ["Setting"] = option };
+            return parts.ToJsonString();
+        }
+        using var mod = LookMod("", $$"""
+            {"Type":"Single","Name":"Style","Options":[{"Id":"{{plain}}","Name":"Plain","Files":{ {{model}} } },{"Id":"{{gold}}","Name":"Gold","Files":{ {{model}} } }]},
+            {{Parts("Plain parts", 1, 63, plain)}},{{Parts("Gold parts", 5, 7, gold)}}
+            """, "top.mdl");
+        var result = AddBodyOption(mod).Result;
+        foreach (var style in new[] { "Plain", "Gold" })
+        {
+            bool IsOn(string name) => name == style || name == "Target body";
+            var (source, target) = (Look(result, 100, IsOn)!.Value, Look(result, 300, IsOn)!.Value);
+            Assert.True(source.MaterialId == target.MaterialId && source.AttributeMask == target.AttributeMask,
+                $"{style}: the original shows {source}, the converted item {target}");
+        }
+    }
+
+    /// <summary>
+    /// A swap loads the game's file. What the mod has at the swapped path is another item's and is left out of a new mod with
+    /// only the converted hair; what the game's file loads in turn comes along.
+    /// </summary>
+    private static void KeepsWhatASwapLoads()
+    {
+        const string hair = "chara/human/c0201/obj/hair/h0005";
+        const string other = "chara/human/c0201/obj/hair/h0010";
+        using var directory = new TempDir();
+        directory.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Hair","DefaultData":{
+              "Files":{"{{{other}}}/texture/norm.tex":"a.tex","{{{other}}}/texture/mask.tex":"a.tex","{{{other}}}/material/v0001/mt_b.mtrl":"b.mtrl"},
+              "FileSwaps":{"{{{hair}}}/texture/norm.tex":"{{{other}}}/texture/norm.tex","{{{hair}}}/material/v0001/mt_a.mtrl":"{{{other}}}/material/v0001/mt_b.mtrl"} } }
+            """);
+        directory.File("a.tex", [1]);
+        directory.File("b.mtrl", Mtrl($"{other}/texture/norm.tex"));
+        CustomizationOutput.KeepOnly(directory.Path, [$"{hair}/texture/norm.tex", $"{hair}/material/v0001/mt_a.mtrl"],
+            new CustomizationPathEndpoint(AssetKind.Hair, 201, 5), game: path => path == $"{other}/material/v0001/mt_b.mtrl" ? Mtrl($"{other}/texture/mask.tex") : null);
+        Assert.Equal(new[] { $"{other}/texture/mask.tex" }, PenumbraMod.Load(directory.Path).Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
+    }
+
+    /// <summary>
+    /// The IMC entry Penumbra gives variant 1 of body <paramref name="set"/>, null when the mod sets none: its groups by falling
+    /// priority, of equal ones the later first, then Default. An option is on when <paramref name="isOn"/> says so of its name.
+    /// </summary>
+    private static ImcEntry? Look(PenumbraMod mod, int set, Func<string, bool> isOn)
+    {
+        var item = new GearItem(GearSlot.Body, (ushort)set, 1);
+        var on = mod.Groups.SelectMany(g => g.Options).Where(o => isOn(Json.GetString(o["Name"])!)).ToList();
+        bool Holds(JsonNode? condition) => condition == null || (Json.StringEquals(condition["Type"], "And")
+            ? ((JsonArray)condition["Conditions"]!).All(Holds)
+            : on.Exists(o => Json.GetString(o["Id"]) is { } id && Json.StringEquals(condition["Setting"], id)));
+        ImcEntry? Entry(ModContainer container) => (container.Manipulations?.OfType<JsonObject>() ?? [])
+            .Where(m => GearManipulations.IsImcFor(m, item, 1)).Select(m => ImcEntry.FromJson(m["Manipulation"]!["Entry"])).FirstOrDefault();
+
+        foreach (var group in mod.Groups.AsEnumerable().Reverse().OrderByDescending(g => Json.GetInt(g.Node["Priority"], 0)))
+        {
+            if (!Holds(group.Node["Condition"])) continue;
+            if (!group.IsImc)
+            {
+                if (group.Containers.Where(c => on.Contains(c.Node)).Select(Entry).FirstOrDefault(e => e != null) is { } chosen) return chosen;
+            }
+            else if (GearManipulations.ImcGroupMatches(group.Node, item, 1) &&
+                     !group.Options.Any(o => on.Contains(o) && Json.TryGetBool(o["IsDisableSubMod"], out var disable) && disable))
+                return GearManipulations.ImcGroupEntry(group.Node, null);
+        }
+        return Entry(mod.Default);
     }
 
     // ── Fixtures ────────────────────────────────────────────────────────────
@@ -2375,6 +2868,17 @@ internal static partial class GearConversionTests
         game.Files["chara/equipment/e0100/texture/v01_c0101e0100_top_n.tex"] = [9];
         return game;
     }
+
+    /// <summary>
+    /// An IMC group of body <paramref name="set"/> for every variant, mask 63, one option switching
+    /// part a. With <paramref name="onlyAttributes"/> Penumbra ignores its own <paramref name="folder"/>.
+    /// </summary>
+    private static string PartToggles(int set, int folder, bool onlyAttributes = true, string? extraOption = null) => $$$"""
+        {"Type":"Imc","Name":"Parts","AllVariants":true,"OnlyAttributes":{{{(onlyAttributes ? "true" : "false")}}},
+         "Identifier":{"PrimaryId":{{{set}}},"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"},
+         "DefaultEntry":{"MaterialId":{{{folder}}},"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":63,"SoundId":0},
+         "Options":[{"Name":"Bow","AttributeMask":1}{{{(extraOption == null ? "" : "," + extraOption)}}}]}
+        """;
 
     private static byte[] Mtrl(params string[] textures)
         => BuildMultiTexture(textures, "uv", "cs", "character.shpk");

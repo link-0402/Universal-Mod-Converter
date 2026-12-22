@@ -435,6 +435,9 @@ public sealed class AnimationConversionPlanner(
         private string? _destinationLabel;
         private int _races;
 
+        /// <summary>Every file the mod has for the selected animation, whatever becomes of it.</summary>
+        private List<Provider> _providers = [];
+
         public Session(AnimationConversionPlanner owner, ModPlanContext context, AnimationConversionRequest request)
         {
             _owner = owner;
@@ -488,7 +491,7 @@ public sealed class AnimationConversionPlanner(
 
         public AnimationConversionPlan Run()
         {
-            var providers = CollectProviders();
+            var providers = _providers = CollectProviders();
             _races = providers.Select(p => p.Path.Race).Distinct().Count();
             if (providers.Count == 0)
             {
@@ -525,7 +528,7 @@ public sealed class AnimationConversionPlanner(
                     providers.Select(p => p.Local).Concat(_movedTimelines).Concat(_replacedLocals)));
             else
             {
-                AddCompanions(providers);
+                AddCompanions();
                 _context.AddFinalizerOnce("new-mod", mod =>
                 {
                     ModGroupPruning.Prune(mod, _mod, group => _plan.Changes.Add(
@@ -637,13 +640,7 @@ public sealed class AnimationConversionPlanner(
             else if (targets.Count > 0 && !SourceRaceStays)
                 // Converting in place, the animation goes from the source race to the target races.
                 foreach (var provider in providers.Where(p => p.Path.Race == _request.SourceRace)) RemoveKey(provider);
-            // What versions that moved to groups of their own loaded from their options goes with them.
-            foreach (var (address, key) in _movedCompanions)
-            {
-                var container = Result.GetContainer(address);
-                if (container.Files is { } files && GamePath.FindKey(files, key) is { } file) files.Remove(file);
-                if (container.FileSwaps is { } swaps && GamePath.FindKey(swaps, key) is { } swap) swaps.Remove(swap);
-            }
+            RemoveMovedCompanions();
 
             if (targets.Count > 0 && !_plan.HasBlockers) DescribeInheritance(OutputLocations(providers, variants), targets);
         }
@@ -820,6 +817,8 @@ public sealed class AnimationConversionPlanner(
         /// own version, the chosen one is used and the others are left out. Swaps to several emotes
         /// (<see cref="AnimationConversionRequest.ChoosesEmote"/>) make one group for every race
         /// instead, whose options each hold all races' files (see <see cref="PlaceForEveryRace"/>).
+        /// Every option also holds what its files load from the options they were taken from (see
+        /// <see cref="AddOptionCompanions"/>).
         /// </summary>
         private void PlanSlotGroups(List<Provider> sources)
         {
@@ -851,6 +850,7 @@ public sealed class AnimationConversionPlanner(
                     if (files.Count > 0) options.Add(ModGroupBuilder.Option(variant.Label, string.Empty, files));
                 }
                 if (options.Count == 1) return;
+                AddOptionCompanions(byRace, TakenFrom(byRace), options, name, moves: !Keeps);
                 _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
                     "Choose the emote this animation plays as. Created by Universal Mod Converter.", priority, "Single", 0, options));
                 if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
@@ -873,6 +873,8 @@ public sealed class AnimationConversionPlanner(
                     if (files.Count > 0) options.Add(ModGroupBuilder.Option(variant.Label, string.Empty, files));
                 }
                 if (options.Count == 1) continue;
+                var ofRace = chosen.Where(p => p.Path.Race == race).ToList();
+                AddOptionCompanions(ofRace, TakenFrom(ofRace), options, name, moves: !Keeps);
                 _plan.Changes.Add(ModGroupBuilder.Add(Result, name,
                     $"Choose the slot {RaceNames.Name(race)} plays this animation in. Created by Universal Mod Converter.",
                     priority, "Single", 0, options));
@@ -1059,7 +1061,8 @@ public sealed class AnimationConversionPlanner(
         /// <see cref="PlaceForEveryRace"/>). A location an option does not fill takes Default's
         /// version. The groups outrank the mod's other groups. A version that cannot be renamed for
         /// a destination is left out of that group with a warning instead of holding up the rest.
-        /// The versions stay in their options in the mod the swap edits (see <see cref="Keeps"/>),
+        /// Each option also holds what its version's files load from the option it comes from (see
+        /// <see cref="AddOptionCompanions"/>). The versions stay in their options in the mod the swap edits (see <see cref="Keeps"/>),
         /// so the source emote still plays each of them.
         /// </summary>
         private void PlanVersionGroups(List<Provider> sources)
@@ -1076,6 +1079,7 @@ public sealed class AnimationConversionPlanner(
             var priority = ModGroupBuilder.TopPriority(Result) + 1;
             var written = _plan.Files.Count;
             var added = new List<JsonObject>();
+            var played = new Dictionary<ModContainer, (List<Provider> Files, List<JsonObject> Options)>();
             foreach (var variant in Variants)
             {
                 _destinationLabel = variant.Label;
@@ -1095,13 +1099,19 @@ public sealed class AnimationConversionPlanner(
                     var files = new JsonObject();
                     PlaceForEveryRace(providers, variant, directs[version.Address], allDirects, files,
                         $"{name} / {names[version.Address]}", skipFailed: true, claimed);
-                    if (files.Count > 0) options.Add(ModGroupBuilder.Option(names[version.Address], string.Empty, files));
+                    if (files.Count == 0) continue;
+                    var option = ModGroupBuilder.Option(names[version.Address], string.Empty, files);
+                    options.Add(option);
+                    if (!played.TryGetValue(version, out var plays)) played[version] = plays = (providers, []);
+                    plays.Options.Add(option);
                 }
                 if (options.Count == 1) continue;
                 _plan.Changes.Add(ModGroupBuilder.Add(Result, name, VersionGroupDescription(variant.Label), priority, "Single", 0, options));
                 added.Add(Result.Groups[^1].Node);
                 if (_ownPlacements == ownBefore) _followerChanges++; // a group of followers only
             }
+            foreach (var (version, plays) in played)
+                AddOptionCompanions(plays.Files, [version], plays.Options, names[version.Address], moves: false);
             NoteVersionCopies(written, "Every version is written once per emote");
             FinishVersionSource(versions, added);
         }
@@ -1127,7 +1137,7 @@ public sealed class AnimationConversionPlanner(
         /// its own keys (see <see cref="_stayingVersions"/>).
         /// A destination that already names an option there is left out of it, which is said. Every
         /// option a version gets also holds what its files load from its own option (see
-        /// <see cref="AddVersionCompanions"/>).
+        /// <see cref="AddOptionCompanions"/>).
         /// </para>
         /// </summary>
         private void PlanGroupPerVersion(List<Provider> sources, List<Provider> all)
@@ -1191,7 +1201,7 @@ public sealed class AnimationConversionPlanner(
                     if (files.Count > 0) options.Add(ModGroupBuilder.Option(variant.Label, string.Empty, files));
                 }
                 if (options.Count(o => Json.GetString(o["Name"]) != ModGroup.OffOptionName) == 0) continue;
-                AddVersionCompanions(version, asItIs, options, name, moves: group == null && !Keeps);
+                AddOptionCompanions(asItIs, [version], options, name, moves: group == null && !Keeps, outranks: group == null);
                 if (group != null)
                 {
                     extendedWithOptions++;
@@ -1321,57 +1331,222 @@ public sealed class AnimationConversionPlanner(
             return files;
         }
 
+        /// <summary>A file, or with <paramref name="Swap"/> a file swap, of the mod's that the animation may load.</summary>
+        private sealed record Companion(ModContainer From, string Path, string Target, bool Swap);
+
+        private List<Companion>? _companions;
+
+        private CustomizationOutput.FileReferences? _loads;
+
+        /// <summary>What the mod's files load, each read once however many options are asked about.</summary>
+        private CustomizationOutput.FileReferences Loads => _loads ??= new CustomizationOutput.FileReferences(_root, Game);
+
         /// <summary>
-        /// Puts what a version's own files load from its option (the sounds and effects their
-        /// timelines name, see <see cref="CustomizationOutput.WithDependencies"/>) into each of the
-        /// <paramref name="options"/> a group per version gives it, at the same files: choosing one of
-        /// them turns the option off, or, in a group of its own, need not keep it on. Only the mod a
-        /// swap edits; a new mod carries them in the options they came from. Where the version
-        /// <paramref name="moves"/> out of its option, those that nothing else of it loads go too.
+        /// Everything the animation's files may load from the mod, in any of its containers: the
+        /// sounds and effects their timelines name, the textures those use in turn, and so on (see
+        /// <see cref="CustomizationOutput.WithDependencies"/>).
         /// </summary>
-        private void AddVersionCompanions(ModContainer version, List<Provider> versionFiles, List<JsonObject> options, string group, bool moves)
+        private List<Companion> Companions
         {
-            if (!_request.Mode.EditsSourceMod()) return;
-            var own = versionFiles.Where(p => p.Container.Address == version.Address).Select(p => GamePath.Normalize(p.Key))
-                .ToHashSet(StringComparer.Ordinal);
-            var option = PenumbraMod.FromJson(new JsonObject
+            get
             {
-                ["FileVersion"] = PenumbraMod.UnifiedFileVersion,
-                ["DefaultData"] = version.Node.DeepClone(),
-            });
-            var needed = CustomizationOutput.WithDependencies(_root, option, own);
-            needed.ExceptWith(own);
-            if (needed.Count == 0) return;
-
-            var files = version.FileEntries().Where(e => needed.Contains(GamePath.Normalize(e.Key))).ToList();
-            var swaps = version.SwapEntries().Where(e => needed.Contains(GamePath.Normalize(e.Key))).ToList();
-            foreach (var target in options.Where(o => Json.GetString(o["Name"]) != ModGroup.OffOptionName))
-            {
-                if (target["Files"] is JsonObject targetFiles)
-                    foreach (var (key, local) in files)
-                        if (GamePath.FindKey(targetFiles, key) == null) targetFiles[GamePath.Normalize(key)] = local;
-                if (target["FileSwaps"] is JsonObject targetSwaps)
-                    foreach (var (key, swapped) in swaps)
-                        if (GamePath.FindKey(targetSwaps, key) == null) targetSwaps[GamePath.Normalize(key)] = swapped;
+                if (_companions != null) return _companions;
+                var own = _providers.Select(p => GamePath.Normalize(p.Key)).ToHashSet(StringComparer.Ordinal);
+                var loaded = CustomizationOutput.WithDependencies(Loads, _mod, own);
+                loaded.ExceptWith(own);
+                return _companions = loaded.Count == 0 ? [] :
+                [
+                    .. _mod.Containers.SelectMany(Redirects).Where(c => loaded.Contains(c.Path)),
+                ];
             }
-            _plan.Changes.Add(new GearPlanChange("Reference", group, $"{files.Count + swaps.Count} file(s) of '{version.Label}'",
-                "kept beside the version in each option: its animation plays them"));
-            _followerChanges++; // nothing written for the destinations
-            if (!moves) return;
+        }
 
-            // What the rest of the option still loads stays there.
-            var rest = option.Default.FileEntries().Select(e => GamePath.Normalize(e.Key))
-                .Concat(option.Default.SwapEntries().Select(e => GamePath.Normalize(e.Key)))
-                .Where(k => !own.Contains(k) && !needed.Contains(k)).ToList();
-            var still = CustomizationOutput.WithDependencies(_root, option, rest);
-            foreach (var key in needed.Where(k => !still.Contains(k))) _movedCompanions.Add((version.Address, key));
+        private static IEnumerable<Companion> Redirects(ModContainer container)
+            => container.FileEntries().Select(e => new Companion(container, GamePath.Normalize(e.Key), e.Local, false))
+                .Concat(container.SwapEntries().Select(e => new Companion(container, GamePath.Normalize(e.Key), e.Target, true)));
+
+        /// <summary>
+        /// Puts what the files of new options (<paramref name="playing"/>) load from the containers
+        /// they were taken from (<paramref name="from"/>, the first winning) into each of the
+        /// <paramref name="options"/>: the option they came from may be off, or on another version,
+        /// while a new one is chosen. The mod a swap edits keeps the files where they are, a new mod
+        /// gets one copy of each. What Default or a group without a version supplies stays there
+        /// alone, as does a file such a group replaces with its own (a sound switched off), which new
+        /// options that <paramref name="outranks">outrank</paramref> it would take out of its hands.
+        /// Where the animation <paramref name="moves"/> out of its containers, what the options took
+        /// goes too (see <see cref="RemoveMovedCompanions"/>).
+        /// </summary>
+        private void AddOptionCompanions(List<Provider> playing, List<ModContainer> from, IEnumerable<JsonNode?> options, string scope,
+            bool moves, bool outranks = true)
+        {
+            if (Companions.Count == 0) return;
+            var switches = Companions.Where(c => from.Contains(c.From)).Select(c => (Companion: c, By: outranks ? SwitchedBy(c) : null)).ToList();
+            var own = new Dictionary<string, Companion>(StringComparer.Ordinal);
+            foreach (var container in from)
+            foreach (var (companion, by) in switches)
+                if (by == null && companion.From == container) own.TryAdd(companion.Path, companion);
+
+            var loaded = LoadedWith(playing.Select(p => new Companion(p.Container, GamePath.Normalize(p.Key), p.Local, false)), own.Values);
+            foreach (var (companion, by) in switches)
+                if (by != null && loaded.Contains(companion.Path))
+                    Note("companion_switched", $"'{by.Label}' has its own {companion.Path}, which wins over the one in '{companion.From.Label}', so the " +
+                                               $"new options leave that file to them: '{companion.From.Label}' plays its own only while it is on.");
+            _loadedElsewhere.Add((loaded.Where(path => !own.ContainsKey(path)).ToHashSet(StringComparer.Ordinal), from));
+
+            var held = own.Values.Where(c => loaded.Contains(c.Path)).ToList();
+            var added = 0;
+            foreach (var companion in held)
+            {
+                if ((companion.Swap ? companion.Target : OutputLocal(companion)) is not { } target) continue;
+                added++;
+                foreach (var option in options.OfType<JsonObject>().Where(o => Json.GetString(o["Name"]) != ModGroup.OffOptionName))
+                    if (option[companion.Swap ? "FileSwaps" : "Files"] is JsonObject redirects && GamePath.FindKey(redirects, companion.Path) == null)
+                        redirects[companion.Path] = target;
+                if (moves) _movedCompanions.Add(companion);
+            }
+            if (added == 0) return;
+            _plan.Changes.Add(new GearPlanChange("Reference", scope,
+                $"{added} file(s) of {string.Join(", ", held.Select(c => $"'{c.From.Label}'").Distinct())}",
+                "kept beside the animation in each option: it plays them"));
+            _followerChanges++; // nothing written for the destinations
         }
 
         /// <summary>
-        /// A group per version, in place: what versions that moved to groups of their own loaded from
-        /// their options (see <see cref="AddVersionCompanions"/>), which leaves those options with them.
+        /// The containers the options of slot groups take <paramref name="files"/> from, the chosen one
+        /// (see <see cref="AnimationConversionRequest.SourceContainer"/>) first. Default is none of
+        /// them, nor is an option whose animation another container holds as well, unless chosen:
+        /// such options choose what goes with one animation, and go on doing so.
         /// </summary>
-        private readonly List<(ContainerAddress Container, string Key)> _movedCompanions = [];
+        private List<ModContainer> TakenFrom(List<Provider> files)
+            => files.Where(p => !p.Container.Address.IsDefault &&
+                                (p.Container.Address == _request.SourceContainer ||
+                                 !_providers.Any(o => o.Container != p.Container && GamePath.Normalize(o.Key) == GamePath.Normalize(p.Key) &&
+                                                      GamePath.NormalizeLocal(o.Local) == GamePath.NormalizeLocal(p.Local))))
+                .Select(p => p.Container).Distinct()
+                .OrderByDescending(c => c.Address == _request.SourceContainer).ToList();
+
+        /// <summary>
+        /// The option without a version of the animation whose own file at a companion's path wins over
+        /// it while both are on, if there is one. An option that has the file for another animation of
+        /// its own (a second dance to the same song) switches nothing, nor does one that has the very
+        /// same file.
+        /// </summary>
+        private ModContainer? SwitchedBy(Companion companion)
+        {
+            return Companions.FirstOrDefault(c => c.Path == companion.Path && Outranks(c.From, companion.From) &&
+                _providers.All(p => p.Container != c.From) &&
+                (c.Swap != companion.Swap || GamePath.NormalizeLocal(c.Target) != GamePath.NormalizeLocal(companion.Target)) &&
+                !LoadedByOthers(c.From, onlyAnimations: true).Contains(c.Path))?.From;
+
+            // Of two groups of one priority the later wins, of two options of a multi-select group the earlier.
+            static bool Outranks(ModContainer other, ModContainer container)
+            {
+                static int Priority(JsonObject node) => Json.GetInt(node["Priority"], 0);
+                if (other.Group is not { } group || container.Group is not { } own) return false;
+                return group == own
+                    ? group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase) &&
+                      (Priority(other.Node), -other.Address.Index).CompareTo((Priority(container.Node), -container.Address.Index)) > 0
+                    : (Priority(group.Node), group.Index).CompareTo((Priority(own.Node), own.Index)) > 0;
+            }
+        }
+
+        private readonly Dictionary<(ContainerAddress, bool), HashSet<string>> _loadedByOthers = [];
+
+        /// <summary>
+        /// The game paths of <see cref="Companions"/> that a container's files and swaps load without the
+        /// animation, or with <paramref name="onlyAnimations"/> what its other animations do.
+        /// </summary>
+        private HashSet<string> LoadedByOthers(ModContainer container, bool onlyAnimations = false)
+        {
+            if (_loadedByOthers.TryGetValue((container.Address, onlyAnimations), out var loaded)) return loaded;
+            var animation = _providers.Where(p => p.Container == container).Select(p => GamePath.Normalize(p.Key)).ToHashSet(StringComparer.Ordinal);
+            var companions = Companions.Where(c => c.From == container).Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+            var others = Redirects(container).Where(c => !animation.Contains(c.Path))
+                .ToLookup(c => onlyAnimations ? c.Path.EndsWith(".pap", StringComparison.Ordinal) : !companions.Contains(c.Path));
+            return _loadedByOthers[(container.Address, onlyAnimations)] = others[true].Any() ? LoadedWith(others[true], others[false]) : [];
+        }
+
+        /// <summary>
+        /// Whether another container that can be on with <paramref name="holder"/> has files, other than
+        /// the animation, that load a path it has no file for itself: they play the holder's.
+        /// </summary>
+        private bool PlayedBeside(ModContainer holder, string path)
+            => _mod.Containers.Any(c => c != holder &&
+                (c.Group == null || c.Group != holder.Group || c.Group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase)) &&
+                LoadedByOthers(c).Contains(path) && !Companions.Exists(o => o.From == c && o.Path == path));
+
+        /// <summary>
+        /// The game paths of <see cref="Companions"/> that <paramref name="playing"/> load where
+        /// <paramref name="own"/> are at hand: any other path may be any container's.
+        /// </summary>
+        private HashSet<string> LoadedWith(IEnumerable<Companion> playing, IEnumerable<Companion> own)
+        {
+            var keys = playing.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+            var atHand = own.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+            // A container holds one file per path, so the n-th file of each path goes into the n-th option.
+            var others = Companions.Where(c => !atHand.Contains(c.Path)).GroupBy(c => c.Path)
+                .SelectMany(g => g.DistinctBy(c => (c.Target, c.Swap)).Select((c, i) => (Companion: c, Option: i)))
+                .GroupBy(c => c.Option, c => c.Companion);
+            var mod = PenumbraMod.FromJson(new JsonObject
+            {
+                ["FileVersion"] = PenumbraMod.UnifiedFileVersion,
+                ["DefaultData"] = Data(own.Concat(playing)),
+                ["Groups"] = new JsonArray(new JsonObject { ["Options"] = new JsonArray([.. others.Select(Data)]) }),
+            });
+            var loaded = CustomizationOutput.WithDependencies(Loads, mod, keys);
+            loaded.ExceptWith(keys);
+            return loaded;
+
+            static JsonNode Data(IEnumerable<Companion> companions)
+            {
+                var (files, swaps) = (new JsonObject(), new JsonObject());
+                foreach (var companion in companions) (companion.Swap ? swaps : files)[companion.Path] = companion.Target;
+                return new JsonObject { ["Files"] = files, ["FileSwaps"] = swaps };
+            }
+        }
+
+        /// <summary>
+        /// What the options of each new group load without holding it, and the containers they were
+        /// taken from: a new mod keeps it where it is (see <see cref="AddCompanions"/>).
+        /// </summary>
+        private readonly List<(HashSet<string> Paths, List<ModContainer> From)> _loadedElsewhere = [];
+
+        /// <summary>
+        /// What an animation that moved into option groups took along from its containers (see
+        /// <see cref="AddOptionCompanions"/>).
+        /// </summary>
+        private readonly List<Companion> _movedCompanions = [];
+
+        /// <summary>
+        /// Takes <see cref="_movedCompanions"/> out of their containers; what the rest of a container still loads stays there, as
+        /// does what files beside it play (see <see cref="PlayedBeside"/>) and what other new options load from it.
+        /// </summary>
+        private void RemoveMovedCompanions()
+        {
+            foreach (var moved in _movedCompanions.GroupBy(c => c.From))
+            {
+                var leaves = moved.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
+                var gone = _providers.Where(p => p.Container == moved.Key).Select(p => GamePath.Normalize(p.Key)).Concat(leaves)
+                    .ToHashSet(StringComparer.Ordinal);
+                var option = PenumbraMod.FromJson(new JsonObject
+                {
+                    ["FileVersion"] = PenumbraMod.UnifiedFileVersion,
+                    ["DefaultData"] = moved.Key.Node.DeepClone(),
+                });
+                var rest = option.Default.FileEntries().Select(e => e.Key).Concat(option.Default.SwapEntries().Select(e => e.Key))
+                    .Select(GamePath.Normalize).Where(k => !gone.Contains(k)).ToList();
+                leaves.ExceptWith(CustomizationOutput.WithDependencies(Loads, option, rest));
+                leaves.ExceptWith(LoadedByOthers(moved.Key));
+                leaves.RemoveWhere(path => PlayedBeside(moved.Key, path) || NewOptionsLoad(moved.Key, path));
+
+                var container = Result.GetContainer(moved.Key.Address);
+                foreach (var key in leaves)
+                {
+                    if (container.Files is { } files && GamePath.FindKey(files, key) is { } file) files.Remove(file);
+                    if (container.FileSwaps is { } swaps && GamePath.FindKey(swaps, key) is { } swap) swaps.Remove(swap);
+                }
+            }
+        }
 
         /// <summary>
         /// The options with a version of the animation of their own, in the mod's order, of one
@@ -1593,7 +1768,7 @@ public sealed class AnimationConversionPlanner(
             {
                 if (OneFile(same))
                 {
-                    sources.Add(same.First());
+                    sources.Add(same.FirstOrDefault(p => p.Container.Address == _request.SourceContainer) ?? same.First());
                     continue;
                 }
                 if (same.FirstOrDefault(p => p.Container.Address == _request.SourceContainer) is { } chosen)
@@ -2196,7 +2371,8 @@ public sealed class AnimationConversionPlanner(
 
         /// <summary>
         /// The animation where it is, with the expression attached when there is one: converting
-        /// in place edits its file, and a new mod gets its own copy in every container that plays it.
+        /// in place edits its file, or a copy where another animation of the mod plays that file too,
+        /// and a new mod gets its own copy in every container that plays it.
         /// </summary>
         private void EditAtSource(List<Provider> providers)
         {
@@ -2208,6 +2384,11 @@ public sealed class AnimationConversionPlanner(
             // since a file can only hold one of them.
             var edited = new Dictionary<(string File, string Hash), string>();
             var editedInPlace = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Files a key that was not selected plays (a walk mapped to several weapon folders) stay as they are.
+            var selected = _providers.Select(p => (p.Container.Address, GamePath.Normalize(p.Key))).ToHashSet();
+            var playedElsewhere = Result.Containers
+                .SelectMany(c => c.FileEntries().Where(e => !selected.Contains((c.Address, GamePath.Normalize(e.Key)))))
+                .Select(e => GamePath.NormalizeLocal(e.Local)).ToHashSet(StringComparer.Ordinal);
             foreach (var provider in providers)
             {
                 if (Local(provider.FullPath) is not { } bytes) continue;
@@ -2217,7 +2398,8 @@ public sealed class AnimationConversionPlanner(
                 var relative = GamePath.ToLocal(provider.Local);
                 if (!edited.TryGetValue((provider.FullPath, hash), out var local))
                 {
-                    if (_request.Mode.EditsSourceMod() && editedInPlace.Add(provider.FullPath))
+                    if (_request.Mode.EditsSourceMod() && !playedElsewhere.Contains(GamePath.NormalizeLocal(provider.Local)) &&
+                        editedInPlace.Add(provider.FullPath))
                     {
                         // The same file, edited: the key keeps pointing at it.
                         local = _locals.Reserve(relative, relative);
@@ -2453,45 +2635,61 @@ public sealed class AnimationConversionPlanner(
         /// A new mod also gets what the animations' own timelines play from the mod: effects, the
         /// sounds and textures those use in turn, and so on. The timelines name them by game path
         /// and keep doing so wherever the animation moves, so each comes along unchanged, in the
-        /// options it is in. In place, the rest of the mod stays anyway.
+        /// options it is in, but for what the options of new groups hold themselves (see
+        /// <see cref="StaysInItsOption"/>). In place, the rest of the mod stays anyway.
         /// </summary>
-        private void AddCompanions(List<Provider> providers)
+        private void AddCompanions()
         {
-            var own = providers.Select(p => GamePath.Normalize(p.Key)).ToHashSet(StringComparer.Ordinal);
-            var needed = CustomizationOutput.WithDependencies(_root, _mod, own);
-            needed.ExceptWith(own);
-            if (needed.Count == 0) return;
-
-            foreach (var container in _mod.Containers)
+            foreach (var companion in Companions.Where(StaysInItsOption))
             {
-                var output = Result.GetContainer(container.Address);
-                foreach (var (key, local) in container.FileEntries())
-                {
-                    var path = GamePath.Normalize(key);
-                    if (!needed.Contains(path) || output.Files is { } existing && GamePath.FindKey(existing, path) != null) continue;
-                    string full;
-                    try { full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(local)); }
-                    catch (InvalidDataException) { continue; }
-                    if (!File.Exists(full)) continue;
-                    if (_context.UnchangedCopy(full) is not { } copy)
-                    {
-                        var relative = Path.GetRelativePath(_root, full);
-                        copy = _locals.Reserve(relative, null);
-                        _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Copy, relative, copy, null, "played by the animation"));
-                        _context.NoteUnchangedCopy(full, copy);
-                    }
-                    _plan.InputFiles.Add(full);
-                    output.GetOrCreateFiles()[path] = GamePath.ToLocal(copy);
-                    _plan.Changes.Add(new GearPlanChange("Reference", container.Label, path, "kept: the animation plays it"));
-                }
-                foreach (var (key, swapped) in container.SwapEntries())
-                {
-                    var path = GamePath.Normalize(key);
-                    if (!needed.Contains(path) || output.FileSwaps is { } existing && GamePath.FindKey(existing, path) != null) continue;
-                    output.GetOrCreateFileSwaps()[path] = swapped;
-                    _plan.Changes.Add(new GearPlanChange("Reference", container.Label, path, "kept: the animation plays it"));
-                }
+                var output = Result.GetContainer(companion.From.Address);
+                if (GamePath.FindKey((companion.Swap ? output.FileSwaps : output.Files) ?? [], companion.Path) != null ||
+                    (companion.Swap ? companion.Target : OutputLocal(companion)) is not { } target) continue;
+                (companion.Swap ? output.GetOrCreateFileSwaps() : output.GetOrCreateFiles())[companion.Path] = target;
+                _plan.Changes.Add(new GearPlanChange("Reference", companion.From.Label, companion.Path, "kept: the animation plays it"));
             }
+        }
+
+        /// <summary>
+        /// Whether a new mod needs a companion in the option it is in. Once the animation is in option
+        /// groups, only options that load it without holding it do.
+        /// </summary>
+        private bool StaysInItsOption(Companion companion)
+            => !InSlotGroups && !_request.EveryVersion || NewOptionsLoad(companion.From, companion.Path);
+
+        /// <summary>
+        /// Whether options of new groups load <paramref name="path"/> from <paramref name="holder"/>: they don't hold it, and it
+        /// can be on with the container they were taken from. Another option of a single-select group never was.
+        /// </summary>
+        private bool NewOptionsLoad(ModContainer holder, string path)
+            => _loadedElsewhere.Any(l => l.Paths.Contains(path) &&
+                (holder.Group is not { } group || group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase) ||
+                 l.From.Contains(holder) || l.From.All(c => c.Group != group)));
+
+        private readonly Dictionary<string, string> _companionCopies = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Where the result has a companion's file: its own in the mod the conversion edits, and in a
+        /// new mod the one copy every option shares, or null where there is no file to copy.
+        /// </summary>
+        private string? OutputLocal(Companion companion)
+        {
+            if (_request.Mode.EditsSourceMod()) return companion.Target;
+            string full;
+            try { full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(companion.Target)); }
+            catch (InvalidDataException) { return null; }
+            if (!File.Exists(full)) return null;
+            // The context finds a copy only once the result uses it, which an option still being made does not.
+            if (!_companionCopies.TryGetValue(full, out var copy) && (copy = _context.UnchangedCopy(full)) == null)
+            {
+                var relative = Path.GetRelativePath(_root, full);
+                copy = _locals.Reserve(relative, null);
+                _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Copy, relative, copy, null, "played by the animation"));
+                _context.NoteUnchangedCopy(full, copy);
+            }
+            _companionCopies[full] = copy;
+            _plan.InputFiles.Add(full);
+            return GamePath.ToLocal(copy);
         }
 
         /// <summary>In place, source files no container references any more are removed.</summary>

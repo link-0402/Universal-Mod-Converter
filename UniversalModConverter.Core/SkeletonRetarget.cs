@@ -90,7 +90,8 @@ public sealed record SkeletonDescription(string Name, ImmutableArray<SkeletonBon
 /// <list type="bullet">
 /// <item>A rebuild for another race (<c>convertsRace</c>) converts the clip as the game converts one
 /// borrowed from another race (<see cref="Convert"/>): local rotations copied, translations mapped by
-/// the rests' lengths, then the feet planted on the floor (<see cref="RaceFeet"/>).</item>
+/// the rests' lengths, then the feet planted on the floor (<see cref="RaceFeet"/>). Not an additive clip: it holds moves off the
+/// reference, and copied rotations would add what the two rests differ to every frame.</item>
 /// <item>Otherwise rotation and scale are transferred relative to each skeleton's reference pose
 /// (<see cref="Transfer"/>), so a bone at rest stays at the target's rest.</item>
 /// <item>Bones the target does not have are dropped; their motion is folded into their children,
@@ -122,17 +123,16 @@ public sealed class SkeletonRetarget
     /// <param name="partitions">Source partitions the animation binding uses.</param>
     /// <param name="tracks">Source bone of each transform track; empty when the binding lists none, which binds every bone.</param>
     /// <param name="convertsRace">The pose is rebuilt for another race: converted as the game does, feet planted.</param>
+    /// <param name="blendHint">The binding's Havok blend hint; other than 0, the clip is additive and always transferred relative to the rests.</param>
     public SkeletonRetarget(SkeletonDescription source, SkeletonDescription target,
-        IReadOnlyList<short> floatSlots, IReadOnlyList<short> partitions, IReadOnlyList<short>? tracks = null, bool convertsRace = false)
+        IReadOnlyList<short> floatSlots, IReadOnlyList<short> partitions, IReadOnlyList<short>? tracks = null, bool convertsRace = false,
+        sbyte blendHint = 0)
     {
         source.Validate();
         target.Validate();
         _source = source;
         _target = target;
-        _convertsRace = convertsRace;
-        // The rests of two races differ 6-9 degrees at the hips and legs: a rest-relative rebuild floated a standing clip's feet
-        // 5-8 cm and tilted them up to 15 degrees, the game's own conversion 1-2 cm (measured in game 2026-11-25).
-        _feet = convertsRace ? RaceFeet.For(source, target) : null;
+        _convertsRace = convertsRace && blendHint == 0;
         // The game copies a tracked bone's rotation even where it is the source's rest, which is not the target's; only an
         // untracked bone sits at the target's rest.
         _tracked = new bool[source.Bones.Length];
@@ -140,6 +140,9 @@ public sealed class SkeletonRetarget
         else
             foreach (var bone in tracks)
                 if (bone >= 0 && bone < _tracked.Length) _tracked[bone] = true;
+        // The rests of two races differ 6-9 degrees at the hips and legs: a rest-relative rebuild floated a standing clip's feet
+        // 5-8 cm and tilted them up to 15 degrees, the game's own conversion 1-2 cm (measured in game 2026-11-25).
+        _feet = _convertsRace ? RaceFeet.For(source, target, _tracked) : null;
 
         var targetNames = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < target.Bones.Length; i++) targetNames[target.Bones[i].Name] = i;

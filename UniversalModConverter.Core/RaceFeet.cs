@@ -41,8 +41,12 @@ public sealed class RaceFeet
         _sourceRest = sourceRest; _targetRest = targetRest; _ratio = ratio;
     }
 
-    /// <summary>The feet <paramref name="target"/> gets from <paramref name="source"/>; null when neither foot's leg is on both or either lacks the hips.</summary>
-    public static RaceFeet? For(SkeletonDescription source, SkeletonDescription target)
+    /// <summary>
+    /// The feet <paramref name="target"/> gets from <paramref name="source"/>; null when neither foot's leg is on both or either lacks the
+    /// hips. A leg the clip tracks no bone of (<paramref name="tracked"/>, per source bone) is left alone: an upper-body emote plays over
+    /// what the legs do, and a planted leg would become a track of its own.
+    /// </summary>
+    public static RaceFeet? For(SkeletonDescription source, SkeletonDescription target, IReadOnlyList<bool> tracked)
     {
         var (from, to) = (PoseMath.Index(source), PoseMath.Index(target));
         if (!from.TryGetValue(Hips, out var sourceHips) || !to.TryGetValue(Hips, out var targetHips))
@@ -61,6 +65,8 @@ public sealed class RaceFeet
             try { (chain, sourceChain) = (PinChains.Chain(target, to, ankle), PinChains.Chain(source, from, ankle)); }
             catch (InvalidDataException) { continue; }
             if (chain.Shape != PinChainShape.Limb || sourceChain.Shape != PinChainShape.Limb)
+                continue;
+            if (!tracked[sourceChain.Root] && !tracked[sourceChain.Mid] && !tracked[sourceAnkle])
                 continue;
             sides.Add(new(sourceAnkle, from.GetValueOrDefault(toe, -1), sourceChain.Mid, targetAnkle, to.GetValueOrDefault(toe, -1), chain,
                 PinSolver.Rest(target, to, chain)));

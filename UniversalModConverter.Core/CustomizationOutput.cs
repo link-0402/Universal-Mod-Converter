@@ -13,14 +13,14 @@ public static class CustomizationOutput
     /// the redirects of <paramref name="keys"/> (the game paths the conversion wrote) and of what
     /// their files load in turn, the metadata about <paramref name="target"/> itself, the groups
     /// and options still holding any of it, and the files those redirects load. Everything else
-    /// is removed.
+    /// is removed. <paramref name="game"/> reads the game's files, which swaps load.
     /// </summary>
     public static void KeepOnly(string directory, IReadOnlyCollection<string> keys, CustomizationPathEndpoint target,
-        Action<string>? log = null)
+        Action<string>? log = null, Func<string, byte[]?>? game = null)
     {
         var mod = PenumbraMod.Load(directory);
         var before = mod.Clone();
-        var kept = WithDependencies(directory, mod, keys.Concat(ExtraSkeletonKeys(mod, target)).ToList());
+        var kept = WithDependencies(new FileReferences(directory, game), mod, keys.Concat(ExtraSkeletonKeys(mod, target)).ToList());
         var removed = 0;
         foreach (var container in mod.Containers)
         {
@@ -64,24 +64,54 @@ public static class CustomizationOutput
         new([".mdl", ".mtrl", ".avfx", ".atex", ".sklb", ".pap", ".tmb"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// What the files of a mod folder load, each found and read once: for asking about several mods
+    /// made of the same files, as every option of a big mod is. A swap loads what
+    /// <paramref name="game"/> has at its path, whatever the mod has there.
+    /// </summary>
+    internal sealed class FileReferences(string directory, Func<string, byte[]?>? game)
+    {
+        private readonly Dictionary<string, string?> _paths = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, IReadOnlyList<string>> _references = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The full path of a file as a container names it, or null for one outside the mod folder.</summary>
+        public string? Find(string local)
+        {
+            if (_paths.TryGetValue(local, out var full)) return full;
+            try { full = PathSafety.ResolveRelative(directory, GamePath.ToLocal(local)); }
+            catch (InvalidDataException) { full = null; }
+            return _paths[local] = full;
+        }
+
+        /// <summary>The game paths and short material names a file holds, none for one that is missing or loads nothing.</summary>
+        public IReadOnlyList<string> Of(string file) => Read(file, () => File.Exists(file) ? File.ReadAllBytes(file) : null);
+
+        /// <summary>The same for the game's own file.</summary>
+        public IReadOnlyList<string> OfGame(string path) => Read(path, () => game?.Invoke(path));
+
+        private IReadOnlyList<string> Read(string file, Func<byte[]?> bytes)
+        {
+            if (_references.TryGetValue(file, out var references)) return references;
+            return _references[file] = StructuredExtensions.Contains(Path.GetExtension(file)) && bytes() is { } content
+                ? References(content, file).Select(GamePath.Normalize).Distinct(StringComparer.Ordinal).ToList()
+                : [];
+        }
+    }
+
+    /// <summary>
     /// <paramref name="keys"/> and every redirect of the mod they load in turn. A file the
     /// conversion did not have to change stays where it is: a shared material keeps loading its
     /// textures from the source's paths, in every option that supplies them. A model's short
-    /// material name (/mt_….mtrl) matches the redirect ending in it.
+    /// material name (/mt_….mtrl) matches the redirects ending in it, unless one of them is kept
+    /// already: that is the model's own, and the others are of items that use the same name.
     /// </summary>
-    internal static HashSet<string> WithDependencies(string directory, PenumbraMod mod, IReadOnlyCollection<string> keys)
+    internal static HashSet<string> WithDependencies(FileReferences loads, PenumbraMod mod, IReadOnlyCollection<string> keys)
     {
         var files = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var swaps = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var container in mod.Containers)
         {
             foreach (var (key, local) in container.FileEntries())
-            {
-                string full;
-                try { full = PathSafety.ResolveRelative(directory, GamePath.ToLocal(local)); }
-                catch (InvalidDataException) { continue; }
-                Add(files, GamePath.Normalize(key), full);
-            }
+                if (loads.Find(local) is { } full) Add(files, GamePath.Normalize(key), full);
             foreach (var (key, swapped) in container.SwapEntries()) Add(swaps, GamePath.Normalize(key), GamePath.Normalize(swapped));
         }
         var known = files.Keys.Concat(swaps.Keys).ToHashSet(StringComparer.Ordinal);
@@ -92,27 +122,25 @@ public static class CustomizationOutput
         while (pending.Count > 0)
         {
             var key = pending.Dequeue();
-            var references = swaps.GetValueOrDefault(key, []).ToList();
+            var references = swaps.GetValueOrDefault(key, []).SelectMany(loads.OfGame).ToList();
             foreach (var file in files.GetValueOrDefault(key, []))
-                if (StructuredExtensions.Contains(Path.GetExtension(file)) && File.Exists(file) && read.Add(file))
-                    references.AddRange(References(file).Select(GamePath.Normalize));
+                if (read.Add(file)) references.AddRange(loads.Of(file));
             foreach (var reference in references)
-            foreach (var match in reference.Contains('/')
-                         ? known.Where(k => k == reference)
-                         : known.Where(k => k.EndsWith("/" + reference, StringComparison.Ordinal)))
-                if (kept.Add(match)) pending.Enqueue(match);
+                if (reference.Contains('/'))
+                {
+                    if (known.Contains(reference)) Keep(reference);
+                }
+                else
+                {
+                    var matches = known.Where(k => k.EndsWith("/" + reference, StringComparison.Ordinal)).ToList();
+                    if (!key.EndsWith(".mdl", StringComparison.Ordinal) || !matches.Exists(kept.Contains)) matches.ForEach(Keep);
+                }
         }
         return kept;
 
-        // A model loads what its material list names, not every string it holds (bone and
-        // attribute names among them).
-        static IReadOnlyList<string> References(string file)
+        void Keep(string path)
         {
-            var bytes = File.ReadAllBytes(file);
-            if (string.Equals(Path.GetExtension(file), ".mdl", StringComparison.OrdinalIgnoreCase))
-                try { return ResourceReferences.ReadMdlMaterials(bytes); }
-                catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException) { }
-            return BinaryPathRewriter.ExtractPaths(bytes);
+            if (kept.Add(path)) pending.Enqueue(path);
         }
 
         static void Add(Dictionary<string, List<string>> map, string key, string value)
@@ -120,6 +148,18 @@ public static class CustomizationOutput
             if (!map.TryGetValue(key, out var list)) map[key] = list = [];
             list.Add(value);
         }
+    }
+
+    /// <summary>
+    /// The paths in a file. A model loads what its material list names, not every string it holds
+    /// (bone and attribute names among them).
+    /// </summary>
+    private static IReadOnlyList<string> References(byte[] bytes, string file)
+    {
+        if (string.Equals(Path.GetExtension(file), ".mdl", StringComparison.OrdinalIgnoreCase))
+            try { return ResourceReferences.ReadMdlMaterials(bytes); }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException) { }
+        return BinaryPathRewriter.ExtractPaths(bytes);
     }
 
     /// <summary>

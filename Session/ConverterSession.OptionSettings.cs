@@ -32,7 +32,7 @@ public sealed partial class ConverterSession
     /// <summary>The settings read before the mod changed, and whether they were set aside for a reload.</summary>
     private sealed class KeptSettings(string folder, List<OwnSettings> settings, IReadOnlyList<ModGroupLayout>? groups)
     {
-        public string Folder { get; } = folder;
+        public string Folder { get; set; } = folder;
         public List<OwnSettings> Settings { get; } = settings;
 
         /// <summary>The mod's groups, in order, when the settings were read; null when they could not be read.</summary>

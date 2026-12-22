@@ -101,6 +101,7 @@ public sealed class Plugin : IDalamudPlugin
         // ── Penumbra lifecycle ────────────────────────────────────────────────
         PenumbraIpc.PenumbraInitialized += OnPenumbraStateChanged;
         PenumbraIpc.PenumbraDisposed    += OnPenumbraStateChanged;
+        PenumbraIpc.ModMoved            += OnModMoved;
 
         // Anything a previous session left behind is cleaned up once, at startup.
         RunBackupMaintenance(includeOrphans: true);
@@ -168,6 +169,7 @@ public sealed class Plugin : IDalamudPlugin
 
         PenumbraIpc.PenumbraInitialized -= OnPenumbraStateChanged;
         PenumbraIpc.PenumbraDisposed    -= OnPenumbraStateChanged;
+        PenumbraIpc.ModMoved            -= OnModMoved;
 
         PartPreview.Dispose(); // Takes its temporary mod out of Penumbra, so before the IPC goes.
         PenumbraIpc.Dispose();
@@ -201,6 +203,9 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     // ── Penumbra lifecycle callbacks ──────────────────────────────────────────
+
+    private void OnModMoved(string oldFolder, string newFolder)
+        => Session.Runner.Post(() => Session.QueueRename(oldFolder, newFolder));
 
     private void OnPenumbraStateChanged()
     {

@@ -331,11 +331,12 @@ public static partial class CustomizationPaths
         var sourceRoot = isMaterial ? GetMaterialEndpoint(source) : source;
         var targetRoot = isMaterial ? GetMaterialEndpoint(target) : target;
         var changed = false;
+        var moved = false;
         var rewritten = EndpointRegex().Replace(value, match =>
         {
             if (!TryRead(match, out var endpoint) || endpoint != source && endpoint != sourceRoot)
                 return match.Value;
-            changed = true;
+            changed = moved = true;
             return $"c{targetRoot.GenderRace:D4}{match.Groups["s1"].Value}obj{match.Groups["s2"].Value}" +
                    $"{CustomizationKinds.Get(targetRoot.Kind).Directory}{match.Groups["s3"].Value}" +
                    $"{CustomizationKinds.Get(targetRoot.Kind).Prefix}{targetRoot.ModelId:D4}";
@@ -344,11 +345,15 @@ public static partial class CustomizationPaths
         // Hair materials are hard-routed by the game. TexTools resolves the
         // effective Midlander/shared material root and adds the owning race to
         // the filename so clones for different races cannot collide.
+        // A material in another hair's folder is that hair's, even one named after the source.
         var hairMaterial = isMaterial && source.Kind == AssetKind.Hair && target.Kind == AssetKind.Hair;
-        if (hairMaterial)
+        if (hairMaterial && (moved || !EndpointRegex().IsMatch(value)))
         {
             var before = rewritten;
             rewritten = RewriteHairMaterialName(rewritten, source, target);
+            // A name with another hair's identity gets the name the game asks the target's root for.
+            // A root that reads names as the source's does finds it where it found it before.
+            if (moved && SharedHairRace(source) != SharedHairRace(target)) rewritten = AsHairRootReads(rewritten, target);
             changed |= !string.Equals(before, rewritten, StringComparison.Ordinal);
         }
 
@@ -382,7 +387,13 @@ public static partial class CustomizationPaths
         CustomizationPathEndpoint target)
     {
         // Read as the source's model names it.
-        return RewriteClans(AsGameReadsIt(value, source), source, target, RewriteOwnedRoot);
+        var read = AsGameReadsIt(value, source);
+        var rewritten = RewriteClans(read, source, target, RewriteOwnedRoot);
+        if (source.Kind != AssetKind.Hair || !IsShortName(value)) return rewritten;
+        // A short hair name is the one the converted file's key gets (see RewriteRoot). One the target
+        // loads like the source did, under another hair's identity, stays as the model has it.
+        rewritten = AsHairRootReads(rewritten, target);
+        return rewritten == read && AsHairRootReads(value, target) == read ? value : rewritten;
     }
 
     private static string RewriteOwnedRoot(string value, CustomizationPathEndpoint source,
@@ -393,10 +404,7 @@ public static partial class CustomizationPaths
 
         if (source.Kind == AssetKind.Hair && target.Kind == AssetKind.Hair &&
             value.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
-        {
-            rewritten = RewriteHairMaterialName(value, source, target);
-            if (!string.Equals(rewritten, value, StringComparison.Ordinal)) return rewritten;
-        }
+            return value; // The file's key follows none but the names above.
 
         var sourceDescriptor = CustomizationKinds.Get(source.Kind);
         var targetDescriptor = CustomizationKinds.Get(target.Kind);
@@ -432,10 +440,12 @@ public static partial class CustomizationPaths
     /// A model's short material name with the identity the game reads it as: that of the root the
     /// source loads its materials from. A face, tail or ear model may name its material after
     /// another (a c1401t0002 model naming /mt_c1401t0001_a.mtrl loads mt_c1401t0002_a.mtrl); said
-    /// as the game reads it, the name converts like any other.
+    /// as the game reads it, the name converts like any other. Of a hair's, a shared root replaces
+    /// only the race.
     /// </summary>
     private static string AsGameReadsIt(string value, CustomizationPathEndpoint source)
     {
+        if (source.Kind == AssetKind.Hair) return IsShortName(value) ? AsHairRootReads(value, source) : value;
         var slash = value.StartsWith('/') ? "/" : string.Empty;
         var name = value[slash.Length..];
         var root = GetMaterialEndpoint(source);
@@ -708,6 +718,19 @@ public static partial class CustomizationPaths
         var sharedRace = (endpoint.GenderRace / 100 & 1) == 0 ? (ushort)201 : (ushort)101;
         return endpoint with { GenderRace = sharedRace };
     }
+
+    private static bool IsShortName(string value) => value.TrimStart('/').IndexOfAny(['/', '\\']) < 0;
+
+    /// <summary>The race a hair's material root writes over the race in a material's name, or null for a root that takes the name as it is.</summary>
+    private static ushort? SharedHairRace(CustomizationPathEndpoint hair)
+        => GetHairMaterialEndpoint(hair) is var root && IsSharedMaterialRoot(root) ? root.GenderRace : null;
+
+    /// <summary>A hair material's name, or a path ending in one, as the game reads it for <paramref name="hair"/> (see <see cref="MaterialPaths"/>).</summary>
+    private static string AsHairRootReads(string value, CustomizationPathEndpoint hair)
+        => SharedHairRace(hair) is { } race ? HairNameRaceRegex().Replace(value, race.ToString("D4")) : value;
+
+    [GeneratedRegex(@"(?<=(?:^|[/\\])mt_c)\d{4}(?=h\d{4}[^/\\]*\.mtrl$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HairNameRaceRegex();
 
     private static string RewriteHairMaterialName(string value, CustomizationPathEndpoint source,
         CustomizationPathEndpoint target)

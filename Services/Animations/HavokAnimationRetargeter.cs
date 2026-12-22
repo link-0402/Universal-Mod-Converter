@@ -50,7 +50,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
         var live = skeletons.LivePaths(GenderRaces.Playable);
         var source = FindSource(request, channels, live);
 
-        // A rebuild for another race converts the clip as the game converts a borrowed one and plants the feet.
+        // A rebuild for another race converts the clip as the game converts a borrowed one and plants the feet (an additive clip neither).
         var job = Run(() => new Job(havok, pap, bindings, source.Candidate.Skeleton, request.SourceRace != request.TargetRace));
         try
         {
@@ -499,7 +499,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
             public void Target()
             {
                 var target = _job._target!;
-                Retarget = new SkeletonRetarget(_job._source, target, _floatSlots, _partitions, _tracks, _job._convertsRace);
+                Retarget = new SkeletonRetarget(_job._source, target, _floatSlots, _partitions, _tracks, _job._convertsRace, _blendHint);
                 var perFrame = (long)target.Bones.Length * sizeof(hkQsTransformf) + (target.FloatNames.Length + _floatSlots.Length) * 4L;
                 if (_frames * perFrame > PapFile.MaxFileSize) throw new InvalidDataException("The animation is too long to rebuild.");
             }

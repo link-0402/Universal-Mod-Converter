@@ -464,6 +464,8 @@ public sealed partial class ConverterSession
             _checkedReverts.Clear();
             Modded.Invalidate();
         }
+        if (!Runner.IsBusy)
+            while (_renames.TryDequeue(out var rename)) FollowRename(rename.From, rename.To);
         if (!_initialized) return;
 
         if (DateTime.UtcNow - _lastPenumbraPoll > PenumbraPollInterval)
@@ -629,6 +631,32 @@ public sealed partial class ConverterSession
         Config.LastModDirectory = directory;
         Config.Save();
         Rescan();
+    }
+
+    private readonly Queue<(string From, string To)> _renames = new();
+
+    /// <summary>
+    /// Penumbra renamed a mod's folder: its conversions and, if it is the one selected, the selection go with it, once
+    /// what runs now is done. A conversion only enters the history then.
+    /// </summary>
+    public void QueueRename(string oldFolder, string newFolder)
+    {
+        if (_plugin.PenumbraIpc.GetModDirectory() is { Length: > 0 } root)
+            _renames.Enqueue((Path.Combine(root, oldFolder), Path.Combine(root, newFolder)));
+    }
+
+    private void FollowRename(string from, string to)
+    {
+        RefreshMods();
+        if (History.FollowRename(from, to) is > 0 and var followed)
+            Log.Add($"'{ModFolder(from)}' is now '{ModFolder(to)}' in Penumbra; {followed} conversion(s) in the history follow it.");
+        if (SamePath(from, ModDirectory)) SelectMod(to);
+        else if (SamePath(from, Config.LastModDirectory))
+        {
+            // Not opened yet: the mod to start with.
+            Config.LastModDirectory = to;
+            Config.Save();
+        }
     }
 
     public void Rescan()
@@ -1481,10 +1509,13 @@ public sealed partial class ConverterSession
 
     private void FinishInPlace(ConversionTask task, string sourceName, string description, int problems, KeptSettings kept)
     {
-        var folder = ModFolder(task.ModDirectory);
         // A folder Penumbra does not manage (opened through "Other folder") has nothing to reload,
         // and Penumbra failing to reload it says nothing about the conversion.
         var managed = PenumbraAvailable && Mods.Any(m => SamePath(m.Directory, task.ModDirectory));
+        // Renamed in Penumbra since it was written: it goes on under its new folder.
+        foreach (var (from, to) in _renames)
+            if (SamePath(from, task.ModDirectory)) task.ModDirectory = to;
+        var folder = kept.Folder = ModFolder(task.ModDirectory);
         if (managed)
         {
             if (!ReloadKeepingSettings(task.ModDirectory, kept))
@@ -1595,8 +1626,11 @@ public sealed partial class ConverterSession
         Log.BeginOperation(isConversion: false);
         Log.Add($"Reverting {record.Description}");
         Result = null;
+        // Penumbra finds a mod by its folder's name alone: for a conversion outside its mod folder it would
+        // reload, or delete from disk, another mod of that name.
+        var managed = PenumbraAvailable && PathSafety.IsDirectChild(_plugin.PenumbraIpc.GetModDirectory(), record.PublishedPath);
         // The mod goes back to how it was, which a reload alone can get wrong (see ReloadKeepingSettings).
-        var kept = record.Mode.IsNewMod() ? null : CaptureSettings(record.PublishedPath);
+        var kept = record.Mode.IsNewMod() || !managed ? null : CaptureSettings(record.PublishedPath);
         Runner.TryRun("Reverting", () => History.Revert(record, msg => Runner.Post(() => Log.Add(msg))), result =>
         {
             History.MarkReverted(record, result);
@@ -1607,7 +1641,7 @@ public sealed partial class ConverterSession
                 return;
             }
 
-            if (PenumbraAvailable && result.PenumbraFolder is { } folder)
+            if (managed && result.PenumbraFolder is { } folder)
             {
                 // The new mod's folder was already moved away, so this only unregisters it.
                 // A restored in-place mod is reloaded so Penumbra picks up the original again.

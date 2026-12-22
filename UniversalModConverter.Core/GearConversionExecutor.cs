@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace UniversalModConverter.Core;
 
 /// <summary>Writes a <see cref="GearConversionPlan"/> (or any <see cref="IModFilePlan"/>) to disk.</summary>
@@ -146,21 +148,50 @@ public static class GearConversionVerifier
 
         // Material folders the target's variants resolve to: the game's IMC entries, with the mod's on
         // top. Default's always apply, and an option's apply while it is on, which is whenever the
-        // model it loads is (the converted item's own option holds both, say).
+        // model it loads is (the converted item's own option holds both, say). IMC groups win over
+        // Default's too; between groups the higher priority wins, then the later one.
         var vanilla = game.ReadFile(GearSlots.ImcFile(target)) is { } imcBytes
             ? GameMetadata.ReadImc(imcBytes, target.Slot.ImcPartIndex()).ToDictionary(r => r.Variant, r => r.Entry)
             : [];
         SortedSet<int> Folders(ModContainer? holder)
         {
-            var imc = new Dictionary<ushort, ImcEntry>(vanilla);
-            foreach (var container in holder == null || holder.Address.IsDefault ? [mod.Default] : new[] { mod.Default, holder })
-            foreach (var manipulation in container.Manipulations?.OfType<System.Text.Json.Nodes.JsonObject>() ?? [])
-                if (GearManipulations.IsImcFor(manipulation, target, null) &&
-                    ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } entry)
-                    imc[(ushort)Json.GetInt(manipulation["Manipulation"]!["Variant"], 0)] = entry;
-            var folders = new SortedSet<int>(imc.Values.Select(e => (int)e.MaterialId).Where(m => m > 0));
+            var imc = vanilla.ToDictionary(v => v.Key, v => new HashSet<int> { v.Value.MaterialId });
+            Apply(mod.Default);
+            foreach (var group in mod.Groups.OrderBy(g => Json.GetInt(g.Node["Priority"], 0)))
+                if (group.IsImc) ApplyGroup(group);
+                else if (holder != null && group == holder.Group) Apply(holder);
+            var folders = new SortedSet<int>(imc.Values.SelectMany(f => f).Where(m => m > 0));
             if (folders.Count == 0) folders.Add(1);
             return folders;
+
+            void Apply(ModContainer container)
+            {
+                foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
+                    if (GearManipulations.IsImcFor(manipulation, target, null) &&
+                        ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } entry)
+                        imc[(ushort)Json.GetInt(manipulation["Manipulation"]!["Variant"], 0)] = [entry.MaterialId];
+            }
+
+            void ApplyGroup(ModGroup group)
+            {
+                var own = (ushort)Json.GetInt(group.Node["Identifier"]?["Variant"], 0);
+                if (!GearManipulations.ImcGroupMatches(group.Node, target, own)) return;
+                // Switched off, it leaves what it covers in use. One that works with the model's option is on with it.
+                var canBeOff = group.Node["Condition"] is { } condition && !IsOn(condition) ||
+                               group.Options.Any(o => Json.TryGetBool(o["IsDisableSubMod"], out var off) && off);
+                var all = Json.TryGetBool(group.Node["AllVariants"], out var every) && every && vanilla.Count > 0;
+                foreach (var variant in all ? vanilla.Keys.ToArray() : [own])
+                {
+                    if (GearManipulations.ImcGroupEntry(group.Node, vanilla.TryGetValue(variant, out var row) ? row : null) is not { } entry)
+                        return;
+                    if (canBeOff && imc.TryGetValue(variant, out var covered)) covered.Add(entry.MaterialId);
+                    else imc[variant] = [entry.MaterialId];
+                }
+            }
+
+            bool IsOn(JsonNode condition)
+                => holder != null && Json.StringEquals(condition["Type"], "Setting") &&
+                   Json.GetString(holder.Node["Id"]) is { } option && Json.StringEquals(condition["Setting"], option);
         }
 
         var checkedMaterials = new HashSet<string>(StringComparer.Ordinal);

@@ -155,6 +155,27 @@ public sealed class ConversionHistoryService(Configuration configuration)
         configuration.Save();
     }
 
+    /// <summary>
+    /// Points the conversions of the mod in <paramref name="from"/> at its new folder <paramref name="to"/>. A record that
+    /// names a folder that is gone cannot be reverted, and its backup of the original would expire.
+    /// </summary>
+    /// <returns>How many conversions were made in or from that mod.</returns>
+    public int FollowRename(string from, string to)
+    {
+        from = Normalize(from);
+        to   = Normalize(to);
+        bool Moved(string path) => string.Equals(path, from, StringComparison.OrdinalIgnoreCase);
+
+        var records = configuration.History.Where(r => Moved(r.SourceModDirectory) || Moved(r.PublishedPath)).ToList();
+        foreach (var record in records)
+        {
+            if (Moved(record.SourceModDirectory)) record.SourceModDirectory = to;
+            if (Moved(record.PublishedPath)) record.PublishedPath = to;
+        }
+        if (records.Count > 0) configuration.Save();
+        return records.Count;
+    }
+
     /// <summary>Notes that the backups of these conversions expired, so Revert explains itself.</summary>
     public void MarkBackupsPruned(IReadOnlyList<Guid> ids)
     {

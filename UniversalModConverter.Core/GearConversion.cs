@@ -193,6 +193,9 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private ushort _sourceVariant;
         private ImcEntry _sourceEntry;
 
+        /// <summary>The game's own entry of the source variant, or null when it has none.</summary>
+        private ImcEntry? _sourceVanilla;
+
         /// <summary>Material folders options switch the source variant to, besides the default one.</summary>
         private readonly SortedSet<int> _optionMaterialIds = [];
 
@@ -333,16 +336,14 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
                     var path = GamePath.Normalize(key);
                     Add(_files, path, new FileProvider(container, key, local, full));
-                    if (IsOwned(path) && MaterialPathRegex().Match(path) is { Success: true } material)
-                        AddMaterialFolder(material);
+                    AddMaterialFolder(path);
                 }
 
                 foreach (var (key, target) in container.SwapEntries())
                 {
                     var path = GamePath.Normalize(key);
                     Add(_swaps, path, new SwapProvider(container, key, target));
-                    if (IsOwned(path) && MaterialPathRegex().Match(path) is { Success: true } material)
-                        AddMaterialFolder(material);
+                    AddMaterialFolder(path);
                 }
             }
 
@@ -353,8 +354,11 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
         }
 
-        private void AddMaterialFolder(Match match)
+        /// <summary>Also in a race conversion, whose materials stay where they are: the item's other variants load theirs.</summary>
+        private void AddMaterialFolder(string path)
         {
+            if (!path.StartsWith(_srcRoot + "/material/", StringComparison.Ordinal) ||
+                MaterialPathRegex().Match(path) is not { Success: true } match) return;
             if (!_materialFolders.TryGetValue(match.Groups["name"].Value, out var folders))
                 _materialFolders[match.Groups["name"].Value] = folders = [];
             folders.Add(int.Parse(match.Groups["variant"].Value));
@@ -373,7 +377,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             _sourceVariant = _src.Variant > 0 ? _src.Variant : (ushort)1;
             var sourceRows = ReadImc(_src);
             if (sourceRows.TryGetValue(_sourceVariant, out var vanilla))
-                _sourceEntry = vanilla;
+                _sourceVanilla = _sourceEntry = vanilla;
             else
             {
                 _sourceEntry = new ImcEntry(1, 0, 0x3FF, 0, 0, 0);
@@ -408,16 +412,11 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
                 if (GearManipulations.IsImcFor(manipulation, _src, _sourceVariant) &&
                     ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } optionEntry)
-                {
-                    _optionEntries.Add(optionEntry);
-                    if (optionEntry.MaterialId > 0 && optionEntry.MaterialId != _sourceEntry.MaterialId)
-                        _optionMaterialIds.Add(optionEntry.MaterialId);
-                }
+                    AddOptionEntry(optionEntry);
+            // So may IMC groups, which win over the default option's entry.
             foreach (var group in _mod.Groups.Where(g => g.IsImc))
-                if (GearManipulations.ImcGroupMatches(group.Node, _src, _sourceVariant) &&
-                    !(Json.TryGetBool(group.Node["OnlyAttributes"], out var only) && only) &&
-                    ImcEntry.FromJson(group.Node["DefaultEntry"]) is { } groupEntry)
-                    _optionEntries.Add(groupEntry);
+                if (GearManipulations.ImcGroupMatches(group.Node, _src, _sourceVariant) && SourceGroupEntry(group.Node) is { } groupEntry)
+                    AddOptionEntry(groupEntry);
 
             foreach (var (variant, entry) in ReadImc(_tgt)) _targetImc[variant] = entry;
             if (_targetImc.Count == 0)
@@ -426,7 +425,20 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             if (_sourceEntry.MaterialAnimationId != 0)
                 Warn("material_animation",
                     $"The source variant uses material animation {_sourceEntry.MaterialAnimationId}; animation files are not relocated.");
+
+            void AddOptionEntry(ImcEntry entry)
+            {
+                _optionEntries.Add(entry);
+                if (entry.MaterialId > 0 && entry.MaterialId != _sourceEntry.MaterialId)
+                    _optionMaterialIds.Add(entry.MaterialId);
+            }
         }
+
+        /// <summary>What an IMC group shows the source variant with, whatever the mod's default option says.</summary>
+        private ImcEntry? SourceGroupEntry(JsonObject group)
+            => GearManipulations.ImcGroupEntry(group, _sourceVanilla) is { } entry
+                ? entry.MaterialId == 0 ? entry with { MaterialId = 1 } : entry
+                : null;
 
         private ushort TargetVariant => _tgt.Variant > 0 ? _tgt.Variant : (ushort)1;
 
@@ -450,8 +462,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 // Only the model changes: it is the only path named for its race. Its materials and
                 // textures stay where they are, loaded by both races' models.
                 Enqueue(RaceSourceModel);
-                while (_queue.Count > 0) Visit(_queue.Dequeue());
                 PlanRaceSkeletons();
+                while (_queue.Count > 0) Visit(_queue.Dequeue());
                 return;
             }
 
@@ -609,7 +621,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             else if (!owned && provided) _dependencies.Add(path);
             else return; // Vanilla file the target can keep referencing unchanged.
 
-            foreach (var (origin, bytes, container) in ContentSources(path))
+            foreach (var (origin, bytes, containers) in ContentSources(path))
             {
                 IReadOnlyList<string> references;
                 try
@@ -624,7 +636,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
                 if (path.EndsWith(".mdl", StringComparison.Ordinal))
                     foreach (var material in references)
-                        VisitMaterial(path, material, origin, container);
+                        VisitMaterial(path, material, origin, containers);
                 else
                     foreach (var reference in references)
                         Enqueue(GamePath.Normalize(reference));
@@ -635,8 +647,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     Enqueue(GamePath.Normalize(swap.Target));
         }
 
-        /// <param name="container">The container shipping the model, or null for the game's own.</param>
-        private void VisitMaterial(string modelPath, string material, string origin, ModContainer? container)
+        /// <param name="containers">Every container shipping this file as the model, none for the game's own.</param>
+        private void VisitMaterial(string modelPath, string material, string origin, IReadOnlyList<ModContainer> containers)
         {
             if (ResourceReferences.IsSkinMaterial(material)) return;
             if (material.TrimStart('/').Contains('/'))
@@ -655,7 +667,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             folders.UnionWith(_optionMaterialIds);
             if (_materialFolders.TryGetValue(name, out var supplied)) folders.UnionWith(supplied);
 
-            var ownFolder = OwnMaterialFolder(container);
+            // Options that share the file must agree: one without an IMC entry shows the default folder.
+            var ownFolder = containers.Select(OwnMaterialFolder).Distinct().ToList() is [var shared] ? shared : null;
             foreach (var folder in folders)
             {
                 var path = $"{_srcRoot}/material/v{folder:D4}/{name}";
@@ -687,9 +700,9 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         /// option that also gives the source variant an IMC entry with a folder other than the
         /// default one, which no other option and no IMC group sets differently. Null otherwise.
         /// </summary>
-        private int? OwnMaterialFolder(ModContainer? container)
+        private int? OwnMaterialFolder(ModContainer container)
         {
-            if (container is not { Address.IsDefault: false }) return null;
+            if (container.Address.IsDefault) return null;
             if (_mod.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, _sourceVariant))) return null;
             int[] Folders(ModContainer c) => (c.Manipulations?.OfType<JsonObject>() ?? [])
                 .Where(m => GearManipulations.IsImcFor(m, _src, _sourceVariant))
@@ -699,16 +712,16 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             return _mod.Containers.Where(c => !c.Address.IsDefault).All(c => Folders(c).All(f => f == own)) ? own : null;
         }
 
-        /// <summary>Every byte source the game could load for a path (all options, swaps, vanilla copies), with the container that ships it.</summary>
-        private IEnumerable<(string Origin, byte[] Bytes, ModContainer? Container)> ContentSources(string path)
+        /// <summary>Every byte source the game could load for a path (all options, swaps, vanilla copies), with the containers that ship it.</summary>
+        private IEnumerable<(string Origin, byte[] Bytes, IReadOnlyList<ModContainer> Containers)> ContentSources(string path)
         {
             if (!ResourceReferences.CanContainReferences(path)) yield break;
             if (_files.TryGetValue(path, out var files))
-                foreach (var file in files.DistinctBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase))
-                    if (Local(file.FullPath) is { } bytes)
-                        yield return ($"{file.Container.Label}: {file.Local}", bytes, file.Container);
+                foreach (var same in files.GroupBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase))
+                    if (Local(same.Key) is { } bytes)
+                        yield return ($"{same.First().Container.Label}: {same.First().Local}", bytes, [.. same.Select(f => f.Container)]);
             if (_generated.TryGetValue(path, out var generated))
-                yield return ($"game file {path}", generated, null);
+                yield return ($"game file {path}", generated, []);
             if (_swaps.TryGetValue(path, out var swaps))
                 foreach (var swap in swaps)
                 {
@@ -717,10 +730,10 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     {
                         foreach (var file in swapped)
                             if (Local(file.FullPath) is { } bytes)
-                                yield return ($"{swap.Container.Label}: swap to {target}", bytes, swap.Container);
+                                yield return ($"{swap.Container.Label}: swap to {target}", bytes, [swap.Container]);
                     }
                     else if (Game(target) is { } vanilla)
-                        yield return ($"{swap.Container.Label}: swap to game file {target}", vanilla, swap.Container);
+                        yield return ($"{swap.Container.Label}: swap to game file {target}", vanilla, [swap.Container]);
                 }
         }
 
@@ -1611,9 +1624,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 return;
             }
             var added = new List<ModGroup>();
-            for (var i = result.Groups.Count - 1; i >= 0; i--)
+            foreach (var group in result.Groups)
             {
-                var group = result.Groups[i];
                 if (!group.IsImc) continue;
                 if (GearManipulations.ImcGroupMatches(group.Node, _src, _sourceVariant))
                 {
@@ -1627,6 +1639,14 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     identifier["ObjectType"] = _tgt.Slot.ImcObjectType();
                     identifier["Variant"] = Json.SameKindNumber(identifier["Variant"], TargetVariant);
                     if (TargetVariants.Count > 1) node["AllVariants"] = true;
+                    // With OnlyAttributes the group would now give the target the game's entry of its
+                    // own, whose folder holds none of the converted materials, so it sets them all
+                    // (but the sound, which stays the target's as in InjectDefaults).
+                    if (Json.TryGetBool(node["OnlyAttributes"], out var only) && only && SourceGroupEntry(node) is { } look)
+                    {
+                        node["OnlyAttributes"] = false;
+                        node["DefaultEntry"] = (_targetImc.TryGetValue(TargetVariant, out var own) ? look with { SoundId = own.SoundId } : look).ToJson();
+                    }
                     _plan.Changes.Add(new GearPlanChange("IMC group", group.Name, Describe(_src), Describe(_tgt with { Variant = TargetVariant })));
                     if (KeepsSource)
                     {
@@ -1795,7 +1815,15 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         {
             var (from, to) = _race!.Value;
             var target = SkeletonFile(to, skeleton);
-            if (_files.ContainsKey(target) || _swaps.ContainsKey(target) || Game(target) != null) return;
+            if (_files.ContainsKey(target) || _swaps.ContainsKey(target) || Game(target) != null)
+            {
+                // The entry names it, not a file, so what the mod ships of it comes along here.
+                var folder = GearSlots.ExtraSkeletonFolder(_src.Slot, to, skeleton)!;
+                foreach (var path in _files.Keys.Concat(_swaps.Keys))
+                    if (path.StartsWith(folder, StringComparison.Ordinal))
+                        Enqueue(path);
+                return;
+            }
 
             var sourceFolder = GearSlots.ExtraSkeletonFolder(_src.Slot, from, skeleton)!;
             var shipped = _files.Keys.Concat(_swaps.Keys).Where(p => p.StartsWith(sourceFolder, StringComparison.Ordinal)).ToList();

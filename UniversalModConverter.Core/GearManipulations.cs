@@ -116,6 +116,17 @@ public static class GearManipulations
         return Json.StringEquals(m["Race"], race) && Json.StringEquals(m["Gender"], gender);
     }
 
+    /// <summary>Whether a race has a model of its own for an item, as an EQDP entry says; null for any other manipulation.</summary>
+    public static (GearItem Item, ushort Race, bool HasModel)? EqdpAbout(JsonObject manipulation)
+    {
+        if (!Json.StringEquals(manipulation["Type"], "Eqdp") || !Json.TryGetInt(manipulation["Manipulation"]?["SetId"], out var set)) return null;
+        foreach (var slot in Enum.GetValues<GearSlot>())
+        foreach (var race in GenderRaces.Playable)
+            if (new GearItem(slot, (ushort)set, 1) is var item && IsEqdpFor(manipulation, item, race))
+                return (item, race, GameMetadata.EqdpHasModel((ushort)Json.GetInt(manipulation["Manipulation"]!["Entry"], 0), slot));
+        return null;
+    }
+
     public static bool IsImcFor(JsonObject manipulation, GearItem item, ushort? variant)
         => Json.StringEquals(manipulation["Type"], "Imc") &&
            manipulation["Manipulation"] is JsonObject m &&
@@ -152,6 +163,19 @@ public static class GearManipulations
            Json.GetInt(m["SecondaryId"], 0) == Json.GetInt(identifier["SecondaryId"], 0) &&
            (Json.GetInt(m["Variant"], -1) == Json.GetInt(identifier["Variant"], -2) ||
             (Json.TryGetBool(group["AllVariants"], out var all) && all));
+
+    /// <summary>
+    /// The entry an IMC group gives a variant before its options change the mask: the group's own or,
+    /// with OnlyAttributes, the game's (<paramref name="vanilla"/>, null when it has no such variant)
+    /// with the group's mask. Null when Penumbra refuses the group, whose own entry must name a folder.
+    /// </summary>
+    public static ImcEntry? ImcGroupEntry(JsonObject group, ImcEntry? vanilla)
+    {
+        if (ImcEntry.FromJson(group["DefaultEntry"]) is not { MaterialId: > 0 } own) return null;
+        return Json.TryGetBool(group["OnlyAttributes"], out var only) && only && vanilla is { } entry
+            ? entry with { AttributeMask = own.AttributeMask }
+            : own;
+    }
 
     private static bool ImcIdentifierMatches(JsonObject identifier, GearItem item)
         => Json.StringEquals(identifier["ObjectType"], item.Slot.ImcObjectType()) &&

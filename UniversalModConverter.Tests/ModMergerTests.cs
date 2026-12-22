@@ -12,6 +12,16 @@ internal static class ModMergerTests
         ("Merging modpacks: a renamed file never stands in for one of the same new name", RenamedFileKeepsItsSource),
         ("Merging modpacks: merged groups keep IDs every condition can find, and the top pack's options win", MergedGroupIds),
         ("Merging modpacks: IMC options pair by name and the lower pack's others are kept", ImcOptionsPairByName),
+        ("Merging modpacks: a merged group outranks the lower pack's groups where the top pack changed it", MergedGroupOutranksLower),
+        ("Merging groups: what the top pack changes wins whichever of its groups go up", RaisedGroupsLetTheTopPackWin),
+        ("Merging groups: a raised group's other options are mentioned", NoteOnTheOtherOptions),
+        ("Merging groups: the lower pack's other options do not hide the top pack's file", LowerOptionsStayBelowTheTopPack),
+        ("Merging groups: a file both packs share hides nothing", ASharedFileHidesNothing),
+        ("Merging options that are on together: the top pack's changes win, in its order", OptionsOnTogetherFollowTheTopPack),
+        ("Merging options that are on together: nothing moves that gains nothing", OptionsMoveOnlyToWin),
+        ("Merging groups: an IMC group for every variant is outranked for each of them", AllVariantsGroupIsOutranked),
+        ("Merging modpacks: the top pack's groups keep their own order", TopGroupsKeepOrder),
+        ("Merging modpacks: a merged group stays where it is when nothing calls for more", MergedGroupKeepsPlace),
     ];
 
     /// <summary>
@@ -155,6 +165,233 @@ internal static class ModMergerTests
             .Single(c => string.Equals(c.Destination, local, StringComparison.OrdinalIgnoreCase)).SourceLocal;
         Assert.Equal("t\\a.tex", CopiedFrom(firstLocal));
         Assert.Equal("t\\a_2.tex", CopiedFrom(secondLocal));
+    }
+
+    /// <summary>What Penumbra loads at <paramref name="path"/> with every group on its first option: the highest priority wins, the later group on a tie.</summary>
+    private static string? Loaded(PenumbraMod mod, string path) => mod.Groups
+        .Select((group, index) => (group, index))
+        .OrderByDescending(g => Json.GetInt(g.group.Node["Priority"], 0)).ThenByDescending(g => g.index)
+        .Select(g => Json.GetString(g.group.Containers[0].Files?[path]))
+        .FirstOrDefault(local => local != null);
+
+    /// <summary>A single-select group with one option, which maps <paramref name="files"/> (path, then file).</summary>
+    private static string Group(string name, int priority, params string[] files) => new JsonObject
+    {
+        ["Name"] = name, ["Type"] = "Single", ["Priority"] = priority,
+        ["Options"] = new JsonArray(new JsonObject
+        {
+            ["Name"] = "On", ["Files"] = new JsonObject(files.Chunk(2).Select(f => KeyValuePair.Create(f[0], (JsonNode?)f[1]))),
+        }),
+    }.ToJsonString();
+
+    private static ModMergePlan MergeGroups(string[] lower, string[] top)
+    {
+        using var baseMod = new TempDir();
+        using var overlay = new TempDir();
+        foreach (var (directory, name, groups) in new[] { (baseMod, "Base", lower), (overlay, "Top", top) })
+        {
+            directory.Json("meta.json", $$"""{"FileVersion":4,"Name":"{{name}}","Groups":[{{string.Join(",", groups)}}]}""");
+            foreach (var file in new[] { "colour.tex", "style.tex", "extra.tex" }) directory.File(file, Encoding.UTF8.GetBytes($"{name} {file}"));
+            directory.File("same.tex", "same"u8.ToArray());
+        }
+        return ModMerger.Plan(baseMod.Path, overlay.Path, "Merged");
+    }
+
+    /// <summary>A single-select group with an option per set of files (path, then file), the first one chosen.</summary>
+    private static string Choices(string name, int priority, params string[][] options)
+    {
+        var group = (JsonObject)JsonNode.Parse(Group(name, priority, options[0]))!;
+        foreach (var (files, i) in options.Skip(1).Select((o, i) => (o, i)))
+        {
+            var option = JsonNode.Parse(Group(name, priority, files))!["Options"]![0]!.DeepClone();
+            option["Name"] = $"Other {i + 1}";
+            ((JsonArray)group["Options"]!).Add(option);
+        }
+        return group.ToJsonString();
+    }
+
+    /// <summary>
+    /// A merged group that goes up takes the lower pack's own files along: they must not end up over what another of the top
+    /// pack's groups changes, whatever the order of the groups in the top pack.
+    /// </summary>
+    private static void RaisedGroupsLetTheTopPackWin()
+    {
+        var plan = MergeGroups([Group("Colour", 0, Texture, "colour.tex", Material, "colour.tex"), Group("Style", 0, Texture, "style.tex")],
+            [Group("Extra", 0, Material, "extra.tex"), Group("Colour", 0, Texture, "colour.tex")]);
+        Assert.Equal("colour_2.tex", Loaded(plan.Result, Texture));
+        Assert.Equal("extra.tex", Loaded(plan.Result, Material));
+
+        // Here Colour wins over Extra in the top pack, and Extra has to win over what the lower pack's Colour holds. No order
+        // does both: the top pack's file wins over the lower one's, and that its own order changes is said.
+        plan = MergeGroups([Group("Colour", 0, Texture, "colour.tex", Material, "colour.tex")],
+            [Group("Extra", 0, Texture, "extra.tex", Material, "extra.tex"), Group("Colour", 0, Texture, "colour.tex")]);
+        Assert.Equal("extra.tex", Loaded(plan.Result, Material));
+        Assert.True(plan.Notes.Any(n => n.Contains("'Colour' loses to 'Extra'")), string.Join("\n", plan.Notes));
+    }
+
+    /// <summary>
+    /// Raising "Colour" for the option the top pack changes puts the lower pack's own file of its other option over "Style",
+    /// which is said even though the top pack changes that same path in the first.
+    /// </summary>
+    private static void NoteOnTheOtherOptions()
+    {
+        var plan = MergeGroups([Choices("Colour", 0, [Texture, "colour.tex"], [Texture, "extra.tex"]), Group("Style", 1, Texture, "style.tex")],
+            [Group("Colour", 0, Texture, "colour.tex")]);
+        Assert.Equal("colour_2.tex", Loaded(plan.Result, Texture));
+        Assert.True(plan.Notes.Any(n => n.Contains("'Colour' now wins over 'Style'")), string.Join("\n", plan.Notes));
+    }
+
+    /// <summary>
+    /// The top pack has "Colour" over "Style", but changes only the first option of "Colour". The lower pack's file in the
+    /// other one must not win over the top pack's "Style"; what that costs is said.
+    /// </summary>
+    private static void LowerOptionsStayBelowTheTopPack()
+    {
+        var plan = MergeGroups([Choices("Colour", 0, [Texture, "colour.tex"], [Texture, "extra.tex"])],
+            [Group("Style", 0, Texture, "style.tex"), Group("Colour", 0, Texture, "colour.tex")]);
+        var groups = plan.Result.Groups;
+        int Priority(string name) => Json.GetInt(groups.Single(g => g.Name == name).Node["Priority"], 0);
+        Assert.True(Priority("Style") >= Priority("Colour"), $"Style is at {Priority("Style")}, Colour at {Priority("Colour")}");
+        Assert.True(plan.Notes.Any(n => n.Contains("'Colour' loses to 'Style'")), string.Join("\n", plan.Notes));
+    }
+
+    /// <summary>Both packs ship the same bytes in "Colour": they are the top pack's too, so its order holds and nothing is noted.</summary>
+    private static void ASharedFileHidesNothing()
+    {
+        using var lower = new TempDir();
+        using var top = new TempDir();
+        foreach (var directory in new[] { lower, top })
+        {
+            directory.File("colour.tex", "same"u8.ToArray());
+            directory.File("style.tex", "style"u8.ToArray());
+        }
+        lower.Json("meta.json", $$"""{"FileVersion":4,"Name":"Base","Groups":[{{Group("Colour", 0, Texture, "colour.tex", Material, "colour.tex")}}]}""");
+        top.Json("meta.json", $$"""{"FileVersion":4,"Name":"Top","Groups":[{{Group("Style", 0, Texture, "style.tex")}},{{Group("Colour", 0, Texture, "colour.tex")}}]}""");
+        var plan = ModMerger.Plan(lower.Path, top.Path, "Merged");
+        Assert.Equal("colour.tex", Loaded(plan.Result, Texture));
+        Assert.True(plan.Notes.All(n => !n.Contains("loses to")), string.Join("\n", plan.Notes));
+    }
+
+    /// <summary>
+    /// Options of a multi-select group are on together, and the highest priority wins, of equal ones the first. What the top
+    /// pack changes wins over the lower pack's options and keeps the top pack's own order; without a clash nothing moves.
+    /// </summary>
+    private static void OptionsOnTogetherFollowTheTopPack()
+    {
+        // The lower pack's Glow stands first, so it would win over the Dirt the top pack changes.
+        var options = Extras(MergeGroups([Multi(("Glow", 0, [Texture, "extra.tex"]), ("Dirt", 0, [Texture, "colour.tex"]))], [Multi(("Dirt", 0, [Texture, "colour.tex"]))]));
+        Assert.Equal("colour_2.tex", Wins(options, Texture));
+
+        // In the top pack Dirt is over Glow, which only it has.
+        options = Extras(MergeGroups([Multi(("Dirt", 0, [Material, "colour.tex"]))], [Multi(("Dirt", 5, [Texture, "colour.tex"]), ("Glow", 0, [Texture, "style.tex"]))]));
+        Assert.Equal("colour_2.tex", Wins(options, Texture));
+
+        options = Extras(MergeGroups([Multi(("Glow", 3, [Material, "extra.tex"]), ("Dirt", 1, [Texture, "colour.tex"]))], [Multi(("Dirt", 0, [Texture, "colour.tex"]))]));
+        Assert.Equal(new[] { 3, 1 }, options.Select(o => Json.GetInt(o["Priority"], 0)).ToArray());
+    }
+
+    /// <summary>
+    /// The same file in two options is no clash, and an option that would lose all the same is not raised: either would turn
+    /// around options that win for a reason.
+    /// </summary>
+    private static void OptionsMoveOnlyToWin()
+    {
+        // Both packs have the same file at Texture, so only Material decides, where the top pack has L over T.
+        var plan = MergeGroups([Multi(("L", 0, [Texture, "same.tex"]), ("T", 0, []))],
+            [Multi(("L", 1, [Material, "colour.tex"]), ("T", 0, [Texture, "same.tex", Material, "style.tex"]))]);
+        Assert.Equal("colour.tex", Wins(Extras(plan), Material));
+        Assert.True(plan.Notes.All(n => !n.Contains("loses to")), string.Join("\n", plan.Notes));
+
+        // The top pack has one file in A and B, so neither has to be above the other, and Low stays above A.
+        var options = Extras(MergeGroups([Multi(("Low", 1, [Material, "extra.tex"]), ("B", 0, []), ("A", 0, [Material, "colour.tex"]))],
+            [Multi(("A", 0, [Texture, "same.tex"]), ("B", 0, [Texture, "same.tex"]))]));
+        Assert.Equal(new[] { 1, 0, 0 }, options.Select(o => Json.GetInt(o["Priority"], 0)).ToArray());
+
+        // W has to be above Z for one file and below it for another. Z loses either way, so it stays under Low.
+        const string third = "chara/equipment/e0100/texture/third.tex";
+        plan = MergeGroups([Multi(("Low", 1, [Material, "extra.tex"]), ("Z", 0, [Texture, "colour.tex", Material, "style.tex"]))],
+            [Multi(("Z", 1, [third, "colour.tex"]), ("W", 0, [Texture, "style.tex", third, "extra.tex"]))]);
+        Assert.Equal("extra.tex", Wins(Extras(plan), Material));
+        Assert.True(plan.Notes.Any(n => n.Contains("'Extras / Z' loses to 'Extras / W'")), string.Join("\n", plan.Notes));
+        Assert.True(plan.Notes.All(n => !n.Contains("now wins over")), string.Join("\n", plan.Notes));
+    }
+
+    /// <summary>A multi-select group whose options each have a priority and files (path, then file).</summary>
+    private static string Multi(params (string Name, int Priority, string[] Files)[] options) => new JsonObject
+    {
+        ["Name"] = "Extras", ["Type"] = "Multi", ["Priority"] = 0,
+        ["Options"] = new JsonArray([.. options.Select(o => (JsonNode)new JsonObject
+        {
+            ["Name"] = o.Name, ["Priority"] = o.Priority,
+            ["Files"] = new JsonObject(o.Files.Chunk(2).Select(f => KeyValuePair.Create(f[0], (JsonNode?)f[1]))),
+        })]),
+    }.ToJsonString();
+
+    private static JsonObject[] Extras(ModMergePlan plan) => [.. plan.Result.Groups.Single().Options];
+
+    /// <summary>What Penumbra loads at <paramref name="path"/> with all of these options on.</summary>
+    private static string? Wins(JsonObject[] options, string path) => options
+        .Where(o => o["Files"]?[path] != null).OrderByDescending(o => Json.GetInt(o["Priority"], 0))
+        .Select(o => Json.GetString(o["Files"]![path])).FirstOrDefault();
+
+    /// <summary>
+    /// An IMC group for every variant hides the top pack's entry of any of them, not only of the variant it is named after.
+    /// </summary>
+    private static void AllVariantsGroupIsOutranked()
+    {
+        const string identifier = """{"PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"}""";
+        const string entry = """{"MaterialId":1,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":63,"SoundId":0}""";
+        var third = (JsonObject)JsonNode.Parse(identifier)!;
+        third["Variant"] = 3;
+        third["Entry"] = JsonNode.Parse(entry);
+        var colour = (JsonObject)JsonNode.Parse(Group("Colour", 0, Texture, "colour.tex"))!;
+        colour["Options"]![0]!["Manipulations"] = new JsonArray(new JsonObject { ["Type"] = "Imc", ["Manipulation"] = third });
+        foreach (var all in new[] { true, false })
+        {
+            var parts = $$"""
+                {"Type":"Imc","Name":"Parts","Priority":1,"AllVariants":{{(all ? "true" : "false")}},"Identifier":{{identifier}},
+                 "DefaultEntry":{{entry}},"Options":[{"Name":"Bow","AttributeMask":1}]}
+                """;
+            var groups = MergeGroups([parts, Group("Colour", 0, Material, "style.tex")], [colour.ToJsonString()]).Result.Groups;
+            var raised = Json.GetInt(groups.Single(g => g.Name == "Colour").Node["Priority"], 0);
+            Assert.True(all ? raised >= 1 : raised == 0, $"every variant {all}: Colour is at {raised}");
+        }
+    }
+
+    /// <summary>The top pack's file in a group both packs have must not lose to another group of the lower pack.</summary>
+    private static void MergedGroupOutranksLower()
+    {
+        var plan = MergeGroups([Group("Colour", 0, Texture, "colour.tex", Material, "colour.tex"), Group("Style", 1, Texture, "style.tex", Material, "style.tex")],
+            [Group("Colour", 0, Texture, "colour.tex")]);
+        Assert.Equal("colour_2.tex", Loaded(plan.Result, Texture));
+        // The lower pack's own material changes hands with it, which is said.
+        Assert.True(plan.Notes.Any(n => n.Contains("'Colour'") && n.Contains("'Style'")), string.Join("\n", plan.Notes));
+    }
+
+    private static void TopGroupsKeepOrder()
+    {
+        // By priority: Colour over Extra in the top pack, though the lower pack has Colour low.
+        var plan = MergeGroups([Group("Colour", 1, Material, "colour.tex")],
+            [Group("Colour", 5, Texture, "colour.tex"), Group("Extra", 0, Texture, "extra.tex")]);
+        Assert.Equal("colour_2.tex", Loaded(plan.Result, Texture));
+        // By place: with one priority the later group wins, and Colour takes the earlier place of the lower pack's.
+        plan = MergeGroups([Group("Colour", 0, Material, "colour.tex")],
+            [Group("Extra", 0, Texture, "extra.tex"), Group("Colour", 0, Texture, "colour.tex")]);
+        Assert.Equal("colour_2.tex", Loaded(plan.Result, Texture));
+        // Two merged groups the lower pack has the other way round.
+        plan = MergeGroups([Group("Colour", 0, Material, "colour.tex"), Group("Style", 0, Model, "style.tex")],
+            [Group("Style", 0, Texture, "style.tex"), Group("Colour", 0, Texture, "colour.tex")]);
+        Assert.Equal("colour_2.tex", Loaded(plan.Result, Texture));
+    }
+
+    /// <summary>Raising a group changes which of the lower pack's own files wins, so it only happens where the top pack needs it.</summary>
+    private static void MergedGroupKeepsPlace()
+    {
+        var plan = MergeGroups([Group("Colour", 0, Texture, "colour.tex"), Group("Style", 1, Texture, "style.tex")],
+            [Group("Colour", 7, Model, "colour.tex"), Group("Extra", 0, Material, "extra.tex")]);
+        Assert.Equal("style.tex", Loaded(plan.Result, Texture));
+        Assert.Equal(0, Json.GetInt(plan.Result.Groups.Single(g => g.Name == "Colour").Node["Priority"], 0));
+        Assert.Equal(2, Json.GetInt(plan.Result.Groups.Single(g => g.Name == "Extra").Node["Priority"], 0));
     }
 
     private const string Model = "chara/equipment/e0100/model/c0101e0100_top.mdl";

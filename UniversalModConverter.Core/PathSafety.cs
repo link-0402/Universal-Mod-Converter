@@ -36,6 +36,43 @@ public static class PathSafety
         return EnsureContained(root, Path.Combine(root, relative));
     }
 
+    /// <summary>
+    /// Whether <paramref name="directory"/> lies directly in <paramref name="root"/>, as every mod of Penumbra's does in its
+    /// mod folder. Penumbra finds a mod by its folder's name alone, so naming one that lies elsewhere means another mod.
+    /// Both are followed through junctions: a folder opened through another path to it is still that folder.
+    /// </summary>
+    public static bool IsDirectChild(string? root, string directory)
+    {
+        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(directory)) return false;
+        try
+        {
+            return Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory))) is { } parent &&
+                   string.Equals(Resolved(parent), Resolved(root), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary><paramref name="path"/> with every junction and symbolic link on the way resolved.</summary>
+    public static string Resolved(string path)
+    {
+        var full = Path.GetFullPath(path).TrimEnd('\\', '/');
+        for (var depth = 0; depth < 16; depth++)
+        {
+            string? resolved = null;
+            for (var current = full; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+            {
+                var info = new DirectoryInfo(current);
+                if (!info.Exists || info.LinkTarget == null) continue;
+                if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                    resolved = Path.Join(target.FullName, Path.GetRelativePath(current, full));
+                break;
+            }
+            if (resolved == null) return full;
+            full = Path.GetFullPath(resolved).TrimEnd('\\', '/');
+        }
+        return full;
+    }
+
     public static void ValidateNoCaseCollisions(IEnumerable<string> paths)
     {
         var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

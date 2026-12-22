@@ -57,6 +57,14 @@ public sealed record ConvertedOptionOutcome(
 /// the metadata, moves where it loaded whenever the model did anyway: in Default, in every option
 /// of a single-select group, or only beside the model. What the mod's options choose (a material
 /// per colour option, a model per variant) stays in them, like the paths to the mod's own files.
+/// Where a converted model has to stay (another race's, say), so does all it may load: only the
+/// other models move, with the entries about which race has them. The option then holds a copy of
+/// what the options switch along with those models, which would be missing with them off.
+/// </para>
+/// <para>
+/// An IMC group is for one item, so the converted one has a copy of its own, which gives it the
+/// original's look. That copy works only with the option on, or the target would keep the look with
+/// it off, and ranks above it where its toggles won over the entries that move into the option.
 /// </para>
 /// </summary>
 public static class ConvertedOption
@@ -87,6 +95,7 @@ public static class ConvertedOption
         // Default gets the mod's own back, which is what applies with the option off. An option's own
         // entry stays changed: put back, it could win over the converted item's option beside it.
         var manipulations = new List<(ModContainer Container, JsonObject Manipulation, JsonObject? Original)>();
+        var copies = after.Groups.Where(g => g.Index >= before.Groups.Count && g.IsImc).ToList();
         foreach (var container in after.Containers)
         {
             if (Original(before, container) is not { } original) continue; // a group the conversion added itself
@@ -101,8 +110,9 @@ public static class ConvertedOption
             {
                 // Penumbra applies groups before Default and keeps the first entry for an identity, so
                 // an IMC group decides the entries it sets. Moved to the option, above the group, one
-                // would win over the group's toggles; where it is, the group keeps deciding.
-                if (after.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupCovers(g.Node, manipulation))) continue;
+                // would win over the group's toggles; where it is, the group keeps deciding. The
+                // conversion's own copies go above the option, so what they cover can move.
+                if (after.Groups.Any(g => g.IsImc && !copies.Contains(g) && GearManipulations.ImcGroupCovers(g.Node, manipulation))) continue;
                 var identity = GearManipulations.Identity(manipulation);
                 if (!entries.Contains(identity)) manipulations.Add((container, manipulation, null));
                 else if (container.Address.IsDefault &&
@@ -138,7 +148,10 @@ public static class ConvertedOption
                 kept[path] = "only some of the mod's options load it";
             else moving.Add(path);
 
-        // Everything else goes along where it loads whenever the model does anyway.
+        // Everything else goes along where it loads whenever the model does anyway. Beside a model that stays it is copied
+        // instead, where it could be off while the option is on.
+        var modelStays = kept.Count > 0;
+        var copied = new HashSet<string>(StringComparer.Ordinal);
         var withModel = files.Where(f => moving.Contains(GamePath.Normalize(f.Key))).Select(f => f.Container)
             .ToHashSet(ReferenceEqualityComparer.Instance);
         bool GoesAlong(IEnumerable<ModContainer> holders)
@@ -149,7 +162,12 @@ public static class ConvertedOption
         foreach (var path in paths.Where(p => !IsModel(p)))
             if (Blocker(path) is { } reason) kept[path] = reason;
             else if (!GoesAlong(loaded[path].Select(h => h.Container))) kept[path] = "only some of the mod's options load it";
-            else moving.Add(path);
+            else if (!modelStays) moving.Add(path);
+            else
+            {
+                kept[path] = "a converted model stays there";
+                if (!LoadsWhateverIsChosen(loaded[path].Select(h => h.Container))) copied.Add(path);
+            }
 
         // An option of its own is for the converted item, so it needs the converted model.
         if (!moving.Any(IsModel))
@@ -164,6 +182,7 @@ public static class ConvertedOption
         // with (Default only holds the fallback for when no option sets one). Entries the mod's
         // options choose between stay with them.
         var chosen = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var belowCopies = new HashSet<ModGroup>();
         foreach (var identity in manipulations.Select(m => GearManipulations.Identity(m.Manipulation)).Distinct(StringComparer.Ordinal))
         {
             var holders = after.Containers
@@ -173,22 +192,36 @@ public static class ConvertedOption
                 .ToList();
             var fromOptions = holders.Where(h => !h.Container.Address.IsDefault).ToList();
             var candidates = fromOptions.Count > 0 ? fromOptions : holders;
-            if (candidates.Select(h => h.Manipulation.ToJsonString()).Distinct(StringComparer.Ordinal).Count() > 1 ||
+            // Entries of one identity differ only in their value, which each writer puts in a place of its own.
+            if (candidates.Exists(h => !JsonNode.DeepEquals(h.Manipulation["Manipulation"]?["Entry"], candidates[0].Manipulation["Manipulation"]?["Entry"])) ||
                 !GoesAlong(candidates.Select(h => h.Container)))
                 continue;
+            if (modelStays && !AboutMovingModel(candidates[0].Manipulation))
+            {
+                // The item's IMC group is not above the option then, so it goes on deciding what it covers.
+                if (GearManipulations.EqdpAbout(candidates[0].Manipulation) != null || LoadsWhateverIsChosen(candidates.Select(h => h.Container)) ||
+                    copies.Exists(c => GearManipulations.ImcGroupCovers(c.Node, candidates[0].Manipulation)))
+                    continue;
+                copied.Add(identity);
+            }
             chosen[identity] = candidates[0].Manipulation;
+            // Where a group above the item's IMC group holds the entry, it wins over that group's, and the option's has to as well.
+            foreach (var copy in copies)
+                if (GearManipulations.ImcGroupCovers(copy.Node, candidates[0].Manipulation) &&
+                    !candidates.Exists(h => h.Container.Group is { } holder && Priority(holder) > Priority(copy)))
+                    belowCopies.Add(copy);
         }
 
         var moved = files.Where(f => moving.Contains(GamePath.Normalize(f.Key))).ToList();
         var home = HomeGroup(moved.Where(f => IsModel(GamePath.Normalize(f.Key))).Select(f => f.Container));
-        var movedMeta = manipulations.Where(m => chosen.ContainsKey(GearManipulations.Identity(m.Manipulation))).ToList();
+        var movedMeta = manipulations.Where(m => GearManipulations.Identity(m.Manipulation) is var identity && chosen.ContainsKey(identity) && !copied.Contains(identity)).ToList();
         foreach (var (container, key, _) in moved) container.Files!.Remove(key);
         foreach (var (container, manipulation, original) in movedMeta)
             if (original == null) container.Manipulations!.Remove(manipulation);
             else container.Manipulations![container.Manipulations.IndexOf(manipulation)] = original.DeepClone();
 
         var optionFiles = new JsonObject();
-        foreach (var (_, key, local) in moved.OrderBy(f => GamePath.Normalize(f.Key), StringComparer.Ordinal))
+        foreach (var (_, key, local) in files.Where(f => copied.Contains(GamePath.Normalize(f.Key))).Concat(moved).OrderBy(f => GamePath.Normalize(f.Key), StringComparer.Ordinal))
             if (GamePath.FindKey(optionFiles, key) == null) optionFiles[key] = local;
         var option = ModGroupBuilder.Option(optionName, optionDescription, optionFiles);
         var optionManipulations = (JsonArray)option["Manipulations"]!;
@@ -197,10 +230,15 @@ public static class ConvertedOption
         var (label, address, placement) = home is { } group
             ? AddBeside(after, group, option, optionName)
             : AddToConvertedGroup(after, option, optionName);
+        if (!modelStays)
+        {
+            var from = moved.Where(f => IsModel(GamePath.Normalize(f.Key))).Select(f => f.Container).DistinctBy(c => c.Address).ToList();
+            TieToOption(copies, belowCopies, option, after.Groups[address.Group], from.Count == 1 ? Json.GetString(from[0].Node["Id"]) : null);
+        }
         string? note = null;
         if (kept.Count > 0)
         {
-            var (path, reason) = kept.First();
+            var (path, reason) = kept.OrderByDescending(k => IsModel(k.Key)).First();
             note = (kept.Count == 1 ? $"{path} stays" : $"{kept.Count} new files stay, such as {path},") +
                    $" beside the original's, in the options that have it, since {reason}.";
         }
@@ -210,11 +248,54 @@ public static class ConvertedOption
 
         static bool IsModel(string path) => path.EndsWith(".mdl", StringComparison.Ordinal);
 
+        // Whether an EQDP entry says which race has a model that moves: its own, or the one the race borrows for having none.
+        bool AboutMovingModel(JsonObject manipulation)
+        {
+            if (GearManipulations.EqdpAbout(manipulation) is not { } about) return false;
+            if (about.HasModel) return moving.Contains(GearSlots.ModelPath(about.Item, about.Race));
+            for (var race = GenderRaces.ModelFallback(about.Race); race is { } lender; race = GenderRaces.ModelFallback(lender))
+                if (GearSlots.ModelPath(about.Item, lender) is var path && loaded.ContainsKey(path)) return moving.Contains(path);
+            return false;
+        }
+
         // One option holds one file per path, and a swap of the same path would compete with it.
         string? Blocker(string path)
             => loaded[path].Select(h => h.Local).Distinct(StringComparer.Ordinal).Count() > 1
                 ? "the mod's options each load a file of their own for it"
                 : swapped.Contains(path) ? "it is also swapped to another file in this mod" : null;
+    }
+
+    private static int Priority(ModGroup group) => Json.GetInt(group.Node["Priority"], 0);
+
+    /// <summary>
+    /// Makes the converted item's IMC groups work only while <paramref name="option"/> is on, on top of any condition they
+    /// have; one on the option the model moved out of (<paramref name="movedFrom"/>, null when it was several, which the
+    /// condition tells apart) is now about the new one. Those that win over what the option holds (<paramref name="above"/>)
+    /// go above its group, in their own order. Of equal priorities the later group wins.
+    /// </summary>
+    private static void TieToOption(List<ModGroup> copies, IReadOnlyCollection<ModGroup> above, JsonObject option, ModGroup home, string? movedFrom)
+    {
+        var raise = above.Select(c => Priority(home) + (c.Index > home.Index ? 0 : 1) - Priority(c)).Append(0).Max();
+        foreach (var copy in copies)
+        {
+            if (raise > 0 && above.Contains(copy)) copy.Node["Priority"] = Priority(copy) + raise;
+            var isOn = new JsonObject { ["Type"] = "Setting", ["Setting"] = option["Id"]!.DeepClone() };
+            var own = copy.Node["Condition"];
+            FollowModel(own);
+            copy.Node["Condition"] = own == null || JsonNode.DeepEquals(own, isOn)
+                ? isOn
+                : new JsonObject { ["Type"] = "And", ["Conditions"] = new JsonArray(own.DeepClone(), isOn) };
+        }
+
+        void FollowModel(JsonNode? condition)
+        {
+            if (condition is JsonArray conditions)
+                foreach (var each in conditions) FollowModel(each);
+            if (condition is not JsonObject node) return;
+            if (Json.GetString(node["Setting"]) is { } setting && setting == movedFrom) node["Setting"] = option["Id"]!.DeepClone();
+            FollowModel(node["Condition"]);
+            FollowModel(node["Conditions"]);
+        }
     }
 
     /// <summary>

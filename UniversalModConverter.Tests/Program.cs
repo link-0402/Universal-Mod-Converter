@@ -30,6 +30,7 @@ var tests = new (string Name, Action Run)[]
     ("Binary path extraction and rewrite", TestBinaryPaths),
     ("Binary rewrite rejects length changes", TestBinaryLength),
     ("Path containment", TestContainment),
+    ("Only a folder directly in Penumbra's mod folder is a mod of its", TestDirectChild),
     ("Case-folded collision rejection", TestCaseCollision),
     ("Source fingerprint detects changes", TestSourceFingerprint),
     ("Weighted racial deformation", TestDeformation),
@@ -133,6 +134,20 @@ static void TestContainment()
     Equal(Path.GetFullPath(Path.Combine(root, "a", "b")), PathSafety.ResolveRelative(root, "a/b"));
     Throws<InvalidDataException>(() => PathSafety.ResolveRelative(root, "../escape"));
     Throws<InvalidDataException>(() => PathSafety.ResolveRelative(root, Path.GetFullPath(Path.Combine(root, "absolute"))));
+}
+
+// Penumbra finds a mod by its folder's name alone: told about D:\Mods\Foo it acts on, or deletes, its own Foo.
+static void TestDirectChild()
+{
+    var root = Path.Combine(Path.GetTempPath(), "umc-penumbra");
+    True(PathSafety.IsDirectChild(root, Path.Combine(root, "Foo")));
+    True(PathSafety.IsDirectChild(root + Path.DirectorySeparatorChar, Path.Combine(root.ToUpperInvariant(), "Foo") + Path.DirectorySeparatorChar));
+    True(!PathSafety.IsDirectChild(root, Path.Combine(Path.GetTempPath(), "other", "Foo")));
+    True(!PathSafety.IsDirectChild(root, Path.Combine(root, "nested", "Foo")));
+    True(!PathSafety.IsDirectChild(root, root));
+    True(!PathSafety.IsDirectChild(root + "-2", Path.Combine(root, "Foo")));
+    True(!PathSafety.IsDirectChild(null, Path.Combine(root, "Foo")));
+    True(!PathSafety.IsDirectChild(root, ""));
 }
 
 static void TestCaseCollision()
