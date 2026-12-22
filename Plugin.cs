@@ -45,6 +45,8 @@ public sealed class Plugin : IDalamudPlugin
     private  ConfigWindow          ConfigWindow  { get; }
     private  MainWindow            MainWindow    { get; }
     private  MergeWindow           MergeWindow   { get; }
+    private  HistoryWindow         HistoryWindow { get; }
+    internal PartsWindow           PartsWindow   { get; }
 
     private const string CommandName    = "/umc";
     private const string CommandConfig  = "/umcconfig";
@@ -73,12 +75,16 @@ public sealed class Plugin : IDalamudPlugin
 
         // ── Windows ───────────────────────────────────────────────────────────
         ConfigWindow = new ConfigWindow(this);
+        PartsWindow  = new PartsWindow(this); // Before the main window, whose plan rows open it.
         MainWindow   = new MainWindow(this);
         MergeWindow  = new MergeWindow(this);
+        HistoryWindow = new HistoryWindow(this);
 
         WindowSystem.AddWindow(ConfigWindow);
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(MergeWindow);
+        WindowSystem.AddWindow(HistoryWindow);
+        WindowSystem.AddWindow(PartsWindow);
 
         // ── Commands ──────────────────────────────────────────────────────────
         CommandManager.AddHandler(CommandName, new CommandInfo(OnMainCommand)
@@ -178,6 +184,8 @@ public sealed class Plugin : IDalamudPlugin
         ConfigWindow.Dispose();
         MainWindow.Dispose();
         MergeWindow.Dispose();
+        HistoryWindow.Dispose();
+        PartsWindow.Dispose();
 
         CommandManager.RemoveHandler(CommandName);
         CommandManager.RemoveHandler(CommandConfig);
@@ -194,6 +202,7 @@ public sealed class Plugin : IDalamudPlugin
     public void ToggleMainUi()   => MainWindow.Toggle();
     public void ToggleConfigUi() => ConfigWindow.Toggle();
     public void ToggleMergeUi()  => MergeWindow.Toggle();
+    public void ToggleHistoryUi() => HistoryWindow.Toggle();
 
     private void OnFrameworkUpdate(IFramework framework)
     {

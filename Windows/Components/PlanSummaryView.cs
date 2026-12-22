@@ -3,45 +3,31 @@ using System.Collections.Generic;
 using System.Linq;
 using UniversalModConverter.Core;
 using UniversalModConverter.Models;
-using UniversalModConverter.Session;
-using UniversalModConverter.Windows.Ui;
-using Dalamud.Bindings.ImGui;
 
 namespace UniversalModConverter.Windows.Components;
 
 /// <summary>
-/// The Plan tab without Advanced details. What gets converted is listed in the conversion plan
-/// under the item pickers, with its icons and switches, so this only adds what changes the
-/// shape of the mod: the option groups it gains, and those a new mod leaves out. The tables of
-/// game paths, metadata entries and file operations live behind Advanced details.
+/// What a plan does to the shape of the mod, in words: the option groups it adds, and those a new
+/// mod leaves out. Part of the output description's tooltip.
 /// </summary>
 internal static class PlanSummaryView
 {
-    public static void Draw(ConverterSession session, ConversionTask task)
+    /// <summary>The group changes of a planned task as a paragraph, or null when there are none.</summary>
+    public static string? GroupChanges(ConversionTask task)
     {
+        if (!task.IsPlanned) return null;
         var groups = Changes(task).Where(c => c.Category == "Group").ToList();
-        var created = groups.Where(c => c.From.StartsWith("new ", StringComparison.Ordinal))
-            .DistinctBy(c => c.Scope).ToList();
-        var dropped = groups.Where(c => c.To.StartsWith("not included", StringComparison.Ordinal))
-            .Select(c => c.Scope).Distinct().ToList();
+        var created = groups.Where(c => c.From.StartsWith("new ", StringComparison.Ordinal)).Select(c => c.Scope).Distinct().ToList();
+        var dropped = groups.Where(c => c.To.StartsWith("not included", StringComparison.Ordinal)).Select(c => c.Scope).Distinct().ToList();
 
-        if (created.Count > 0)
-        {
-            ImGui.TextUnformatted(created.Count == 1 ? "Adds an option group:" : $"Adds {created.Count} option groups:");
-            foreach (var group in created)
-                Widgets.MutedWrapped($"• '{group.Scope}': {group.To}");
-            ImGui.Spacing();
-        }
-        if (dropped.Count > 0)
-        {
-            Widgets.MutedWrapped($"Left out of the new mod, since they hold nothing it converts: " +
-                                 string.Join(", ", dropped.Select(name => $"'{name}'")) + ".");
-            ImGui.Spacing();
-        }
-
-        Widgets.MutedWrapped("What gets converted is listed in the conversion plan under the item pickers. " +
-                             "Turn on Advanced details to see every path, metadata entry and file it changes.");
+        var parts = new List<string>();
+        if (created.Count > 0) parts.Add($"Adds {(created.Count == 1 ? "the option group" : $"{created.Count} option groups:")} {Names(created)}.");
+        if (dropped.Count > 0) parts.Add($"Leaves out {Names(dropped)}, which {(dropped.Count == 1 ? "holds" : "hold")} nothing it converts.");
+        return parts.Count == 0 ? null : string.Join("\n", parts);
     }
+
+    private static string Names(List<string> names)
+        => string.Join(", ", names.Take(10).Select(name => $"'{name}'")) + (names.Count > 10 ? $" and {names.Count - 10} more" : string.Empty);
 
     /// <summary>The preview lines of every plan the task holds: the one conversion's, or each accepted one of a run.</summary>
     private static IEnumerable<GearPlanChange> Changes(ConversionTask task)

@@ -71,6 +71,9 @@ public sealed class LogStore
             ? Enumerable.Empty<LogEntry>()
             : _entries.Where(e => e.Operation == LastConversionOperation);
 
+    /// <summary>What was logged since the last conversion or revert began.</summary>
+    public IEnumerable<LogEntry> LastOperation() => _entries.Where(e => e.Operation == _operation);
+
     /// <summary>The converters report through plain strings; recover the severity from their prefixes.</summary>
     private static LogLevel Classify(string message)
     {

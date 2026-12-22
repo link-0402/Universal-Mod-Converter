@@ -277,7 +277,7 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
     }
 
     /// <summary>
-    /// The models the converted customization ships, for the Mesh groups tab: every model of the
+    /// The models the converted customization ships, for the Parts window: every model of the
     /// source that the mod loads at a path the conversion moves, under the name it will have once
     /// converted. Converting never adds, removes or reorders meshes, so the file as it is now
     /// lists the same groups; only their material names change, as the planned patches say. The

@@ -117,7 +117,7 @@ internal sealed class ConversionCards(ConverterSession session)
     private void DrawSourceList()
     {
         var items = session.DetectedItems;
-        Widgets.Muted($"{items.Count} convertible roots in this mod:");
+        Widgets.Muted($"{items.Count} convertible items in this mod:");
 
         if (_sourceFilterMod != session.ModDirectory)
         {
@@ -154,7 +154,7 @@ internal sealed class ConversionCards(ConverterSession session)
         if (!list.Success) return;
         if (filtered.Count == 0)
         {
-            Widgets.Muted("No root matches.");
+            Widgets.Muted("Nothing matches.");
             return;
         }
 

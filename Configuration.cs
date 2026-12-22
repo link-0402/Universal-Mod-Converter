@@ -15,7 +15,7 @@ public class Configuration : IPluginConfiguration
     /// <summary>Last-used mod directory path (the folder containing meta.json).</summary>
     public string LastModDirectory { get; set; } = string.Empty;
 
-    /// <summary>Mesh groups tab: the player's character shows the model without the unticked groups and parts.</summary>
+    /// <summary>Parts window: the player's character shows the model without the unticked groups and parts.</summary>
     public bool MeshPreviewOnCharacter { get; set; }
 
     /// <summary>Where Apply writes: a new mod, this mod in place, or added to this mod.</summary>
@@ -66,15 +66,15 @@ public class Configuration : IPluginConfiguration
     public bool ConfirmInPlace { get; set; } = true;
 
     /// <summary>
-    /// Show the plan's tables (every path, metadata entry and file operation), fingerprints, bone
-    /// resolutions and the raw diagnostic codes in the plan view.
+    /// Show the Details and Log tabs in the main window: the plan's tables (every path, metadata
+    /// entry and file operation), fingerprints, bone resolutions, every note with its raw code, and the log.
     /// </summary>
     public bool ShowAdvancedDetails { get; set; }
 
     /// <summary>Width of the mod browser pane, in unscaled pixels.</summary>
     public float ModBrowserWidth { get; set; } = 250f;
 
-    /// <summary>Height of the From and To cards, in unscaled pixels.</summary>
+    /// <summary>Height of the From and To cards, in unscaled pixels; without the technical details they fill the window.</summary>
     public float CardsHeight { get; set; } = 420f;
 
     /// <summary>Height of the conversion plan card, in unscaled pixels.</summary>

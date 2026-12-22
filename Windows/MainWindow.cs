@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Components;
@@ -14,7 +13,8 @@ namespace UniversalModConverter.Windows;
 
 /// <summary>
 /// Primary plugin window. A resizable mod browser on the left; on the right the conversion
-/// workspace (source → target, output, actions, result) above Plan / Log / History tabs.
+/// workspace: source → target, the plan, output and the convert button, the result. The setting
+/// "Show technical details" adds Details and Log tabs at the bottom.
 /// All state lives in <see cref="ConverterSession"/>; this class only lays things out.
 /// </summary>
 public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
@@ -33,18 +33,12 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
     private readonly ConversionCards  _cards;
     private readonly QueuePanel       _queue;
     private readonly ActionPanels     _actions;
+    private readonly ResultView       _result;
     private readonly PlanView         _plan;
     private readonly LogView          _log;
-    private readonly HistoryView      _history;
 
-    private readonly MeshGroupsView   _meshes;
-
-    private enum Tab { None, Plan, Meshes, Log }
-
-    private int  _lastLogCount;
-    private Tab  _selectTab = Tab.None;
-    private object? _lastTask;
-    private string? _lastBlockedPlan;
+    /// <summary>How tall everything below the source and target cards was last frame.</summary>
+    private float _belowCards;
 
     public MainWindow(Plugin plugin) : base(
         "Universal Mod Converter###UMCMain",
@@ -54,12 +48,11 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         _session = plugin.Session;
         _browser = new ModBrowserPanel(_session);
         _cards   = new ConversionCards(_session);
-        _queue   = new QueuePanel(_session);
+        _queue   = new QueuePanel(_session, plugin.PartsWindow);
         _actions = new ActionPanels(_session, plugin.Configuration, _confirm);
-        _plan    = new PlanView(_session, plugin.Configuration);
+        _result  = new ResultView(_session, _confirm);
+        _plan    = new PlanView(_session);
         _log     = new LogView(_session.Log);
-        _history = new HistoryView(_session, _actions);
-        _meshes  = new MeshGroupsView(_session, plugin);
 
         Size          = new Vector2(1000, 720);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -132,12 +125,13 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
             Widgets.Tooltip("Mods are opened by folder path, and new mods must be added to Penumbra manually.");
         }
 
-        const string merge = "Merge modpacks";
-        float iconWidth;
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-            iconWidth = ImGui.CalcTextSize(FontAwesomeIcon.ObjectGroup.ToIconString()).X;
-        var style = ImGui.GetStyle();
-        Lu.AlignRight(iconWidth + style.ItemInnerSpacing.X + ImGui.CalcTextSize(merge).X + style.FramePadding.X * 2);
+        const string history = "History";
+        const string merge   = "Merge modpacks";
+        Lu.AlignRight(Widgets.IconTextButtonWidth(FontAwesomeIcon.History, history) + ImGui.GetStyle().ItemSpacing.X +
+                      Widgets.IconTextButtonWidth(FontAwesomeIcon.ObjectGroup, merge));
+        if (Widgets.IconTextButton(FontAwesomeIcon.History, history, null, "Past conversions, and reverting them."))
+            _plugin.ToggleHistoryUi();
+        ImGui.SameLine();
         if (Widgets.IconTextButton(FontAwesomeIcon.ObjectGroup, merge, null,
                 "Combine two modpacks into one new mod, e.g. a base mod and a separate pack of upscaled models."))
             _plugin.ToggleMergeUi();
@@ -165,10 +159,11 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
     }
 
     /// <summary>
-    /// A draggable divider below a panel <paramref name="height"/> tall; returns the panel's new
-    /// unscaled height while it is dragged, and saves the configuration when the drag ends.
+    /// A draggable divider below a panel <paramref name="height"/> tall, or above it when
+    /// <paramref name="above"/> is set; returns the panel's new unscaled height while it is
+    /// dragged, and saves the configuration when the drag ends.
     /// </summary>
-    private float? DrawHeightSplitter(string id, float height, float minHeight)
+    private float? DrawHeightSplitter(string id, float height, float minHeight, bool above = false)
     {
         var size = new Vector2(ImGui.GetContentRegionAvail().X, 8f * Theme.Scale);
         ImGui.InvisibleButton(id, size);
@@ -182,7 +177,7 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         ImGui.GetWindowDrawList().AddLine(new Vector2(min.X, y), new Vector2(min.X + size.X, y), ImGui.GetColorU32(line));
 
         if (ImGui.IsItemDeactivated()) _plugin.Configuration.Save();
-        var delta = ImGui.GetIO().MouseDelta.Y;
+        var delta = above ? -ImGui.GetIO().MouseDelta.Y : ImGui.GetIO().MouseDelta.Y;
         return active && delta != 0 ? Math.Max(minHeight, (height + delta) / Theme.Scale) : null;
     }
 
@@ -197,12 +192,27 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         var config = _plugin.Configuration;
         DrawModHeader();
         ImGui.Spacing();
-        var cardsHeight = Math.Max(MinCardsHeight, config.CardsHeight) * Theme.Scale;
-        _cards.Draw(cardsHeight);
-        if (DrawHeightSplitter("##CardsSplitter", cardsHeight, MinCardsHeight) is { } cards) config.CardsHeight = cards;
+        var top        = ImGui.GetCursorPosY();
+        var details    = config.ShowAdvancedDetails;
         var planHeight = Math.Max(MinPlanHeight, config.PlanHeight) * Theme.Scale;
-        _queue.Draw(planHeight);
-        if (DrawHeightSplitter("##PlanSplitter", planHeight, MinPlanHeight) is { } plan) config.PlanHeight = plan;
+        // With nothing below the output, the cards take the room that is left.
+        var cardsHeight = details
+            ? Math.Max(MinCardsHeight, config.CardsHeight) * Theme.Scale
+            : Math.Max(MinCardsHeight * Theme.Scale, MathF.Floor(ImGui.GetContentRegionAvail().Y - _belowCards));
+        _cards.Draw(cardsHeight);
+        if (details)
+        {
+            if (DrawHeightSplitter("##CardsSplitter", cardsHeight, MinCardsHeight) is { } cards) config.CardsHeight = cards;
+            _queue.Draw(planHeight);
+            if (DrawHeightSplitter("##PlanSplitter", planHeight, MinPlanHeight) is { } plan) config.PlanHeight = plan;
+        }
+        else
+        {
+            if (DrawHeightSplitter("##CardsSplitter", planHeight, MinPlanHeight, above: true) is { } plan) config.PlanHeight = plan;
+            _queue.Draw(planHeight);
+            ImGui.Spacing();
+        }
+
         Widgets.BeginAutoCard("##OutputCard");
         try
         {
@@ -210,7 +220,10 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
             _actions.DrawActions();
         }
         finally { Widgets.EndAutoCard(); }
-        _actions.DrawResult();
+        _result.Draw();
+        _belowCards = ImGui.GetCursorPosY() - top - cardsHeight;
+
+        if (!details) return;
         ImGui.Spacing();
         DrawTabs();
     }
@@ -244,55 +257,16 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
 
     private void DrawTabs()
     {
-        // Jump to the log when a conversion or revert writes new entries.
-        if (_session.Log.Entries.Count != _lastLogCount)
-        {
-            if (_session.Runner.CurrentLabel is "Converting" or "Reverting") _selectTab = Tab.Log;
-            _lastLogCount = _session.Log.Entries.Count;
-        }
-
-        // A new cross-slot plan opens the mesh groups, since that is what needs a decision.
-        if (!ReferenceEquals(_lastTask, _session.Task))
-        {
-            _lastTask = _session.Task;
-            if (_session.PlanIsCrossSlot && _meshes.ModelCount > 0) _selectTab = Tab.Meshes;
-        }
-
-        // A fresh preview that something stops opens the Plan tab, where the problem is listed
-        // ("See the plan below"); otherwise the window stays on the last run's log.
-        var task = _session.Task;
-        var blocked = _session.PlanIsCurrent && task.HasBlockers
-            ? task.PlanFingerprint + "\n" + string.Join("\n", task.Diagnostics.Where(d => d.IsBlocker).Select(d => d.Message))
-            : null;
-        if (blocked != null && blocked != _lastBlockedPlan) _selectTab = Tab.Plan;
-        _lastBlockedPlan = blocked;
-
         using var bar = ImRaii.TabBar("##Tabs");
         if (!bar.Success) return;
 
-        ImGuiTabItemFlags Flags(Tab tab) => _selectTab == tab ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
-        var planFlags   = Flags(Tab.Plan);
-        var meshFlags   = Flags(Tab.Meshes);
-        var logFlags    = Flags(Tab.Log);
-        _selectTab = Tab.None;
-
-        var diagnostics = _session.Task.IsPlanned ? _session.Task.Diagnostics.Count : 0;
-        using (var tab = ImRaii.TabItem(diagnostics > 0 ? $"Plan ({diagnostics})###Plan" : "Plan###Plan", planFlags))
+        using (var tab = ImRaii.TabItem("Details"))
         {
             if (tab.Success) _plan.Draw();
         }
-        var models = _meshes.ModelCount;
-        using (var tab = ImRaii.TabItem(models > 0 ? $"Mesh groups ({models})###Meshes" : "Mesh groups###Meshes", meshFlags))
-        {
-            if (tab.Success) _meshes.Draw();
-        }
-        using (var tab = ImRaii.TabItem("Log###Log", logFlags))
+        using (var tab = ImRaii.TabItem("Log"))
         {
             if (tab.Success) _log.Draw(240f * Theme.Scale);
-        }
-        using (var tab = ImRaii.TabItem($"History ({_session.History.Records.Count})###History"))
-        {
-            if (tab.Success) _history.Draw();
         }
     }
 }

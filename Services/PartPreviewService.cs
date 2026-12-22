@@ -10,11 +10,11 @@ using Dalamud.Plugin.Services;
 namespace UniversalModConverter.Services;
 
 /// <summary>
-/// Shows the Mesh groups choices on the player's character: while the preview is on, the
+/// Shows the Parts window's choices on the player's character: while the preview is on, the
 /// character wearing the source item shows the model with every unticked mesh group and part
 /// hidden, and it is redrawn whenever a checkbox changes. A copy of the source model with those
-/// parts hidden is handed to Penumbra as a temporary mod; turning the preview off, or leaving
-/// the tab, takes it away again.
+/// parts hidden is handed to Penumbra as a temporary mod; turning the preview off, or closing
+/// the window, takes it away again.
 ///
 /// The source model is used, not the converted one: the character wears the source item, and
 /// converting never reorders meshes or parts, so the indices of both agree. The models are
@@ -31,7 +31,7 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
     /// <summary>Clicks in quick succession are drawn once, after the last of them.</summary>
     private static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(150);
 
-    /// <summary>How long without a request (tab left, window closed, preview off) before the model is restored.</summary>
+    /// <summary>How long without a request (window closed, preview off) before the model is restored.</summary>
     private static readonly TimeSpan LeaveDelay = TimeSpan.FromMilliseconds(400);
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "UniversalModConverter-preview");
@@ -174,7 +174,7 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
         _files = build.Files;
 
         Problem = build.Failed > 0
-            ? $"{build.Failed} model(s) could not be prepared for the preview, so your character shows them unchanged. The log says why."
+            ? $"{build.Failed} model(s) could not be prepared for the preview, so your character shows them unchanged. /xllog says why."
             : null;
 
         if (build.Paths.Count > 0 && penumbra.AddTemporaryModAll(Tag, build.Paths, Priority))
@@ -184,7 +184,7 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
         }
         else if (build.Paths.Count > 0)
         {
-            Problem = "Penumbra did not accept the preview, so your character shows the original item unchanged. The log says why.";
+            Problem = "Penumbra did not accept the preview, so your character shows the original item unchanged. /xllog says why.";
             if (_active)
             {
                 penumbra.RemoveTemporaryModAll(Tag, Priority);

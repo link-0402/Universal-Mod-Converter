@@ -13,8 +13,8 @@ using Dalamud.Interface.Utility.Raii;
 
 namespace UniversalModConverter.Windows.Components;
 
-/// <summary>The previewed plan: diagnostics first, then one filterable table per change category.</summary>
-internal sealed class PlanView(ConverterSession session, Configuration config)
+/// <summary>The Details tab: every note of the previewed plan, then one filterable table per change category.</summary>
+internal sealed class PlanView(ConverterSession session)
 {
     private enum Cell
     {
@@ -55,23 +55,7 @@ internal sealed class PlanView(ConverterSession session, Configuration config)
         }
 
         DrawHeader(task);
-        DrawDiagnostics(task, config);
-
-        var advanced = config.ShowAdvancedDetails;
-        if (ImGui.Checkbox("Advanced details", ref advanced))
-        {
-            config.ShowAdvancedDetails = advanced;
-            config.Save();
-        }
-        Widgets.Tooltip("Every game path, metadata entry and file operation the conversion produces, " +
-                        "plus fingerprints and bone resolution.");
-
-        ImGui.Spacing();
-        if (!config.ShowAdvancedDetails)
-        {
-            PlanSummaryView.Draw(session, task);
-            return;
-        }
+        DrawDiagnostics(task);
 
         EnsureModel(task);
         var filterWidth = Math.Min(320f * Theme.Scale, ImGui.GetContentRegionAvail().X);
@@ -109,8 +93,7 @@ internal sealed class PlanView(ConverterSession session, Configuration config)
             Widgets.ColoredWrapped(Theme.Danger, task.ErrorMessage);
             ImGui.Spacing();
         }
-        Widgets.MutedWrapped("Add a conversion to the plan and it is previewed here: every path, reference and metadata " +
-                             "entry it changes. Nothing is written until you apply it.");
+        Widgets.MutedWrapped("Every path, reference and metadata entry the plan changes is listed here.");
     }
 
     private void DrawHeader(ConversionTask task)
@@ -186,14 +169,14 @@ internal sealed class PlanView(ConverterSession session, Configuration config)
         _                             => "In place",
     };
 
-    private static void DrawDiagnostics(ConversionTask task, Configuration config)
+    private static void DrawDiagnostics(ConversionTask task)
     {
         if (task.Diagnostics.Count == 0) return;
 
         var blockers = task.Diagnostics.Count(d => d.IsBlocker);
         var notes    = task.Diagnostics.Count - blockers;
         var problems = blockers == 1 ? "1 problem to fix" : $"{blockers} problems to fix";
-        var checks   = notes == 1 ? "1 thing to check" : $"{notes} things to check";
+        var checks   = notes == 1 ? "1 note" : $"{notes} notes";
         var title    = blockers > 0 ? problems + (notes > 0 ? $", {checks}" : string.Empty) : checks;
         ImGui.SetNextItemOpen(true, ImGuiCond.Appearing);
         bool open;
@@ -213,12 +196,7 @@ internal sealed class PlanView(ConverterSession session, Configuration config)
             ImGui.TableNextColumn();
             Widgets.Icon(diagnostic.IsBlocker ? FontAwesomeIcon.TimesCircle : FontAwesomeIcon.ExclamationTriangle, tint);
             ImGui.SameLine();
-            // The raw code is what to quote in a bug report, so it stays one hover away.
-            ImGui.TextColored(tint, config.ShowAdvancedDetails
-                ? diagnostic.Code
-                : DiagnosticText.Title(diagnostic.Code));
-            if (!config.ShowAdvancedDetails && DiagnosticText.HasTitle(diagnostic.Code))
-                Widgets.Tooltip(diagnostic.Code);
+            ImGui.TextColored(tint, diagnostic.Code);
             Widgets.CopyOnRightClick($"[{diagnostic.Code}] {diagnostic.Message}", false);
             ImGui.TableNextColumn();
             ImGui.TextWrapped(diagnostic.Message);

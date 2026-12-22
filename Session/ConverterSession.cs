@@ -432,7 +432,16 @@ public sealed partial class ConverterSession
     private DateTime _lastInputChange = DateTime.MinValue;
 
     /// <summary>A plan exists and was made from exactly the current inputs.</summary>
-    public bool PlanIsCurrent => Task.IsPlanned && _plannedVersion == _planVersion;
+    public bool PlanIsCurrent => Task.IsPlanned && PlanIsSettled;
+
+    /// <summary>
+    /// <see cref="Task"/> is what came of previewing the current inputs, a preview that failed
+    /// included; its problems and notes are about what the plan holds now.
+    /// </summary>
+    public bool PlanIsSettled => _plannedVersion == _planVersion;
+
+    /// <summary>The one conversion <see cref="Task"/> was previewed from; null when it is a run of several.</summary>
+    private Guid? _plannedEntry;
 
     public ResultBanner? Result { get; set; }
 
@@ -589,8 +598,8 @@ public sealed partial class ConverterSession
         get
         {
             if (PreviewBlockReason is { } reason) return reason;
-            if (!Task.IsPlanned || !PlanIsCurrent) return "Updating the preview";
-            if (Task.HasBlockers) return "The plan has problems. Fix them first; they are listed in the Plan tab.";
+            if (!PlanIsSettled) return "Updating the preview";
+            if (Task.HasBlockers || !Task.IsPlanned) return "Fix what stops this conversion first; it is listed above this button.";
             if (Task.IsApplied) return "This plan was already applied.";
             if (_queue.Count > 0 && _queue.All(e => !e.Enabled)) return "Enable at least one conversion in the plan.";
             if (EffectiveOutputMode.IsNewMod())
@@ -1133,6 +1142,7 @@ public sealed partial class ConverterSession
         }
 
         var version = _planVersion;
+        var single = enabled.Count == 1 ? enabled[0].Id : (Guid?)null;
         if (_keepResultThroughPreview) _keepResultThroughPreview = false;
         else Result = null;
 
@@ -1145,6 +1155,7 @@ public sealed partial class ConverterSession
             CarryOverMeshRemovals(Task, planned);
             ApplyForcedMeshRemovals(planned);
             Task = planned;
+            _plannedEntry = single;
             _plannedVersion = version;
             ShowEntryResults(planned);
             if (planned.IsPlanned)
@@ -1164,7 +1175,7 @@ public sealed partial class ConverterSession
                     : $"{planned.PlannedRenames.Count(r => !r.KeepsOriginal)} rename(s), {planned.PlannedRenames.Count(r => r.KeepsOriginal)} file(s) copied, {planned.PlannedJsonChanges.Sum(j => j.Changes.Count)} metadata change(s), " +
                       $"{planned.PlannedBinaryPatches.Sum(b => b.Patches.Count)} binary patch(es), {planned.PlannedMdlChanges.Count} model rewrite(s)";
                 Log.Add(LogLevel.Info, $"Preview {description}: {counts}.");
-                // The Plan tab lists them too, but the log is where a failed run is looked for.
+                // The output card lists them too, but the log is what a bug report quotes.
                 foreach (var blocker in planned.Diagnostics.Where(d => d.IsBlocker))
                     Log.Add(LogLevel.Error, $"Problem: {blocker.Message}");
             }
@@ -1175,6 +1186,7 @@ public sealed partial class ConverterSession
             task.ErrorMessage = ex.Message;
             task.Diagnostics.Add(new PlanDiagnostic("planning_failed", ex.Message, true));
             Task = task;
+            _plannedEntry = single;
             _plannedVersion = version;
             ShowEntryResults(task);
             Log.Add(LogLevel.Error, $"Preview failed: {ex.Message}");
@@ -1196,12 +1208,28 @@ public sealed partial class ConverterSession
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Mesh groups
+    // Model parts
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// <summary>A planned gear conversion, the only one or one of a run, moves a model to a different slot.</summary>
-    public bool PlanIsCrossSlot
-        => Task.GearConversions().Any(c => c.Plan.Request.Source.Slot != c.Plan.Request.Target.Slot);
+    /// <summary>
+    /// The models the last preview made for a plan entry. They stay while the plan is previewed
+    /// again, and are empty for an entry it left out or that ships none.
+    /// </summary>
+    public IReadOnlyList<GearOutputModel> OutputModelsOf(QueuedConversion entry)
+    {
+        if (!Task.IsPlanned) return [];
+        if (!Task.IsQueue) return _plannedEntry == entry.Id ? Task.OutputModels : [];
+        if (Task.Entries.FirstOrDefault(e => e.Id == entry.Id) is not { Enabled: true, Rejected: false } planned) return [];
+        return planned.Plan is GearConversionPlan gear
+            ? Task.OutputModels.Where(m => m.Conversion == gear.Request).ToList()
+            : planned.Task.OutputModels;
+    }
+
+    /// <summary>What a plan entry moves to which item, or null when it is not a planned gear conversion.</summary>
+    public GearConversionRequest? GearRequestOf(QueuedConversion entry)
+        => !Task.IsQueue
+            ? _plannedEntry == entry.Id ? Task.GearPlan?.Request : null
+            : (Task.Entries.FirstOrDefault(e => e.Id == entry.Id)?.Plan as GearConversionPlan)?.Request;
 
     /// <summary>Why mesh groups cannot be edited right now, or null.</summary>
     public string? MeshEditBlockReason
@@ -1438,7 +1466,7 @@ public sealed partial class ConverterSession
                 _keepResultThroughPreview = true;
                 Result = new ResultBanner(BannerKind.Error,
                     task.ResultStatus == ConversionResultStatus.RolledBack ? "Conversion rolled back" : "Conversion failed",
-                    task.ErrorMessage ?? "See the log for details.");
+                    task.ErrorMessage ?? "Something went wrong while writing the mod. Copy the log for a bug report.");
                 return;
             }
 
@@ -1574,7 +1602,7 @@ public sealed partial class ConverterSession
     }
 
     private static string ProblemSuffix(int problems)
-        => problems == 0 ? string.Empty : $" Verification found {problems} problem(s); see the log.";
+        => problems == 0 ? string.Empty : $" Verification found {problems} problem(s); copy the log to see them.";
 
     // ─────────────────────────────────────────────────────────────────────────
     // Revert

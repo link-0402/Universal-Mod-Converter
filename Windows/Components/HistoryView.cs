@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using UniversalModConverter.Core;
 using UniversalModConverter.Session;
@@ -9,7 +10,7 @@ using Dalamud.Interface.Utility.Raii;
 namespace UniversalModConverter.Windows.Components;
 
 /// <summary>Past conversions with a Revert action.</summary>
-internal sealed class HistoryView(ConverterSession session, ActionPanels actions)
+internal sealed class HistoryView(ConverterSession session, Action<ConversionRecord> requestRevert)
 {
     public void Draw()
     {
@@ -77,8 +78,8 @@ internal sealed class HistoryView(ConverterSession session, ActionPanels actions
                 ConverterSession.OpenFolder(folder!);
             ImGui.SameLine();
             if (!record.IsReverted &&
-                Widgets.IconButton("##Revert", FontAwesomeIcon.Undo, ActionPanels.RevertTooltip(record), reason))
-                actions.RequestRevert(record);
+                Widgets.IconButton("##Revert", FontAwesomeIcon.Undo, ResultView.RevertTooltip(record), reason))
+                requestRevert(record);
         }
     }
 }

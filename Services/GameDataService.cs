@@ -487,7 +487,7 @@ public sealed class GameDataService : IGameFileProvider
     public GameItem? FindItem(GearItem item)
     {
         if (!ItemsReady) return null;
-        // The Mesh groups tab asks every frame, and the answer never changes once the items are in.
+        // The Parts window asks every frame, and the answer never changes once the items are in.
         return _foundItems.GetOrAdd(item, key =>
         {
             var candidates = GetItemCache()

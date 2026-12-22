@@ -73,7 +73,7 @@ internal static partial class GearConversionTests
     ];
 
     /// <summary>
-    /// The Mesh groups tab edits what the conversion wrote. Another item the mod has under the
+    /// The Parts window edits what the conversion wrote. Another item the mod has under the
     /// target's set (its top, beside the gloves the body converts into) is not part of that.
     /// </summary>
     private static void MeshGroupsListOnlyConvertedModels()
@@ -2322,7 +2322,7 @@ internal static partial class GearConversionTests
         Assert.True(plan.Diagnostics.All(d => d.Code != "converted_option_refused"),
             string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
 
-        // The Mesh groups tab finds the model in its new option, with the file it came from.
+        // The Parts window finds the model in its new option, with the file it came from.
         var output = GearOutputModels.Collect(plan, mod.Path).Single();
         Assert.Equal("Body / Target body", output.Options.Single());
         Assert.Equal(new ConvertedOptionPlacement("Body", "Target body", TurnedMulti: true, NewGroup: false), plan.ConvertedPlacement);

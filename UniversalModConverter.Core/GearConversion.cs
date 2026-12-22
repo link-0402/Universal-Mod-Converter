@@ -102,7 +102,7 @@ public sealed class GearConversionPlan : ModFilePlan
     /// <summary>
     /// The mod file each converted model came from, by the container holding it and the model's
     /// target game path. Converting renames paths but never reorders meshes or parts, so the
-    /// source file shows the same parts at the same indices; the Mesh groups tab previews them
+    /// source file shows the same parts at the same indices; the Parts window previews them
     /// on a character wearing the source item.
     /// </summary>
     public Dictionary<(ContainerAddress Container, string TargetPath), string> ModelSources { get; } = [];
@@ -900,7 +900,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         /// slots send body materials (skin, bibo, pubes, piercings) to the character's body. So
         /// such a material in a model moved to an accessory is never found. Unused ones are
         /// dropped here; mesh groups with geometry still using one are switched off by the
-        /// session, which leaves the parts in place so the Mesh groups tab lines up with the
+        /// session, which leaves the parts in place so the Parts window lines up with the
         /// source model. Groups without vertices are left alone: working accessory mods carry
         /// them (a ring with empty bibo groups still shows).
         /// </summary>
@@ -917,7 +917,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     Warn("accessory_skin_material",
                         $"{origin} has parts with body materials ({string.Join(", ", listed)}), which an accessory cannot " +
                         "load, so the game would not show the model. As an MDL version 5 model it cannot be edited here: " +
-                        "re-export it with a current tool, then leave those parts out in the Mesh groups tab.");
+                        "re-export it with a current tool, then leave those parts out with the plan row's Parts button.");
                 return data;
             }
 
@@ -926,10 +926,10 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 .Select(m => m.MaterialIndex < model.Materials.Length ? model.Materials[m.MaterialIndex] : null)
                 .OfType<string>().Where(ResourceReferences.IsSkinMaterial).Distinct().ToList();
             if (skin.Count > 0)
-                Warn("accessory_skin_material",
+                Warn("accessory_skin_left_out",
                     $"{origin} has parts with body materials ({string.Join(", ", skin)}): skin, bibo, pubes or piercings. " +
                     "An accessory looks for its materials in its own folder and cannot load these, so those mesh groups " +
-                    "are switched off in the Mesh groups tab.");
+                    "are left out.");
 
             var unused = model.RemoveUnusedMaterials();
             if (unused.Count == 0) return data;
@@ -1384,7 +1384,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         /// <summary>
         /// Whether a converted copy may serve several conversions of a run. A model's may not: the
-        /// Mesh groups tab edits each conversion's own model.
+        /// Parts window edits each conversion's own model.
         /// </summary>
         private static bool SharesAcrossRun(string fullPath) => !fullPath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase);
 
@@ -1443,7 +1443,9 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                                 GearManipulations.Describe(manipulation), "dropped (other source variant)"));
                             break;
                         case RetargetKind.NotTransferable:
-                            Warn("metadata_not_transferable", $"{original.Label}: {outcome.Reason}");
+                            // A lost extra skeleton can stop physics; the other entries mean nothing in the new slot.
+                            Warn(Json.StringEquals(manipulation["Type"], "Est") ? "est_not_transferable" : "metadata_not_transferable",
+                                $"{original.Label}: {outcome.Reason}");
                             if (keepUnrelated) output.Add(manipulation.DeepClone());
                             break;
                         case RetargetKind.Retargeted:

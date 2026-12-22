@@ -42,18 +42,6 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
     {
         var cfg = _plugin.Configuration;
 
-        Widgets.SectionTitle("Plan");
-        var advanced = cfg.ShowAdvancedDetails;
-        if (ImGui.Checkbox("Show advanced plan details", ref advanced))
-        {
-            cfg.ShowAdvancedDetails = advanced;
-            cfg.Save();
-        }
-        Widgets.Tooltip("The same switch as Advanced details in the Plan tab: every game path, metadata entry and file " +
-                        "operation a conversion produces, fingerprints, bone resolution, and the raw codes of the " +
-                        "things to check.");
-
-        ImGui.Spacing();
         Widgets.SectionTitle("Safety");
         var confirm = cfg.ConfirmInPlace;
         if (ImGui.Checkbox("Ask before changing an existing mod", ref confirm))
@@ -69,6 +57,17 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
         DrawBackupDirectory(cfg);
         ImGui.Spacing();
         DrawRetention(cfg);
+
+        ImGui.Spacing();
+        Widgets.SectionTitle("Troubleshooting");
+        var details = cfg.ShowAdvancedDetails;
+        if (ImGui.Checkbox("Show technical details", ref details))
+        {
+            cfg.ShowAdvancedDetails = details;
+            cfg.Save();
+        }
+        Widgets.Tooltip("Adds two tabs to the bottom of the main window: Details, with every note, game path, metadata entry " +
+                        "and file operation of the plan, and the Log.");
     }
 
     private void DrawBackupDirectory(Configuration cfg)
@@ -212,7 +211,7 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
     {
         var started = _plugin.RunBackupMaintenance(manual: true, done: result =>
         {
-            _sweepMessage = result == null ? "Cleaning up failed; see the log."
+            _sweepMessage = result == null ? "Cleaning up failed; /xllog says why."
                 : result.Folders == 0 ? "Nothing to clean up."
                 : $"Removed {result.Folders} backup(s), freeing {BackupMaintenanceService.Describe(result.Bytes)}.";
             _usage = null;

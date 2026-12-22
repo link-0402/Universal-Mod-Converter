@@ -5,8 +5,8 @@ namespace UniversalModConverter.Windows.Ui;
 /// <summary>
 /// Human titles for the plan's diagnostic codes. The codes are how the converter talks to
 /// itself; a plan full of <c>inherited_by</c> and <c>no_race_file</c> asks the
-/// reader to know the source. The raw code stays reachable — in the tooltip, and in the
-/// column itself under Advanced details — because it is what to search for in a bug report.
+/// reader to know the source. The raw code stays reachable — right-clicking a note copies it, and
+/// the Details tab lists it — because it is what to search for in a bug report.
 /// </summary>
 internal static class DiagnosticText
 {
@@ -23,6 +23,11 @@ internal static class DiagnosticText
         ["invalid_pap"]            = "Animation file unreadable",
         ["missing_local_file"]     = "File missing from the mod",
         ["file_swap"]              = "File swap not converted",
+        ["versions_left_out"]      = "Other versions left out",
+        ["version_skipped"]        = "A version is left out",
+        ["version_copies"]         = "Many copies",
+        ["shared_destination"]     = "Two emotes share a file",
+        ["follower_skipped"]       = "Some races keep the game's animation",
         ["facial_swap_only"]       = "Faces can only be swapped",
         ["no_game_face"]           = "No game face there",
         ["no_face_timeline"]       = "Face plays at the game's pace",
@@ -80,6 +85,8 @@ internal static class DiagnosticText
         ["pbd_missing"]            = "Race data missing",
         ["pbd_invalid"]            = "Race data invalid",
         ["accessory_skin_material"] = "Body materials on an accessory",
+        ["race_bones_unresolved"]  = "Some parts keep their shape",
+        ["converted_option_refused"] = "No option of its own",
         ["unused_material_kept"]   = "Unused material kept",
         ["accessory_part_tags"]    = "Part toggles on an accessory",
         ["part_tags_not_merged"]   = "Part tags not renamed",
@@ -125,7 +132,4 @@ internal static class DiagnosticText
 
     /// <summary>The title to show for a code, falling back to the code itself.</summary>
     public static string Title(string code) => Titles.GetValueOrDefault(code, code);
-
-    /// <summary>True when <see cref="Title"/> returned a name rather than the raw code.</summary>
-    public static bool HasTitle(string code) => Titles.ContainsKey(code);
 }

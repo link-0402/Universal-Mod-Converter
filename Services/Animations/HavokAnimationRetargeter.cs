@@ -82,16 +82,22 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
                 catch (InvalidDataException ex) when (compress)
                 {
                     // Spline compression is lossy; if it strays too far, keep the exact frames.
-                    job.Notes.Add($"Compression was not accurate enough ({ex.Message}); the animation is stored uncompressed.");
+                    job.Details.Add($"Compression was not accurate enough ({ex.Message}); the animation is stored uncompressed.");
                     compress = false;
                 }
             }
             if (!havok.CanCompress && job.HadCompressedSource)
-                job.Notes.Add("The game's animation compressor was not found; the animation is stored uncompressed and is larger.");
+                job.Details.Add("The game's animation compressor was not found; the animation is stored uncompressed and is larger.");
 
             var output = new PapFile(pap.ReplaceHavok(saved)).WithModel(request.TargetRace, pap.ModelType);
-            return new RetargetedPap(output, [.. RivalNotes(source, request.SourceRace), .. TargetNotes(target, standards, request.TargetRace),
-                .. job.Notes], SourceText(source.Candidate, request.SourceRace));
+            // A target skeleton that has every bone the animation moves is only worth a detail.
+            var targetNotes = TargetNotes(target, standards, request.TargetRace).ToList();
+            var complete = target.Missing.IsEmpty;
+            return new RetargetedPap(output, [.. RivalNotes(source, request.SourceRace), .. complete ? [] : targetNotes, .. job.Notes],
+                SourceText(source.Candidate, request.SourceRace))
+            {
+                Details = [.. complete ? targetNotes : [], .. job.Details],
+            };
         }
         finally
         {
@@ -306,7 +312,7 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
                         container->Animations[index].ptr != container->Bindings[index].ptr->Animation.ptr)
                         throw new InvalidDataException("The file's animation list and binding list disagree.");
                 if (pap.Entries.Any(e => !e.IsBody))
-                    Notes.Add($"{pap.Entries.Count(e => !e.IsBody)} facial animation(s) are kept unchanged; they use the face skeleton.");
+                    Details.Add($"{pap.Entries.Count(e => !e.IsBody)} facial animation(s) are kept unchanged; they use the face skeleton.");
 
                 _sourceSkeleton = HavokAnimation.Materialize(source, _arena);
                 foreach (var index in bindings)
@@ -320,6 +326,9 @@ internal sealed class HavokAnimationRetargeter(HavokAnimation havok, SkeletonLib
         }
 
         public List<string> Notes { get; } = [];
+
+        /// <summary>See <see cref="RetargetedPap.Details"/>.</summary>
+        public List<string> Details { get; } = [];
 
         public bool HadCompressedSource => _clips.Any(c => c.Compressed);
 

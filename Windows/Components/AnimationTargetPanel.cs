@@ -640,9 +640,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     private void DrawRetarget(AnimationSource source)
     {
         DrawRetargetSource(source);
-        Widgets.MutedWrapped("To: only races the game has this animation for are listed. The others play their parent race's " +
-                             "(the game's race tree) and never load one of their own; the preview lists which of them each new " +
-                             "file also covers.");
+        Widgets.MutedWrapped("To: only races the game has this animation for are listed. The others play another race's.");
         DrawTargetRaces(source, 2);
     }
 

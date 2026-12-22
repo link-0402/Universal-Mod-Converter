@@ -133,6 +133,25 @@ internal static class Widgets
         return clicked;
     }
 
+    /// <summary>How wide <see cref="IconTextButton"/> draws.</summary>
+    public static float IconTextButtonWidth(FontAwesomeIcon icon, string text)
+    {
+        float iconWidth;
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            iconWidth = ImGui.CalcTextSize(icon.ToIconString()).X;
+        var style = ImGui.GetStyle();
+        return iconWidth + style.ItemInnerSpacing.X + ImGui.CalcTextSize(text).X + style.FramePadding.X * 2;
+    }
+
+    /// <summary>A radio button on the last item's line, or on a new one when the line has no room for it.</summary>
+    public static bool RadioButtonInRow(string label, bool active)
+    {
+        var width = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+        var gap   = 20f * Theme.Scale;
+        if (ImGui.GetItemRectMax().X + gap + width <= ImGui.GetWindowPos().X + ImGui.GetContentRegionMax().X) ImGui.SameLine(0, gap);
+        return ImGui.RadioButton(label, active);
+    }
+
     /// <summary>The space <see cref="Badge"/> leaves around its text.</summary>
     public static Vector2 BadgePadding => new Vector2(5f, 1f) * Theme.Scale;
 

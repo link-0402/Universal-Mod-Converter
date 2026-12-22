@@ -272,7 +272,11 @@ public sealed record RetargetRequest(byte[] Pap, ushort SourceRace, ushort Targe
 /// The skeleton the animation was found to be made for, in words, when it is not the game's own
 /// for its race: "the Miqo'te Female skeleton from IVCS (168 bones)". Said once per file.
 /// </param>
-public sealed record RetargetedPap(byte[] Bytes, ImmutableArray<string> Notes, string? Source = null);
+public sealed record RetargetedPap(byte[] Bytes, ImmutableArray<string> Notes, string? Source = null)
+{
+    /// <summary>What was done that changes nothing about how the animation looks, for the technical details.</summary>
+    public ImmutableArray<string> Details { get; init; } = [];
+}
 
 /// <summary>A file the plan produces, used to verify the published mod.</summary>
 public sealed record AnimationOutput(string Scope, string GamePath, string Local, string Hash);
@@ -2277,6 +2281,8 @@ public sealed class AnimationConversionPlanner(
                     Note("retarget_source", $"{GamePath.Normalize(provider.Key)} was made for {source}, which it is rebuilt from.");
                 foreach (var note in retargeted.Notes)
                     Warn("retarget_note", $"{provider.Path.Key} ({RaceNames.Name(authored)} to {RaceNames.Name(target)}): {note}");
+                foreach (var detail in retargeted.Details)
+                    Note("retarget_detail", $"{provider.Path.Key} ({RaceNames.Name(authored)} to {RaceNames.Name(target)}): {detail}");
                 return (retargeted.Bytes, authored);
             }
             catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)

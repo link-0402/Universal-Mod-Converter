@@ -229,7 +229,7 @@ public sealed class ModConverterService
             entry.Rejected = merged.Rejected;
             entry.Diagnostics.AddRange(merged.Diagnostics);
             foreach (var other in members.Skip(1)) other.Rejected = merged.Rejected;
-            // The Mesh groups tab treats a run's conversions like single ones, so they say the same.
+            // The Parts window treats a run's conversions like single ones, so they say the same.
             if (gear != null && !merged.Rejected && CrossSlotDiagnostic(gear) is { } note) entry.Diagnostics.Add(note);
         }
 
@@ -403,7 +403,7 @@ public sealed class ModConverterService
     /// <summary>What a gear conversion to another slot does and does not change, or null when it keeps its slot.</summary>
     private static PlanDiagnostic? CrossSlotDiagnostic(GearConversionRequest request)
         => GearSlots.CrossSlotNote(request.Source.Slot, request.Target.Slot) is { } note
-            ? new PlanDiagnostic("cross_slot_geometry", note + " Untick anything else in the Mesh groups tab.", false)
+            ? new PlanDiagnostic("cross_slot_geometry", note + " Leave out anything else with the plan row's Parts button.", false)
             : null;
 
     /// <summary>

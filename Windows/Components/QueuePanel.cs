@@ -12,12 +12,12 @@ using Dalamud.Interface.Utility.Raii;
 namespace UniversalModConverter.Windows.Components;
 
 /// <summary>
-/// The conversion plan: what the Plan tab previews and Apply converts, each entry shown as source icon →
+/// The conversion plan: what is previewed and converted, each entry shown as source icon →
 /// target icon with its switch and remove button. Nothing converts until it is in here, so
 /// even a single conversion is confirmed by adding it, and the cards above only ever choose
 /// what to add next.
 /// </summary>
-internal sealed class QueuePanel(ConverterSession session)
+internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
 {
     /// <summary>Draws the add button and the plan card, <paramref name="height"/> tall; the card scrolls past that.</summary>
     public void Draw(float height)
@@ -36,8 +36,7 @@ internal sealed class QueuePanel(ConverterSession session)
         if (session.Queue.Count == 0)
         {
             Widgets.SectionTitle("Conversion plan", FontAwesomeIcon.ListUl);
-            Widgets.MutedWrapped("Nothing is planned yet. Choose what to convert above, then add it with " +
-                                 "\"Add selection to conversion plan\". Everything listed here is converted together.");
+            Widgets.MutedWrapped("Nothing planned yet. Everything you add here is converted together.");
             return;
         }
 
@@ -57,10 +56,14 @@ internal sealed class QueuePanel(ConverterSession session)
             if (ImGui.Checkbox("##enabled", ref enabled)) session.SetQueueEntryEnabled(entry.Id, enabled);
             Widgets.Tooltip(enabled ? "Leave this one out when converting." : "Include this one when converting.");
 
+            var partsLabel = enabled && parts.HasModels(entry) ? PartsLabel(parts.LeftOut(entry)) : null;
             ImGui.SameLine();
             ImGui.SetCursorPosY(rowStart);
+            var width = ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X;
+            if (partsLabel != null)
+                width -= Widgets.IconTextButtonWidth(FontAwesomeIcon.PuzzlePiece, partsLabel) + ImGui.GetStyle().ItemSpacing.X;
             using (ImRaii.PushStyle(ImGuiStyleVar.Alpha, enabled ? 1f : 0.45f))
-                ConversionRow.Draw(entry.Source, entry.Target, iconSize);
+                ConversionRow.Draw(entry.Source, entry.Target, iconSize, width);
 
             if (entry.Rejected)
             {
@@ -103,6 +106,8 @@ internal sealed class QueuePanel(ConverterSession session)
                 DrawSourceChoice(entry);
             }
 
+            if (partsLabel != null) DrawPartsButton(entry, partsLabel, rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
+
             ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight());
             ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
             if (Widgets.IconButton("##remove", FontAwesomeIcon.Times, "Remove from the plan"))
@@ -112,6 +117,21 @@ internal sealed class QueuePanel(ConverterSession session)
         }
 
         if (remove is { } removed) session.RemoveFromQueue(removed);
+    }
+
+    /// <summary>Says how many parts are left out, which can happen automatically.</summary>
+    private static string PartsLabel(int off) => off > 0 ? $"Parts ({off} off)" : "Parts";
+
+    /// <summary>Opens the parts of the entry's models.</summary>
+    private void DrawPartsButton(QueuedConversion entry, string label, float y)
+    {
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X -
+                       Widgets.IconTextButtonWidth(FontAwesomeIcon.PuzzlePiece, label));
+        ImGui.SetCursorPosY(y);
+        if (Widgets.IconTextButton(FontAwesomeIcon.PuzzlePiece, label, null,
+                "Choose which parts of the model to keep, and see them on your character." +
+                (parts.LeftOut(entry) > 0 ? " Body parts are left out automatically when a model changes slots." : string.Empty)))
+            parts.Toggle(entry);
     }
 
     /// <summary>
@@ -150,14 +170,21 @@ internal sealed class QueuePanel(ConverterSession session)
     }
 }
 
-/// <summary>One conversion as source icon → target icon, shared by the list and the plan summary.</summary>
+/// <summary>One conversion as source icon → target icon.</summary>
 internal static class ConversionRow
 {
-    public static void Draw(ConversionSide source, ConversionSide target, float iconSize)
+    /// <summary>Draws the row, with the names shortened when it would be wider than <paramref name="width"/>.</summary>
+    public static void Draw(ConversionSide source, ConversionSide target, float iconSize, float width)
     {
+        float arrow;
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            arrow = ImGui.CalcTextSize(FontAwesomeIcon.LongArrowAltRight.ToIconString()).X;
+        var room       = Math.Max(0, width - iconSize * 2 - arrow - ImGui.GetStyle().ItemSpacing.X * 4);
+        var sourceRoom = Math.Max(room / 2, room - ImGui.CalcTextSize(target.Name).X);
+        var targetRoom = Math.Max(room / 2, room - ImGui.CalcTextSize(source.Name).X);
         using (ImRaii.Group())
         {
-            DrawSide(source, iconSize, Theme.Muted);
+            DrawSide(source, iconSize, sourceRoom, Theme.Muted);
             ImGui.SameLine();
             using (ImRaii.PushFont(UiBuilder.IconFont))
             {
@@ -165,7 +192,7 @@ internal static class ConversionRow
                 ImGui.TextColored(Theme.Accent, FontAwesomeIcon.LongArrowAltRight.ToIconString());
             }
             ImGui.SameLine();
-            DrawSide(target, iconSize, Theme.Success);
+            DrawSide(target, iconSize, targetRoom, Theme.Success);
         }
     }
 
@@ -180,7 +207,7 @@ internal static class ConversionRow
         _                                    => FontAwesomeIcon.Tshirt,
     };
 
-    private static void DrawSide(ConversionSide side, float iconSize, Vector4 detailColor)
+    private static void DrawSide(ConversionSide side, float iconSize, float nameWidth, Vector4 detailColor)
     {
         if (side.Icon != 0)
             Widgets.GameIcon(side.Icon, iconSize);
@@ -194,7 +221,9 @@ internal static class ConversionRow
         ImGui.SameLine();
         using (ImRaii.Group())
         {
-            ImGui.TextUnformatted(side.Name);
+            var name = Widgets.Truncate(side.Name, nameWidth);
+            ImGui.TextUnformatted(name);
+            if (name != side.Name) Widgets.Tooltip(side.Name);
             if (side.Detail.Length > 0) ImGui.TextColored(detailColor, side.Detail);
         }
     }

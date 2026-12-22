@@ -1,5 +1,5 @@
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Core;
@@ -11,9 +11,10 @@ using Dalamud.Interface.Utility.Raii;
 
 namespace UniversalModConverter.Windows.Components;
 
-/// <summary>Output options, readiness, Preview/Apply buttons and the result banner.</summary>
+/// <summary>Output options, what the plan's preview found, and the button that converts.</summary>
 internal sealed class ActionPanels(ConverterSession session, Configuration config, ConfirmDialog confirm)
 {
+    private readonly PlanNotesView _notes = new(session);
     private string _newModName = string.Empty;
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -35,69 +36,76 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         if (ImGui.RadioButton("Create a new mod", mode.IsNewMod()))
             session.SetOutputMode(ConversionOutputMode.NewMod);
         Widgets.Tooltip("Safest: the result goes into a separate new mod, and this mod is never modified.");
-        ImGui.SameLine();
-        DrawNewModOnlyConverted(mode);
-
-        if (ImGui.RadioButton("Add to this mod", mode == ConversionOutputMode.AddToMod))
+        if (Widgets.RadioButtonInRow("Add to this mod", mode == ConversionOutputMode.AddToMod))
             session.SetOutputMode(ConversionOutputMode.AddToMod);
         Widgets.Tooltip("The original keeps working, and the converted result is added beside it in this mod. The mod " +
                         "as it is now is kept as a backup.");
-        ImGui.SameLine();
-        DrawOwnOption(mode);
-        ImGui.SameLine();
-        Widgets.Badge("Keeps the original", Theme.Info);
-
-        if (ImGui.RadioButton("Convert in place", mode == ConversionOutputMode.InPlace))
+        if (Widgets.RadioButtonInRow("Convert in place", mode == ConversionOutputMode.InPlace))
             session.SetOutputMode(ConversionOutputMode.InPlace);
         Widgets.Tooltip("The converted result replaces the original inside this mod. The mod as it is now is kept as a " +
                         "backup, so this can be reverted.");
-        ImGui.SameLine();
-        Widgets.Badge("Advanced", Theme.Warning);
 
-        if (mode == ConversionOutputMode.AddToMod)
+        // Only the chosen mode's own option.
+        if (mode.IsNewMod()) DrawNewModOnlyConverted();
+        else if (session.OwnOptionApplies) DrawOwnOption();
+
+        DrawDescription(mode);
+        if (mode.IsNewMod()) DrawNewModName();
+    }
+
+    /// <summary>
+    /// What the chosen mode does, in a sentence whose tooltip has the whole story, then anything
+    /// that is left for the user to do afterwards.
+    /// </summary>
+    private void DrawDescription(ConversionOutputMode mode)
+    {
+        using (ImRaii.Group())
         {
-            Widgets.MutedWrapped(AddToModDescription());
-            return;
+            Widgets.Icon(FontAwesomeIcon.InfoCircle, Theme.Muted);
+            ImGui.SameLine();
+            Widgets.MutedWrapped(mode switch
+            {
+                ConversionOutputMode.AddToMod => "Adds the result beside the original in this mod. A backup is kept.",
+                ConversionOutputMode.InPlace  => "Replaces the original in this mod. A backup is kept, so you can revert.",
+                _ when session.NewModKeepsWholeMod
+                                              => "A copy of this whole mod with the conversion made in it. This mod isn't changed.",
+                _                             => "A separate mod with only what you convert. This mod isn't changed.",
+            });
         }
+        if (ImGui.IsItemHovered())
+            Widgets.Tooltip(mode switch
+            {
+                ConversionOutputMode.AddToMod => AddToModDescription(),
+                ConversionOutputMode.InPlace  => InPlaceDescription(),
+                _                             => NewModDescription(),
+            }, session.PlanIsCurrent ? PlanSummaryView.GroupChanges(session.Task) : null);
 
-        if (!mode.IsNewMod())
-        {
-            Widgets.MutedWrapped(InPlaceDescription());
-            return;
-        }
-
-        Widgets.MutedWrapped(NewModDescription());
-        DrawNewModName();
+        var contents = session.OutputContents;
+        if (contents.HasFlag(PlanContents.AnimationSlotGroups))
+            Widgets.ColoredWrapped(Theme.Info, "Afterwards, choose in Penumbra what each new option group plays: they all start on \"-\".");
+        if (session.AddsExpressionGroup)
+            Widgets.ColoredWrapped(Theme.Info, $"Afterwards, the option group '{AnimationConversionPlanner.ExpressionGroupName}' in " +
+                                               "Penumbra switches the expression on.");
+        if (mode.IsNewMod() && (session.NewModKeepsWholeMod || contents.HasFlag(PlanContents.AnimationExpression)))
+            Widgets.ColoredWrapped(Theme.Info, "Afterwards, disable this mod or give the new one the higher priority: both change the same things.");
     }
 
     /// <summary>Whether a new mod leaves out what the plan does not convert, or copies the whole mod.</summary>
-    private void DrawNewModOnlyConverted(ConversionOutputMode mode)
+    private void DrawNewModOnlyConverted()
     {
         var only = session.NewModOnlyConverted;
-        using (ImRaii.Disabled(!mode.IsNewMod()))
-        {
-            if (ImGui.Checkbox("Only what's converted", ref only)) session.SetNewModOnlyConverted(only);
-        }
-        Widgets.Tooltip((mode.IsNewMod() ? string.Empty : "Applies when creating a new mod. ") +
-                        "Ticked, the new mod holds only what the plan converts, and everything else in this mod is " +
+        if (ImGui.Checkbox("Only what's converted", ref only)) session.SetNewModOnlyConverted(only);
+        Widgets.Tooltip("Ticked, the new mod holds only what the plan converts, and everything else in this mod is " +
                         "left out. Unticked, it is a copy of this whole mod, everything else included, with the " +
                         "conversion made in it as converting in place would.");
     }
 
     /// <summary>Whether a conversion added to this mod puts its new files into an option of their own.</summary>
-    private void DrawOwnOption(ConversionOutputMode mode)
+    private void DrawOwnOption()
     {
         var own = session.AddToModOwnOption;
-        var applies = session.OwnOptionApplies;
-        using (ImRaii.Disabled(!applies))
-        {
-            if (ImGui.Checkbox("New files in their own option", ref own)) session.SetAddToModOwnOption(own);
-        }
-        Widgets.Tooltip((applies ? string.Empty
-                            : mode == ConversionOutputMode.AddToMod
-                                ? "Applies to gear and to hair, faces, tails and ears. "
-                                : "Applies when adding to this mod. ") +
-                        "Ticked, what the conversion makes new (the converted model, copies it had to change, files " +
+        if (ImGui.Checkbox("New files in their own option", ref own)) session.SetAddToModOwnOption(own);
+        Widgets.Tooltip("Ticked, what the conversion makes new (the converted model, copies it had to change, files " +
                         "it takes from the game) and the metadata it adds go into an option of their own beside the " +
                         "original's, switched on, so the converted item is switched on and off by itself. The option " +
                         "goes into the group whose option holds the original's model; a single-select group with only " +
@@ -218,45 +226,24 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
                       "the source race's too.");
         if (contents.HasFlag(PlanContents.AnimationExpression))
             parts.Add("The expression is attached to the animation itself, which then always plays with it.");
-        parts.Add("The original is kept as a backup, so the conversion can be reverted from the result or the History " +
-                  "tab.");
+        parts.Add("The original is kept as a backup, so the conversion can be reverted from the result or from History.");
         return string.Join(" ", parts);
     }
 
-    /// <summary>The new mod's name and where its folder goes.</summary>
+    /// <summary>The new mod's name; hovering it says where its folder goes.</summary>
     private void DrawNewModName()
     {
         if (_newModName != session.NewModName) _newModName = session.NewModName;
-        ImGui.Spacing();
-        ImGui.TextUnformatted("Name of the new mod");
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("Name");
         ImGui.SameLine();
-        Widgets.Muted("(how it appears in Penumbra)");
-        var buttonWidth = ImGui.GetFrameHeight();
-        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - buttonWidth - ImGui.GetStyle().ItemSpacing.X);
+        ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X);
         if (ImGui.InputTextWithHint("##NewModName", "Name of the new mod", ref _newModName, 256))
             session.SetNewModName(_newModName);
+        Widgets.Tooltip(session.NewModPath is { } path ? $"How the new mod appears in Penumbra. Its folder:\n{path}" : null);
         ImGui.SameLine();
         if (Widgets.IconButton("##ResetName", FontAwesomeIcon.Undo, "Use the suggested name"))
             session.ResetNewModName();
-
-        if (session.NewModPath is { } path)
-        {
-            // The folder existing is a problem only until we are the ones who created it.
-            var published = session.Task.IsApplied &&
-                            string.Equals(session.Task.PublishedPath, path, StringComparison.OrdinalIgnoreCase);
-            var conflict = !published && session.PathExists(path);
-            // With nothing planned there is nothing to create yet, so a folder of that name is no
-            // conflict until the plan would write there.
-            if (conflict && session.Queue.Count == 0) return;
-            var color = conflict ? Theme.Danger : published ? Theme.Success : Theme.Muted;
-            Widgets.Icon(conflict ? FontAwesomeIcon.ExclamationCircle
-                : published ? FontAwesomeIcon.CheckCircle : FontAwesomeIcon.FolderPlus, color);
-            ImGui.SameLine();
-            var label = conflict ? "Already exists:" : published ? "Created at:" : "Will be created at:";
-            ImGui.TextColored(color, label);
-            ImGui.SameLine();
-            Widgets.PathText(path, color);
-        }
     }
 
     /// <summary>
@@ -276,21 +263,15 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         Widgets.Tooltip("Each ticked race or face gets the source's paths right beside them, in Default or " +
                         "whichever options already hold them, so the mod's existing toggles govern them too.");
 
-        if (ImGui.RadioButton("Create new groups for new paths", layout == TextureFanOutLayout.NewGroups))
+        if (Widgets.RadioButtonInRow("Create new groups for new paths", layout == TextureFanOutLayout.NewGroups))
             session.SetTextureLayout(TextureFanOutLayout.NewGroups);
         Widgets.Tooltip("Each ticked race gets option groups of its own: a toggle per face or skin for what " +
                         "Default holds, and a copy of every group whose options hold the source's paths, so " +
                         "each race can be switched on, or pick its variant, separately.");
 
-        var where = asNewMod ? "a copy of this whole mod" : "this mod";
-        Widgets.MutedWrapped((layout == TextureFanOutLayout.NewGroups
-                                 ? $"Every ticked race gets new groups in {where}. "
-                                 : $"The paths are added to {where} beside the source's. ") +
-                             "The source keeps working as it is. " +
-                             (asNewMod
-                                 ? "This mod is not modified."
-                                 : "The mod as it is now is kept as a backup, so this can be reverted from the " +
-                                   "result or the History tab."));
+        Widgets.MutedWrapped(asNewMod
+            ? "A copy of this whole mod with the paths added. This mod isn't changed."
+            : "The source keeps working as it is. A backup is kept, so you can revert.");
 
         if (asNewMod) DrawNewModName();
     }
@@ -301,8 +282,7 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
 
     public void DrawActions()
     {
-        ImGui.Spacing();
-        DrawReadiness();
+        _notes.Draw();
         ImGui.Spacing();
 
         var width      = 150f * Theme.Scale;
@@ -316,6 +296,9 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         };
         if (Widgets.Button($"{applyLabel}##Apply", applyBlock, new Vector2(width, 0), primary: applyBlock == null))
             RequestApply(mode);
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        DrawReadiness();
     }
 
     private void RequestApply(ConversionOutputMode mode)
@@ -382,24 +365,17 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         {
             Widgets.Icon(FontAwesomeIcon.CheckCircle, Theme.Success);
             ImGui.SameLine();
-            var notes = task.Diagnostics.Count(d => !d.IsBlocker);
-            ImGui.TextColored(Theme.Success, notes switch
-            {
-                0 => "Ready to convert.",
-                1 => "Ready to convert. One thing to check in the plan below.",
-                _ => $"Ready to convert. {notes} things to check in the plan below.",
-            });
+            ImGui.TextColored(Theme.Success, "Ready to convert.");
             return;
         }
 
-        if (session.PlanIsCurrent && task.HasBlockers)
+        if (session.PreviewBlockReason == null && session.PlanIsSettled && (task.HasBlockers || !task.IsPlanned))
         {
             Widgets.Icon(FontAwesomeIcon.TimesCircle, Theme.Danger);
             ImGui.SameLine();
-            var blockers = task.Diagnostics.Count(d => d.IsBlocker);
-            ImGui.TextColored(Theme.Danger, blockers == 1
-                ? "One problem stops this conversion. See the plan below."
-                : $"{blockers} problems stop this conversion. See the plan below.");
+            ImGui.TextColored(Theme.Danger, task.Diagnostics.Count(d => d.IsBlocker) > 1
+                ? "The problems above stop this conversion."
+                : "The problem above stops this conversion.");
             return;
         }
 
@@ -408,82 +384,5 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         Widgets.Icon(stale ? FontAwesomeIcon.ExclamationTriangle : FontAwesomeIcon.InfoCircle, stale ? Theme.Warning : Theme.Muted);
         ImGui.SameLine();
         ImGui.TextColored(stale ? Theme.Warning : Theme.Muted, reason ?? string.Empty);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Result banner
-    // ─────────────────────────────────────────────────────────────────────────
-
-    public void DrawResult()
-    {
-        if (session.Result is not { } result) return;
-
-        var color = Theme.For(result.Kind);
-        ImGui.Spacing();
-        using var table = ImRaii.Table("##Result", 1, ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX);
-        if (!table.Success) return;
-        ImGui.TableNextRow();
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(color.WithAlpha(0.12f)));
-        ImGui.TableNextColumn();
-        ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
-
-        Widgets.Icon(result.Kind switch
-        {
-            BannerKind.Success => FontAwesomeIcon.CheckCircle,
-            BannerKind.Warning => FontAwesomeIcon.ExclamationTriangle,
-            BannerKind.Error   => FontAwesomeIcon.TimesCircle,
-            _                  => FontAwesomeIcon.InfoCircle,
-        }, color);
-        ImGui.SameLine();
-        ImGui.TextColored(color, result.Title);
-        ImGui.SameLine();
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight());
-        if (Widgets.IconButton("##DismissResult", FontAwesomeIcon.Times, "Dismiss"))
-            session.Result = null;
-
-        ImGui.TextWrapped(result.Message);
-
-        if (result.Path is { } path && session.PathExists(path))
-        {
-            if (Widgets.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder"))
-                ConverterSession.OpenFolder(path);
-            ImGui.SameLine();
-            if (Widgets.IconTextButton(FontAwesomeIcon.Copy, "Copy path"))
-                ImGui.SetClipboardText(path);
-            ImGui.SameLine();
-        }
-
-        if (result.RetryActivationFolder != null)
-        {
-            var reason = session.PenumbraAvailable ? null : "Penumbra is not available.";
-            if (Widgets.IconTextButton(FontAwesomeIcon.Redo, "Load in Penumbra", reason))
-                session.RetryActivation();
-            ImGui.SameLine();
-        }
-
-        if (result.RecordId is { } recordId && session.History.Find(recordId) is { } record)
-        {
-            var reason = session.DisplayedRevertBlockReason(record);
-            if (reason == null || !record.IsReverted)
-                if (Widgets.IconTextButton(FontAwesomeIcon.Undo, "Revert", reason, RevertTooltip(record)))
-                    RequestRevert(record);
-        }
-
-        ImGui.NewLine();
-    }
-
-    public static string RevertTooltip(ConversionRecord record)
-        => record.Mode == ConversionOutputMode.NewMod
-            ? "Remove the new mod. It is moved to the backup folder, not deleted."
-            : "Restore the mod as it was before this conversion. The converted version is moved to the backup folder.";
-
-    public void RequestRevert(ConversionRecord record)
-    {
-        var what = record.Mode == ConversionOutputMode.NewMod
-            ? $"The new mod '{Path.GetFileName(record.PublishedPath)}' will be removed from Penumbra. " +
-              "Its folder is moved into the backup folder, not deleted."
-            : $"'{record.SourceModName}' will be restored to how it was before this conversion. " +
-              "Any changes made to it since then are lost; the converted version is moved into the backup folder.";
-        confirm.Request($"Revert: {record.Description}?", what, "Revert", () => session.Revert(record.Id));
     }
 }

@@ -16,11 +16,9 @@ using Dalamud.Interface.Utility.Raii;
 namespace UniversalModConverter.Windows.Components;
 
 /// <summary>
-/// The mesh groups of every model the output ships for the target items, with a Keep
-/// checkbox per group. Models with the same layout (normally the race versions of one
-/// model) form a family and are edited together. A run of several gear conversions lists
-/// each under its own heading, with the same rules a single conversion follows. Hair, face, tail and
-/// ear conversions list their models the same way, one family per file.
+/// The mesh groups of the models one planned conversion ships, with a Keep checkbox per group.
+/// Models with the same layout (normally the race versions of one model) form a family and are
+/// edited together. A hair, face, tail or ear conversion lists its models one family per file.
 /// </summary>
 internal sealed partial class MeshGroupsView(ConverterSession session, Plugin plugin)
 {
@@ -29,93 +27,51 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
     private sealed record Family(string Title, List<GearOutputModel> Models);
 
     /// <summary>
-    /// One conversion of the plan: its editable models as families, and those it cannot edit.
+    /// A conversion's editable models as families, and those it cannot edit.
     /// <paramref name="Conversion"/> is null for a hair, face, tail or ear conversion.
     /// </summary>
-    private sealed record Section(string Title, GearConversionRequest? Conversion, List<Family> Families,
-        List<GearOutputModel> ReadOnly);
+    private sealed record Section(GearConversionRequest? Conversion, List<Family> Families, List<GearOutputModel> ReadOnly);
 
     [GeneratedRegex(@"c\d{4}", RegexOptions.CultureInvariant)]
     private static partial Regex RaceCodeRegex();
 
+    /// <summary>The plan <see cref="_sections"/> was built for.</summary>
     private ConversionTask? _builtFor;
-    private List<Section> _sections = new();
 
-    /// <summary>Mesh groups whose parts are listed, by family (counted over every section) and group index.</summary>
-    private readonly HashSet<(int Family, int Group)> _expanded = [];
+    /// <summary>By plan entry; every plan row asks each frame.</summary>
+    private readonly Dictionary<Guid, Section> _sections = [];
 
+    /// <summary>Mesh groups whose parts are listed, by plan entry, family and group index.</summary>
+    private readonly HashSet<(Guid Entry, int Family, int Group)> _expanded = [];
 
-    /// <summary>Number of models the tab lists for the current plan (0 when there is nothing to show).</summary>
-    public int ModelCount => session.Task.IsPlanned ? session.Task.OutputModels.Count : 0;
+    /// <summary>Whether the last preview made models for the conversion.</summary>
+    public bool HasModels(QueuedConversion entry)
+        => SectionOf(entry) is var section && section.Families.Count + section.ReadOnly.Count > 0;
 
-    public void Draw()
+    /// <summary>How many mesh groups and single parts are left out, counting models edited together once.</summary>
+    public int LeftOut(QueuedConversion entry)
+        => SectionOf(entry).Families.Sum(f => session.RemovedMeshGroupCount(f.Models[0]) + session.RemovedMeshPartCount(f.Models[0]));
+
+    public void Draw(QueuedConversion entry)
     {
-        var task = session.Task;
-        if (!task.IsPlanned)
+        var section = SectionOf(entry);
+        if (section.Families.Count + section.ReadOnly.Count == 0)
         {
-            Widgets.MutedWrapped("Add a gear, facewear, hair, face, tail or ear conversion to the plan to see the mesh groups " +
-                                 "of the converted models.");
-            return;
-        }
-        var conversions = task.GearConversions().ToList();
-        // Hair, face, tail and ear conversions patch the mod's files instead of producing a file plan,
-        // one conversion's or each of a run's in its own task.
-        var run = task.FilePlan == null
-            ? task.Entries.Where(e => e.Enabled && !e.Rejected && e.Task.IsPlanned && CustomizationKinds.IsCustomization(e.Kind)).ToList()
-            : [];
-        var customization = task.FilePlan == null && (CustomizationKinds.IsCustomization(task.Kind) || run.Count > 0);
-        if (conversions.Count == 0 && !customization)
-        {
-            Widgets.MutedWrapped("Mesh groups can be edited for gear, facewear, hair, face, tail and ear conversions.");
+            Widgets.MutedWrapped("This conversion has no model.");
             return;
         }
 
-        // A single conversion says what changing slots does up front; a run says it under each conversion.
-        var single = run.Count > 0 ? run.Count == 1 : conversions.Count <= 1;
-        if (conversions.Count == 1 && CrossSlotNote(conversions[0].Plan.Request) is { } note)
-            DrawCrossSlotNotice(conversions[0].Plan.Request.Source.Slot, conversions[0].Plan.Request.Target.Slot, note);
+        if (section.Conversion is { } conversion && CrossSlotNote(conversion) is { } note)
+            DrawCrossSlotNotice(conversion.Source.Slot, conversion.Target.Slot, note);
 
-        if (task.OutputModels.Count == 0)
-        {
-            Widgets.MutedWrapped(run.Count > 0
-                ? "The output contains no model for the converted items."
-                : customization
-                ? $"The output contains no model for the converted {CustomizationKinds.Get(task.Kind).DisplayName.ToLowerInvariant()}."
-                : single
-                ? "The output contains no model for the target item."
-                : "The output contains no model for the target items.");
-            return;
-        }
-
-        EnsureSections(task, conversions, customization, run);
-        Widgets.MutedWrapped("Untick a mesh group to leave it out of the converted model, or open it with the arrow to " +
-                             "keep or remove its parts one by one. " +
-                             (customization ? string.Empty
-                                 : "Models with the same layout (usually the race versions of one model) are edited together. ") +
-                             "Only the converted models change.");
-        DrawPreviewControls();
+        Widgets.MutedWrapped("Untick what you don't want in the converted model. The arrow lists the single parts of a group.");
+        DrawPreviewControls(entry, section);
         if (session.MeshEditBlockReason is { } reason)
             Widgets.ColoredWrapped(Theme.Warning, reason);
         ImGui.Spacing();
 
-        var family = 0;
-        for (var s = 0; s < _sections.Count; s++)
-        {
-            var section = _sections[s];
-            using var id = ImRaii.PushId(s);
-            if (!single)
-            {
-                ImGui.Spacing();
-                ImGui.TextColored(Theme.Accent, section.Title);
-                if (section.Conversion is { } conversion && CrossSlotNote(conversion) is { } sectionNote)
-                    DrawCrossSlotNotice(conversion.Source.Slot, conversion.Target.Slot, sectionNote);
-                if (section.Families.Count == 0 && section.ReadOnly.Count == 0)
-                    Widgets.MutedWrapped("This conversion ships no model for its target item.");
-            }
-
-            foreach (var entry in section.Families) DrawFamily(family++, entry);
-            DrawReadOnly(section.ReadOnly);
-        }
+        for (var f = 0; f < section.Families.Count; f++) DrawFamily(entry.Id, f, section.Families[f]);
+        DrawReadOnly(section.ReadOnly);
     }
 
     private static string? CrossSlotNote(GearConversionRequest conversion)
@@ -133,7 +89,7 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         }
     }
 
-    public static void DrawCrossSlotNotice(GearSlot from, GearSlot to, string note)
+    private static void DrawCrossSlotNotice(GearSlot from, GearSlot to, string note)
     {
         using var table = ImRaii.Table("##CrossSlotNotice", 1, ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX);
         if (!table.Success) return;
@@ -147,7 +103,7 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         ImGui.Spacing();
     }
 
-    private void DrawFamily(int index, Family family)
+    private void DrawFamily(Guid entry, int index, Family family)
     {
         var first   = family.Models[0];
         var removed = session.RemovedMeshGroupCount(first);
@@ -177,8 +133,8 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
 
                 for (var g = 0; g < first.Groups.Count; g++)
                 {
-                    DrawGroupRow(index, family, g, removed, blocked);
-                    if (!_expanded.Contains((index, g))) continue;
+                    DrawGroupRow(entry, index, family, g, removed, blocked);
+                    if (!_expanded.Contains((entry, index, g))) continue;
                     for (var p = 0; p < first.Groups[g].Parts; p++)
                         DrawPartRow(family, g, p, removed, blocked);
                 }
@@ -190,7 +146,7 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         ImGui.Spacing();
     }
 
-    private void DrawGroupRow(int familyIndex, Family family, int g, int removedInFamily, string? blocked)
+    private void DrawGroupRow(Guid entry, int familyIndex, Family family, int g, int removedInFamily, string? blocked)
     {
         var model     = family.Models[0];
         var group     = model.Groups[g];
@@ -222,11 +178,11 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         ImGui.TableNextColumn();
         if (group.Parts > 1)
         {
-            var open = _expanded.Contains((familyIndex, g));
+            var open = _expanded.Contains((entry, familyIndex, g));
             if (ImGui.ArrowButton($"##Expand{g}", open ? ImGuiDir.Down : ImGuiDir.Right))
             {
-                if (open) _expanded.Remove((familyIndex, g));
-                else _expanded.Add((familyIndex, g));
+                if (open) _expanded.Remove((entry, familyIndex, g));
+                else _expanded.Add((entry, familyIndex, g));
             }
             Widgets.Tooltip(open ? "Hide the parts of this mesh group." : "Show the parts of this mesh group, to keep or remove them one by one.");
             ImGui.SameLine();
@@ -335,15 +291,16 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
     }
 
     /// <summary>
-    /// The switch for the on-character preview and, for each conversion's original item, a
-    /// button that puts it on the character. The preview shows the models of the items that are
-    /// worn: on anything else the redrawn model would not be the one the rows describe.
+    /// The switch for the on-character preview and, for gear, a button that puts the original item
+    /// on the character. The preview shows the model of the item that is worn: on anything else the
+    /// redrawn model would not be the one the rows describe.
     /// </summary>
-    private void DrawPreviewControls()
+    private void DrawPreviewControls(QueuedConversion entry, Section section)
     {
         var config      = plugin.Configuration;
         var enabled     = config.MeshPreviewOnCharacter;
-        var unavailable = preview.UnavailableReason(_sections.SelectMany(EditableModels).ToList());
+        var models      = section.Families.SelectMany(f => f.Models).ToList();
+        var unavailable = preview.UnavailableReason(models);
 
         using (ImRaii.Disabled(unavailable != null))
         {
@@ -354,59 +311,41 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
             }
         }
         Widgets.Tooltip(unavailable ?? "While this is on, your character shows the model without the mesh groups and parts " +
-                        "you untick, and is redrawn each time you change one.");
+                        "you untick, and is redrawn each time you change one. Keep the source mod enabled.");
 
-        // A run converts several items; each gets its own button, on a line of its own. A hair,
-        // face, tail or ear is not worn, so it has none.
-        var sources = _sections.Where(s => s.Conversion != null).Select(s => s.Conversion!.Source).Distinct().ToList();
-        var worn = sources.ToDictionary(s => s, s => plugin.WornGear.Wears(s));
-        for (var i = 0; i < sources.Count; i++)
+        // A hair, face, tail or ear is not worn, so it has no button.
+        var source = section.Conversion?.Source;
+        var worn   = source is { } item ? plugin.WornGear.Wears(item) : null;
+        if (source is { } original)
         {
-            using var id = ImRaii.PushId(i);
-            if (i == 0) ImGui.SameLine();
-            DrawEquipButton(sources[i], worn[sources[i]]);
+            ImGui.SameLine();
+            DrawEquipButton(original, worn);
         }
 
-        if (unavailable != null)
+        if (unavailable != null || !enabled) return;
+
+        if (source is { } missing && worn == false)
         {
-            Widgets.MutedWrapped($"The preview is not available: {unavailable}");
+            var name = plugin.GameData.FindItem(missing)?.Name ?? "the original item";
+            Widgets.ColoredWrapped(Theme.Warning, $"Wear {name} to see your choices. " +
+                (plugin.WornGear.WornSet(missing.Slot) is { } set and not 0
+                    ? $"Your character currently shows model {(missing.IsAccessory ? 'a' : 'e')}{set:D4} there, not " +
+                      $"{(missing.IsAccessory ? 'a' : 'e')}{missing.SetId:D4}."
+                    : "Your character currently shows nothing there."));
             return;
         }
-        if (!enabled) return;
+        if (source == null && CustomizationSource(entry) is { } look)
+            Widgets.MutedWrapped($"Your character shows your choices while it has the original {look}.");
 
-        var shown = _sections.Where(s => s.Conversion is not { } conversion || worn[conversion.Source] != false).ToList();
-        if (_sections.Any(s => s.Conversion == null) && CustomizationSource() is { } original)
-            Widgets.MutedWrapped($"Your character shows your choices while it has the original {original}.");
-        foreach (var source in sources.Where(s => worn[s] == false))
-        {
-            var name = plugin.GameData.FindItem(source)?.Name ?? "the original item";
-            var showing = plugin.WornGear.WornSet(source.Slot) is { } set and not 0
-                ? $" Your character currently shows model {(source.IsAccessory ? 'a' : 'e')}{set:D4} there, not " +
-                  $"{(source.IsAccessory ? 'a' : 'e')}{source.SetId:D4}."
-                : " Your character currently shows nothing there.";
-            Widgets.ColoredWrapped(Theme.Warning, shown.Count == 0
-                ? $"Wear {name} to use the preview. It stays off until you do.{showing}"
-                : $"Wear {name} to see its choices as well.{showing}");
-        }
-        if (shown.Count == 0) return;
-
-        preview.Request(shown.SelectMany(EditableModels).ToList(), session.Task.MeshRemovals);
+        preview.Request(models, session.Task.MeshRemovals);
         if (preview.Problem is { } problem) Widgets.ColoredWrapped(Theme.Warning, problem);
-        else
-            Widgets.MutedWrapped("Your character shows the model without what you untick below, and is redrawn each time " +
-                                 "you change a checkbox. Keep the source mod enabled.");
     }
 
     /// <summary>The hair, face, tail or ear being converted, as "Hyur Midlander Male Hair 12"; null when unknown.</summary>
-    private string? CustomizationSource()
-    {
-        var task = session.Task;
-        if (task.SourceGenderRace is not { } race || !ushort.TryParse(task.OldIdPadded, out var id)) return null;
-        return $"{ConverterSession.RaceLabel(race)} {GameDataService.OptionLabel(task.Kind, id)}";
-    }
-
-    private static IEnumerable<GearOutputModel> EditableModels(Section section)
-        => section.Families.SelectMany(f => f.Models);
+    private static string? CustomizationSource(QueuedConversion entry)
+        => entry.Task.SourceGenderRace is { } race && ushort.TryParse(entry.Task.OldIdPadded, out var id)
+            ? $"{ConverterSession.RaceLabel(race)} {GameDataService.OptionLabel(entry.Task.Kind, id)}"
+            : null;
 
     private void DrawEquipButton(GearItem source, bool? worn)
     {
@@ -432,43 +371,26 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         Widgets.Tooltip(string.Join("\n", family.Models.SelectMany(m => m.GamePaths.Select(p => $"{p}  ←  {m.Local}"))));
     }
 
-    private void EnsureSections(ConversionTask task, List<(string Description, GearConversionPlan Plan)> conversions,
-        bool customization, List<QueuedConversion> run)
+    private Section SectionOf(QueuedConversion entry)
     {
-        if (ReferenceEquals(task, _builtFor)) return;
-        _builtFor = task;
-        _expanded.Clear();
-        if (run.Count > 0)
+        if (!ReferenceEquals(session.Task, _builtFor))
         {
-            // A section per conversion of the run, each model its own family as for a single one.
-            _sections = run.Select(entry => new Section(entry.Description, null,
-                entry.Task.OutputModels.Where(m => m.Editable).Select(m => new Family(FamilyTitle([m]), [m])).ToList(),
-                entry.Task.OutputModels.Where(m => !m.Editable).ToList())).ToList();
-            return;
+            _builtFor = session.Task;
+            _sections.Clear();
         }
-        if (customization)
-        {
-            // Every model is for the one target race, so each file is its own family, named after itself.
-            _sections =
-            [
-                new Section(string.Empty, null,
-                    task.OutputModels.Where(m => m.Editable).Select(m => new Family(FamilyTitle([m]), [m])).ToList(),
-                    task.OutputModels.Where(m => !m.Editable).ToList()),
-            ];
-            return;
-        }
-        _sections = conversions.Select(conversion =>
-        {
-            // Families stay within a conversion: another item's models are not the race versions of these.
-            var models = task.OutputModels.Where(m => m.Conversion == conversion.Plan.Request).ToList();
-            var families = models
-                .Where(m => m.Editable)
+        if (_sections.TryGetValue(entry.Id, out var known)) return known;
+
+        var models     = session.OutputModelsOf(entry);
+        var conversion = session.GearRequestOf(entry);
+        var editable   = models.Where(m => m.Editable);
+        // Every model of a hair, face, tail or ear is for the one target race, so each file is its own family.
+        var families = conversion == null
+            ? editable.Select(m => new Family(FamilyTitle([m]), [m])).ToList()
+            : editable
                 .GroupBy(m => string.Join("|", m.Groups.Select(g => $"{RaceCodeRegex().Replace(g.Material, "c####")}:{g.Parts}")))
                 .Select(g => new Family(FamilyTitle(g.ToList()), g.OrderBy(m => m.GenderRace ?? 0).ToList()))
                 .ToList();
-            return new Section(conversion.Description, conversion.Plan.Request, families,
-                models.Where(m => !m.Editable).ToList());
-        }).ToList();
+        return _sections[entry.Id] = new Section(conversion, families, models.Where(m => !m.Editable).ToList());
     }
 
     private static string FamilyTitle(List<GearOutputModel> models)

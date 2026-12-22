@@ -264,7 +264,7 @@ public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
             if (Widgets.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder"))
                 ConverterSession.OpenFolder(path);
             ImGui.SameLine();
-            Widgets.Muted("It can be removed again from the History tab of the converter.");
+            Widgets.Muted("It can be removed again from History in the converter window.");
         }
         ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
     }
