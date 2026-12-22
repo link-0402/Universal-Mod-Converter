@@ -79,7 +79,7 @@ public static class ModMerger
         {
             var destination = PathSafety.ResolveRelative(outputDirectory, copy.Destination);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(PathSafety.ResolveRelative(copy.SourceDirectory, copy.SourceLocal), destination, overwrite: false);
+            WritableFiles.Copy(PathSafety.ResolveRelative(copy.SourceDirectory, copy.SourceLocal), destination);
         }
 
         plan.Result.Save(outputDirectory);

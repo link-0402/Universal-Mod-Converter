@@ -61,6 +61,7 @@ var tests = new (string Name, Action Run)[]
     ("MDL mesh without a bone table (index 255) is not deformed", TestMdlUnskinnedMesh),
     ("Backup retention protects a backup by its folder name", TestBackupProtectedByName),
     ("A folder move waits for files still open in it", TestFolderMoveWaitsForOpenFiles),
+    ("Read-only files are copied writable and deleted with their folder", TestReadOnlyFiles),
     ("MDL mesh groups are described", TestMeshGroupsDescribe),
     ("MDL mesh removal renumbers metadata and keeps data", TestMeshRemoval),
     ("MDL mesh removal drops the removed mesh's shape", TestMeshRemovalDropsShape),
@@ -696,6 +697,47 @@ static void TestFolderMoveWaitsForOpenFiles()
     finally
     {
         Directory.Delete(root, true);
+    }
+}
+
+// Mods unpacked from an archive can hold read-only files, which neither a folder delete nor a write
+// to a plain copy gets past.
+static void TestReadOnlyFiles()
+{
+    var root = Path.Combine(Path.GetTempPath(), "umc-readonly-" + Guid.NewGuid().ToString("N"));
+    var outside = root + "-outside";
+    var folder = Path.Combine(root, "stage");
+    var source = Path.Combine(folder, "deep", "meta.json");
+    var behind = Path.Combine(outside, "kept.txt");
+    Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+    Directory.CreateDirectory(outside);
+    try
+    {
+        File.WriteAllText(source, "{}");
+        File.SetAttributes(source, FileAttributes.ReadOnly);
+        var copy = Path.Combine(folder, "copy.json");
+        WritableFiles.Copy(source, copy);
+        File.WriteAllText(copy, "changed");
+        Assert.True(File.GetAttributes(source).HasFlag(FileAttributes.ReadOnly), "the source keeps its attribute");
+        Throws<IOException>(() => WritableFiles.Copy(source, copy));
+
+        File.WriteAllText(behind, "mine");
+        File.SetAttributes(behind, FileAttributes.ReadOnly);
+        var link = Path.Combine(folder, "deep", "link");
+        using (var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                   $"/c mklink /J \"{link}\" \"{outside}\"") { CreateNoWindow = true, RedirectStandardOutput = true })!)
+            made.WaitForExit();
+        Assert.True(Directory.Exists(link), "the junction was made");
+
+        WritableFiles.DeleteFolder(folder);
+        Assert.True(!Directory.Exists(folder), "the folder is gone with its read-only file");
+        Assert.True(File.Exists(behind) && File.GetAttributes(behind).HasFlag(FileAttributes.ReadOnly),
+            "what a junction leads to is left alone");
+    }
+    finally
+    {
+        foreach (var file in new[] { source, behind }.Where(File.Exists)) File.SetAttributes(file, FileAttributes.Normal);
+        foreach (var made in new[] { root, outside }.Where(Directory.Exists)) Directory.Delete(made, true);
     }
 }
 

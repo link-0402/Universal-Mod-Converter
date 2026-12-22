@@ -50,7 +50,8 @@ public sealed record ResultBanner(
     string Message,
     string? Path = null,
     Guid? RecordId = null,
-    string? RetryActivationFolder = null);
+    string? RetryActivationFolder = null,
+    int Problems = 0);
 
 /// <summary>
 /// All state and actions of the converter, independent of ImGui. The windows only read
@@ -86,6 +87,14 @@ public sealed partial class ConverterSession
         Modded          = new ModdedTargets(plugin.PenumbraIpc,
             folder => Mods.FirstOrDefault(m => string.Equals(m.Folder, folder, StringComparison.OrdinalIgnoreCase))?.Name,
             () => PenumbraModDirectory);
+        Runner.CompletionFailed += (label, ex) =>
+        {
+            MarkPlanDirty();
+            _keepResultThroughPreview = true;
+            Log.Add(LogLevel.Error, $"{label}: the work was done, but what follows it failed: {ex.Message}");
+            Result = new ResultBanner(BannerKind.Error, $"{label} did not finish",
+                $"The work was done, but what follows it failed: {ex.Message} Check the mod in Penumbra, and copy the log for a bug report.");
+        };
     }
 
     public BackgroundRunner Runner { get; } = new();
@@ -521,6 +530,18 @@ public sealed partial class ConverterSession
     /// </summary>
     public string? PenumbraModDirectory { get; private set; }
 
+    /// <summary>Mods an interrupted conversion had moved away are back in their folders: Penumbra lists them again.</summary>
+    public void ShowRestoredMods(IReadOnlyList<string> directories)
+    {
+        foreach (var directory in directories)
+            Log.Add(LogLevel.Warning, $"A conversion was interrupted; the original of '{ModFolder(directory)}' is back in its place.");
+        if (!_plugin.PenumbraIpc.IsAvailable) return;
+        var root = _plugin.PenumbraIpc.GetModDirectory();
+        foreach (var directory in directories.Where(d => PathSafety.IsDirectChild(root, d)))
+            _plugin.PenumbraIpc.AddMod(ModFolder(directory));
+        RefreshMods();
+    }
+
     public void RefreshMods()
     {
         var root = _plugin.PenumbraIpc.GetModDirectory()?.TrimEnd('/', '\\') ?? string.Empty;
@@ -633,6 +654,7 @@ public sealed partial class ConverterSession
         _queue.Clear();
         Task          = new ConversionTask();
         Result        = null;
+        _keepResultThroughPreview = false;
         // A name typed for the last mod is not this one's.
         _newModNameIsDefault = true;
         MarkPlanDirty();
@@ -1481,7 +1503,7 @@ public sealed partial class ConverterSession
             _keepResultThroughPreview = true;
             Log.Add(LogLevel.Error, $"Conversion failed: {ex.Message}");
             Result = new ResultBanner(BannerKind.Error, "Conversion failed", ex.Message);
-        });
+        }, writes: true);
     }
 
     private void FinishNewMod(ConversionTask task, string outputDir, string name, string sourceName, string description, int problems)
@@ -1507,7 +1529,7 @@ public sealed partial class ConverterSession
     private void ActivateNewMod(string folder, string name, string outputDir, Guid recordId, int problems)
     {
         var added    = _plugin.PenumbraIpc.AddMod(folder);
-        var reloaded = added && _plugin.PenumbraIpc.ReloadMod(folder);
+        var reloaded = added && ReloadInPenumbra(folder);
         RefreshMods();
         if (reloaded)
         {
@@ -1521,7 +1543,7 @@ public sealed partial class ConverterSession
             Log.Add(LogLevel.Warning, $"'{name}' was created but Penumbra did not load it{(added ? " (reload failed)" : string.Empty)}.");
             Result = new ResultBanner(BannerKind.Warning, "Created, but not loaded by Penumbra",
                 $"'{name}' was written but Penumbra did not pick it up. Retry, or use 'Rediscover Mods' in Penumbra." + ProblemSuffix(problems),
-                outputDir, recordId, folder);
+                outputDir, recordId, folder, problems);
         }
     }
 
@@ -1529,7 +1551,7 @@ public sealed partial class ConverterSession
     {
         if (Result is not { RetryActivationFolder: { } folder, Path: { } path } banner || !PenumbraAvailable) return;
         var record = banner.RecordId is { } id ? History.Find(id) : null;
-        ActivateNewMod(folder, Path.GetFileName(path), path, record?.Id ?? Guid.Empty, 0);
+        ActivateNewMod(folder, Path.GetFileName(path), path, record?.Id ?? Guid.Empty, banner.Problems);
     }
 
     /// <summary>A mod's folder name, as Penumbra names the mod.</summary>
@@ -1549,19 +1571,7 @@ public sealed partial class ConverterSession
             if (!ReloadKeepingSettings(task.ModDirectory, kept))
             {
                 Log.Add(LogLevel.Error, $"Penumbra could not reload '{folder}'. Rolling back.");
-                var restored = _plugin.Converter.RollbackInPlace(task, Log.Add);
-                if (restored) ReloadKeepingSettings(task.ModDirectory, kept);
-                PutSettingsBack(kept, (_, _) => null);
-                Result = new ResultBanner(BannerKind.Error, "Conversion rolled back",
-                    restored
-                        ? "Penumbra could not load the converted mod, so the original was restored."
-                        : $"Penumbra could not load the converted mod and the automatic rollback failed. The original is at {task.RecoveryPath}.",
-                    restored ? task.ModDirectory : task.RecoveryPath);
-                // As for any failed apply: the plan is spent (its bytes are released), so it is
-                // previewed afresh rather than offered again, and the banner stays meanwhile.
-                MarkPlanDirty();
-                _keepResultThroughPreview = true;
-                Rescan();
+                RollBack(task, sourceName, description, kept);
                 return;
             }
             PutSettingsBack(kept, AddOptions(task.ConvertedPlacements));
@@ -1579,6 +1589,44 @@ public sealed partial class ConverterSession
             (managed ? "The mod was reloaded in Penumbra." : "Reload the mod in Penumbra to see the change.") +
             ProblemSuffix(problems), task.ModDirectory, record.Id);
         Rescan(); // What the mod holds has changed.
+    }
+
+    /// <summary>
+    /// Puts the original back after Penumbra could not load the converted mod, off the framework
+    /// thread: whatever kept Penumbra from reading it may keep its folder from moving for a while.
+    /// </summary>
+    private void RollBack(ConversionTask task, string sourceName, string description, KeptSettings kept)
+    {
+        Runner.TryRun("Restoring the original", () => _plugin.Converter.RollbackInPlace(task, m => Runner.Post(() => Log.Add(m))),
+            Finish, ex =>
+            {
+                task.ErrorMessage = ex.Message;
+                Finish(false);
+            }, writes: true);
+
+        void Finish(bool restored)
+        {
+            if (Directory.Exists(task.ModDirectory)) ReloadKeepingSettings(task.ModDirectory, kept);
+            PutSettingsBack(kept, (_, _) => null);
+            if (restored)
+                Result = new ResultBanner(BannerKind.Error, "Conversion rolled back",
+                    "Penumbra could not load the converted mod, so the original was restored.", task.ModDirectory);
+            else
+            {
+                // The converted mod is what is there now. In the history it can be reverted once nothing
+                // holds its files, and the backup of the original is kept for that.
+                var record = History.Record(task, description, sourceName);
+                Result = new ResultBanner(BannerKind.Error, "Rollback failed",
+                    $"Penumbra could not load the converted mod, and the original could not be put back: {task.ErrorMessage} " +
+                    $"Close whatever has the mod open and revert the conversion. The original is safe in {task.RecoveryPath}.",
+                    task.RecoveryPath, record.Id);
+            }
+            // As for any failed apply: the plan is spent (its bytes are released), so it is
+            // previewed afresh rather than offered again, and the banner stays meanwhile.
+            MarkPlanDirty();
+            _keepResultThroughPreview = true;
+            Rescan();
+        }
     }
 
     /// <summary>Writes verification results to the log; returns the number of real problems.</summary>
@@ -1662,12 +1710,13 @@ public sealed partial class ConverterSession
         Runner.TryRun("Reverting", () => History.Revert(record, msg => Runner.Post(() => Log.Add(msg))), result =>
         {
             History.MarkReverted(record, result);
-            _plugin.RunBackupMaintenance();
             if (!result.Success)
             {
+                // No clean-up either: with the mod out of its place its backups would look unneeded.
                 Result = new ResultBanner(BannerKind.Error, "Revert failed", result.Message);
                 return;
             }
+            _plugin.RunBackupMaintenance();
 
             if (managed && result.PenumbraFolder is { } folder)
             {
@@ -1677,7 +1726,7 @@ public sealed partial class ConverterSession
                     ? ReloadKeepingSettings(record.PublishedPath, kept)
                     : record.Mode.IsNewMod() && !Directory.Exists(record.PublishedPath)
                         ? _plugin.PenumbraIpc.DeleteMod(folder)
-                        : _plugin.PenumbraIpc.ReloadMod(folder);
+                        : ReloadInPenumbra(folder);
                 if (kept != null) PutSettingsBack(kept, RemoveOptions(record.ConvertedOptions));
                 if (!updated)
                     Log.Add(LogLevel.Warning, $"Penumbra could not update '{folder}'. Use 'Rediscover Mods' in Penumbra.");
@@ -1700,7 +1749,7 @@ public sealed partial class ConverterSession
         {
             Log.Add(LogLevel.Error, $"Revert failed: {ex.Message}");
             Result = new ResultBanner(BannerKind.Error, "Revert failed", ex.Message);
-        });
+        }, writes: true);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

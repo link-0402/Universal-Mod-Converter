@@ -659,7 +659,10 @@ public sealed class ModConverterService
             else
                 task.ResultStatus = ConversionResultStatus.Failed;
             if (stageDir != null && Directory.Exists(stageDir))
-                try { Directory.Delete(stageDir, true); } catch { }
+                try { WritableFiles.DeleteFolder(stageDir); } catch { }
+            // With the mod in its place the journal has nothing left to say; without it, it is what
+            // brings the original back at the next start.
+            if (Directory.Exists(task.ModDirectory)) DeleteJournal(task, onLog);
             onLog?.Invoke($"Error: {task.ErrorMessage}");
         }
     }
@@ -775,21 +778,30 @@ public sealed class ModConverterService
         }
     }
 
+    /// <summary>
+    /// Puts the original back in place of a converted mod Penumbra could not load. A folder that is
+    /// still in use is waited for, so this belongs off the framework thread. When the original cannot
+    /// be moved, the converted copy goes back where it was: the mod is never left missing for it.
+    /// </summary>
     public bool RollbackInPlace(ConversionTask task, Action<string>? onLog = null)
     {
+        var current = Path.GetFullPath(task.ModDirectory).TrimEnd('\\', '/');
+        // Named like the staging folders: hidden beside the mods, where Penumbra never takes it
+        // for one, and where the leftover sweep finds it if it cannot be deleted right away.
+        var failed = Path.Combine(Path.GetDirectoryName(current) ?? current,
+            $".{Path.GetFileName(current)}.umc-failed-{Guid.NewGuid():N}");
         try
         {
-            if (task.RecoveryPath is not { } backup || !Directory.Exists(backup)) return false;
-            var current = Path.GetFullPath(task.ModDirectory).TrimEnd('\\', '/');
-            // Named like the staging folders: hidden beside the mods, where Penumbra never takes it
-            // for one, and where the leftover sweep finds it if it cannot be deleted right away.
-            var failed = Path.Combine(Path.GetDirectoryName(current) ?? current,
-                $".{Path.GetFileName(current)}.umc-failed-{Guid.NewGuid():N}");
-            if (Directory.Exists(current)) Directory.Move(current, failed);
-            Directory.Move(backup, current);
-            // The converted copy can be large: remove it off the framework thread. If that fails, the
-            // leftover sweep finds it by its name.
-            if (Directory.Exists(failed)) _ = Task.Run(() => { try { Directory.Delete(failed, true); } catch { } });
+            if (task.RecoveryPath is not { } backup || !Directory.Exists(backup))
+                throw new DirectoryNotFoundException("The backup of the original is missing.");
+            if (Directory.Exists(current)) FolderMove.Move(current, failed, onLog);
+            FolderMove.Move(backup, current, onLog);
+            if (Directory.Exists(failed))
+                try { WritableFiles.DeleteFolder(failed); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    onLog?.Invoke($"The converted copy could not be deleted yet ({ex.Message}); it is cleaned up later.");
+                }
             DeleteJournal(task, onLog);
             task.ResultStatus = ConversionResultStatus.RolledBack;
             task.IsApplied = false;
@@ -800,6 +812,14 @@ public sealed class ModConverterService
         {
             task.ErrorMessage = $"Automatic rollback failed: {ex.Message}";
             onLog?.Invoke(task.ErrorMessage);
+            if (!Directory.Exists(current) && Directory.Exists(failed))
+                try { FolderMove.Move(failed, current, onLog); }
+                catch (Exception back) when (back is IOException or UnauthorizedAccessException)
+                {
+                    // The journal stays: it brings the original back at the next start.
+                    onLog?.Invoke($"The converted copy could not be put back either ({back.Message}); it is in {failed}.");
+                }
+            if (Directory.Exists(current)) DeleteJournal(task, onLog);
             return false;
         }
     }
@@ -868,7 +888,7 @@ public sealed class ModConverterService
         catch (Exception ex)
         {
             if (stageDir != null && Directory.Exists(stageDir))
-                try { Directory.Delete(stageDir, true); } catch { }
+                try { WritableFiles.DeleteFolder(stageDir); } catch { }
             task.ResultStatus = ConversionResultStatus.Failed;
             task.ErrorMessage = ex.Message;
             onLog?.Invoke($"Error: {ex.Message}");
@@ -901,7 +921,7 @@ public sealed class ModConverterService
         catch
         {
             if (Directory.Exists(stageDir))
-                try { Directory.Delete(stageDir, true); } catch { }
+                try { WritableFiles.DeleteFolder(stageDir); } catch { }
             throw;
         }
     }
@@ -1271,7 +1291,7 @@ public sealed class ModConverterService
             StringComparison.OrdinalIgnoreCase);
         if (rename.KeepsOriginal)
         {
-            File.Copy(rename.OldPath, rename.NewPath);
+            WritableFiles.Copy(rename.OldPath, rename.NewPath);
             log($"Copied:  {rename.OldPath} → {rename.NewPath}");
             return;
         }
@@ -1562,7 +1582,7 @@ public sealed class ModConverterService
             var rel      = Path.GetRelativePath(sourceDir, file);
             var destFile = Path.Combine(destDir, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
-            File.Copy(file, destFile, overwrite: false);
+            WritableFiles.Copy(file, destFile);
         }
     }
 

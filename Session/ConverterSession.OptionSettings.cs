@@ -33,7 +33,7 @@ public sealed partial class ConverterSession
     private sealed class KeptSettings(string folder, List<OwnSettings> settings, IReadOnlyList<ModGroupLayout>? groups)
     {
         public string Folder { get; set; } = folder;
-        public List<OwnSettings> Settings { get; } = settings;
+        public List<OwnSettings> Settings { get; set; } = settings;
 
         /// <summary>The mod's groups, in order, when the settings were read; null when they could not be read.</summary>
         public IReadOnlyList<ModGroupLayout>? Groups { get; } = groups;
@@ -51,13 +51,35 @@ public sealed partial class ConverterSession
     private KeptSettings CaptureSettings(string directory)
     {
         var folder = ModFolder(directory);
+        return new KeptSettings(folder, OwnSettingsOf(folder), GroupLayout(directory));
+    }
+
+    private List<OwnSettings> OwnSettingsOf(string folder)
+    {
         var settings = new List<OwnSettings>();
         if (PenumbraAvailable && _plugin.PenumbraIpc.GetCollections() is { } collections)
             foreach (var collection in collections.Keys)
                 if (_plugin.PenumbraIpc.GetOwnModSettings(collection, folder) is { } own)
                     settings.Add(new OwnSettings(collection, own.Enabled, own.Priority, own.Groups));
-        return new KeptSettings(folder, settings, GroupLayout(directory));
+        return settings;
     }
+
+    /// <summary>
+    /// Reloads a mod and says whether Penumbra has it afterwards. A mod it cannot read it drops
+    /// from its list, and still calls the reload a success; one it dropped before is added again.
+    /// </summary>
+    private bool ReloadInPenumbra(string folder)
+    {
+        if (!IsListed(folder)) _plugin.PenumbraIpc.AddMod(folder);
+        if (!_plugin.PenumbraIpc.ReloadMod(folder)) return false;
+        if (IsListed(folder)) return true;
+        Log.Add(LogLevel.Warning, $"Penumbra could not read '{folder}' and dropped it from its list.");
+        return false;
+    }
+
+    /// <summary>Whether Penumbra lists the mod; taken as yes when it does not answer.</summary>
+    private bool IsListed(string folder)
+        => _plugin.PenumbraIpc.GetModList() is not { } mods || mods.Keys.Contains(folder, StringComparer.OrdinalIgnoreCase);
 
     private static List<ModGroupLayout>? GroupLayout(string directory)
     {
@@ -71,9 +93,11 @@ public sealed partial class ConverterSession
     /// </summary>
     private bool ReloadKeepingSettings(string directory, KeptSettings kept)
     {
+        // Penumbra still has the mod as it was, and with it anything changed there since the conversion began.
+        if (!kept.SetAside && IsListed(kept.Folder) && OwnSettingsOf(kept.Folder) is { Count: > 0 } current) kept.Settings = current;
         kept.Reloaded = GroupLayout(directory);
         var moved = kept.Groups != null && kept.Reloaded != null && !ModGroupLayout.KeepsPositions(kept.Groups, kept.Reloaded);
-        if ((!moved || kept.Settings.Count == 0 || kept.SetAside) && _plugin.PenumbraIpc.ReloadMod(kept.Folder)) return true;
+        if ((!moved || kept.Settings.Count == 0 || kept.SetAside) && ReloadInPenumbra(kept.Folder)) return true;
         if (kept.Settings.Count == 0 || kept.SetAside) return false;
 
         Log.Add(moved
@@ -82,7 +106,7 @@ public sealed partial class ConverterSession
         foreach (var settings in kept.Settings)
             _plugin.PenumbraIpc.TryInheritMod(settings.Collection, kept.Folder, true);
         kept.SetAside = true;
-        return _plugin.PenumbraIpc.ReloadMod(kept.Folder);
+        return ReloadInPenumbra(kept.Folder);
     }
 
     /// <summary>

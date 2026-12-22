@@ -30,7 +30,7 @@ public sealed class BackupMaintenanceService(
     /// </summary>
     private static readonly TimeSpan OrphanGrace = TimeSpan.FromHours(1);
     /// <summary>How long a recovery journal is left alone, so a swap still being made is never undone under it.</summary>
-    private static readonly TimeSpan SwapGrace = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan SwapGrace = TimeSpan.FromMinutes(2);
 
     public sealed record Usage(long Bytes, int Folders);
 
@@ -39,6 +39,10 @@ public sealed class BackupMaintenanceService(
     {
         public static SweepResult Empty { get; } = new(0, 0, []);
     }
+
+    /// <param name="Restored">Mods an interrupted conversion had moved away, back in their place: Penumbra has to be told.</param>
+    /// <param name="Waiting">An interrupted conversion is too recent to be told from one still running; look again after <see cref="SwapGrace"/>.</param>
+    public sealed record OrphanResult(IReadOnlyList<string> Restored, bool Waiting);
 
     /// <summary>Every folder backups may live in: the configured root, roots history points at and the former default.</summary>
     public IReadOnlyList<string> Roots(string? penumbraRoot)
@@ -87,6 +91,10 @@ public sealed class BackupMaintenanceService(
     /// </summary>
     public SweepResult Sweep(string? penumbraRoot)
     {
+        // While a mod is missing because a conversion was interrupted, none of its conversions looks
+        // revertable, and the journal's backup is the mod itself: nothing goes until it is back.
+        if (ModRoots(penumbraRoot).SelectMany(Journals).Any(j => j.Interrupted)) return SweepResult.Empty;
+
         // A backup the user could still revert to outlives every limit: losing it would lose
         // the only untouched copy of their mod. That includes one waiting behind later in-place
         // conversions of the same mod, which have to be reverted first.
@@ -125,55 +133,49 @@ public sealed class BackupMaintenanceService(
     /// and recovery journals. A journal whose mod folder is gone means the plugin died between
     /// the two moves of an in-place conversion, so the original is put back.
     /// </summary>
-    public int SweepOrphans(string penumbraRoot)
+    public OrphanResult SweepOrphans(string? penumbraRoot)
     {
-        if (string.IsNullOrWhiteSpace(penumbraRoot) || !Directory.Exists(penumbraRoot)) return 0;
-        var handled = 0;
+        var restored = new List<string>();
+        var waiting = false;
         var now = DateTime.UtcNow;
 
-        foreach (var journal in SafeEnumerateFiles(penumbraRoot, ".*.umc-recovery-*.json"))
+        foreach (var root in ModRoots(penumbraRoot))
         {
-            try
+            foreach (var journal in Journals(root))
             {
-                var age = now - File.GetLastWriteTimeUtc(journal);
-                if (age < SwapGrace) continue;
-                using var document = JsonDocument.Parse(File.ReadAllText(journal));
-                var root = document.RootElement;
-                var source = root.TryGetProperty("Source", out var s) ? s.GetString() : null;
-                var backup = root.TryGetProperty("Backup", out var b) ? b.GetString() : null;
-
                 // A mod folder gone with its backup still there is a swap the plugin died in the middle of,
                 // which only a swap still running could be mistaken for, and that takes seconds. Any other
                 // journal waits out the longer grace, in case its conversion is still being written.
-                var interrupted = !string.IsNullOrEmpty(source) && !Directory.Exists(source) &&
-                                  !string.IsNullOrEmpty(backup) && Directory.Exists(backup);
-                if (!interrupted && age < OrphanGrace) continue;
-
-                if (interrupted)
+                if (now - journal.WrittenUtc < (journal.Interrupted ? SwapGrace : OrphanGrace))
                 {
-                    Directory.Move(backup!, source!);
-                    log.Warning("[UMC] An interrupted conversion was rolled back: restored {0}.", source!);
+                    waiting |= journal.Interrupted;
+                    continue;
                 }
-
-                File.Delete(journal);
-                handled++;
+                try
+                {
+                    if (journal.Interrupted)
+                    {
+                        FolderMove.Move(journal.Backup!, journal.Source!, message => log.Information("[UMC] {0}", message));
+                        restored.Add(journal.Source!);
+                        log.Warning("[UMC] An interrupted conversion was rolled back: restored {0}.", journal.Source!);
+                    }
+                    File.Delete(journal.Path);
+                }
+                catch (Exception ex)
+                {
+                    log.Warning(ex, "[UMC] Could not process the recovery journal {0}.", journal.Path);
+                }
             }
-            catch (Exception ex)
+
+            foreach (var stage in SafeEnumerateDirectories(root, ".*.umc-stage-*")
+                         .Concat(SafeEnumerateDirectories(root, ".*.umc-failed-*")))
             {
-                log.Warning(ex, "[UMC] Could not process the recovery journal {0}.", journal);
+                if (now - Directory.GetLastWriteTimeUtc(stage) < OrphanGrace) continue;
+                if (TryDelete(stage)) log.Information("[UMC] Removed the leftover staging folder {0}.", stage);
             }
         }
 
-        foreach (var stage in SafeEnumerateDirectories(penumbraRoot, ".*.umc-stage-*")
-                     .Concat(SafeEnumerateDirectories(penumbraRoot, ".*.umc-failed-*")))
-        {
-            if (now - Directory.GetLastWriteTimeUtc(stage) < OrphanGrace) continue;
-            if (!TryDelete(stage)) continue;
-            log.Information("[UMC] Removed the leftover staging folder {0}.", stage);
-            handled++;
-        }
-
-        return handled;
+        return new OrphanResult(restored, waiting);
     }
 
     public static string Describe(long bytes) => bytes switch
@@ -185,6 +187,50 @@ public sealed class BackupMaintenanceService(
     };
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Every folder mods were converted in: Penumbra's, and those of mods opened by path ("Other
+    /// folder"), which the history and the last opened mod name. Staging copies and recovery
+    /// journals are written beside the mod.
+    /// </summary>
+    private List<string> ModRoots(string? penumbraRoot)
+        => history.Snapshot()
+            .SelectMany(r => new[] { Parent(r.SourceModDirectory), Parent(r.PublishedPath) })
+            .Append(Parent(configuration.LastModDirectory))
+            .Append(string.IsNullOrWhiteSpace(penumbraRoot) ? null : Path.GetFullPath(penumbraRoot).TrimEnd('\\', '/'))
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(Directory.Exists)
+            .ToList();
+
+    /// <param name="Source">The mod's folder, and <paramref name="Backup"/> where its original went; null in a journal that cannot be read.</param>
+    private sealed record Journal(string Path, DateTime WrittenUtc, string? Source, string? Backup)
+    {
+        /// <summary>The original was moved away and nothing took its place.</summary>
+        public bool Interrupted => !string.IsNullOrEmpty(Source) && !Directory.Exists(Source) &&
+                                   !string.IsNullOrEmpty(Backup) && Directory.Exists(Backup);
+    }
+
+    /// <summary>
+    /// The recovery journals beside the mods in <paramref name="root"/>. One is written before the
+    /// first folder moves, so one cut off while it was written has nothing to recover.
+    /// </summary>
+    private static IEnumerable<Journal> Journals(string root)
+    {
+        foreach (var path in SafeEnumerateFiles(root, ".*.umc-recovery-*.json"))
+        {
+            string? source = null, backup = null;
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(path));
+                source = document.RootElement.TryGetProperty("Source", out var s) ? s.GetString() : null;
+                backup = document.RootElement.TryGetProperty("Backup", out var b) ? b.GetString() : null;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { /* cut off, or not a journal */ }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            yield return new Journal(path, File.GetLastWriteTimeUtc(path), source, backup);
+        }
+    }
 
     /// <summary>
     /// The backups in <paramref name="root"/>: only folders named the way this plugin names them,
@@ -227,7 +273,7 @@ public sealed class BackupMaintenanceService(
     {
         try
         {
-            Directory.Delete(folder, true);
+            WritableFiles.DeleteFolder(folder);
             return true;
         }
         catch (Exception ex)

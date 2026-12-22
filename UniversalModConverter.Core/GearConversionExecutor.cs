@@ -28,7 +28,7 @@ public static class GearConversionExecutor
             switch (operation.Operation)
             {
                 case LocalFileOperation.Copy:
-                    File.Copy(PathSafety.ResolveRelative(sourceDirectory, operation.Source!), destination, overwrite: false);
+                    WritableFiles.Copy(PathSafety.ResolveRelative(sourceDirectory, operation.Source!), destination);
                     break;
                 case LocalFileOperation.Write:
                     using (var stream = new FileStream(destination, FileMode.CreateNew, FileAccess.Write))

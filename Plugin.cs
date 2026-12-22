@@ -39,6 +39,13 @@ public sealed class Plugin : IDalamudPlugin
     internal WornGearService          WornGear       { get; }
 
     private int _maintenanceRunning;
+    private readonly CancellationTokenSource _unloading = new();
+
+    /// <summary>
+    /// How long unloading waits for a conversion or revert that is writing. Each waits up to 30 s for
+    /// a folder another program has open (<see cref="Core.FolderMove"/>), and usually takes seconds.
+    /// </summary>
+    private static readonly TimeSpan UnloadPatience = TimeSpan.FromSeconds(60);
 
     public   readonly WindowSystem WindowSystem = new("UniversalModConverter");
     private  LinkUi.LinkUiHost     Host          { get; }
@@ -143,9 +150,10 @@ public sealed class Plugin : IDalamudPlugin
         Task.Run(() =>
         {
             BackupMaintenanceService.SweepResult? result = null;
+            BackupMaintenanceService.OrphanResult? orphans = null;
             try
             {
-                if (includeOrphans && !string.IsNullOrWhiteSpace(root)) BackupMaintenance.SweepOrphans(root!);
+                if (includeOrphans) orphans = BackupMaintenance.SweepOrphans(root);
                 if (prune) result = BackupMaintenance.Sweep(root);
             }
             catch (Exception ex)
@@ -159,14 +167,49 @@ public sealed class Plugin : IDalamudPlugin
             Session.Runner.Post(() =>
             {
                 if (result is { PrunedRecords.Count: > 0 }) History.MarkBackupsPruned(result.PrunedRecords);
+                if (orphans is { Restored.Count: > 0 }) Session.ShowRestoredMods(orphans.Restored);
                 done?.Invoke(result);
             });
+            // Too soon after a crash to tell its conversion from one still running: look once more.
+            if (orphans is { Waiting: true })
+                Task.Delay(BackupMaintenanceService.SwapGrace, _unloading.Token)
+                    .ContinueWith(_ => Session.Runner.Post(() => RunBackupMaintenance(includeOrphans: true)),
+                        TaskContinuationOptions.OnlyOnRanToCompletion);
         });
         return true;
     }
 
+    /// <summary>
+    /// Lets a conversion or revert that is writing finish, with everything that follows it: the
+    /// reload in Penumbra, the settings put back and the history record, without which it could not
+    /// be reverted and its backup would expire. A scan or a preview only reads and is left behind.
+    /// </summary>
+    private void FinishWriting()
+    {
+        var deadline = DateTime.UtcNow + UnloadPatience;
+        try
+        {
+            bool wrote;
+            do
+            {
+                var left = deadline - DateTime.UtcNow;
+                wrote = Session.Runner.FinishWriting(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+                // What follows it may write again (a rollback), and belongs on the framework thread.
+                if (!Framework.RunOnFrameworkThread(Session.Runner.Drain).Wait(TimeSpan.FromSeconds(10))) return;
+            }
+            while (wrote && DateTime.UtcNow < deadline);
+            if (Session.Runner.IsWriting) Log.Warning("[UMC] Unloaded while a conversion or revert was still writing.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[UMC] Could not finish the running operation before unloading.");
+        }
+    }
+
     public void Dispose()
     {
+        _unloading.Cancel();
+        FinishWriting();
         Framework.Update -= OnFrameworkUpdate;
 
         Host.Draw                              -= WindowSystem.Draw;

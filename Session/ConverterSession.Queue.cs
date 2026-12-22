@@ -216,6 +216,7 @@ public sealed partial class ConverterSession
 
     public void ClearQueue()
     {
+        _keepResultThroughPreview = false;
         if (_queue.Count == 0) return;
         _queue.Clear();
         MarkPlanDirty();

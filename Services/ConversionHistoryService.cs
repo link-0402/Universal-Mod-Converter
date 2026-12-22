@@ -120,13 +120,13 @@ public sealed class ConversionHistoryService(Configuration configuration)
         _reverting[record.Id] = 0;
         try
         {
-            Directory.Move(published, parked);
+            FolderMove.Move(published, parked, log);
             moved = true;
             log($"Moved converted output to {parked}");
 
             if (record.Mode.EditsSourceMod())
             {
-                Directory.Move(record.RecoveryPath!, published);
+                FolderMove.Move(record.RecoveryPath!, published, log);
                 log($"Restored the original mod from {record.RecoveryPath}");
             }
 
@@ -138,11 +138,17 @@ public sealed class ConversionHistoryService(Configuration configuration)
         catch (Exception ex)
         {
             // Put the converted output back if the original could not take its place.
+            var where = string.Empty;
             if (moved && !Directory.Exists(published))
-                try { Directory.Move(parked, published); } catch { /* reported below */ }
+                try { FolderMove.Move(parked, published, log); }
+                catch (Exception back) when (back is IOException or UnauthorizedAccessException)
+                {
+                    where = $" The converted mod could not be put back either ({back.Message}). It is in {parked}" +
+                            (record.Mode.EditsSourceMod() ? $", and the original in {record.RecoveryPath}." : ".");
+                }
             _reverting.TryRemove(record.Id, out _);
-            log($"[ERROR] Revert failed: {ex.Message}");
-            return new RevertResult(false, $"Revert failed: {ex.Message}", null, null);
+            log($"[ERROR] Revert failed: {ex.Message}{where}");
+            return new RevertResult(false, ex.Message + where, null, null);
         }
     }
 
