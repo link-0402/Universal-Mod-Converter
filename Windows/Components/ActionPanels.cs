@@ -81,7 +81,7 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
             }, session.PlanIsCurrent ? PlanSummaryView.GroupChanges(session.Task) : null);
 
         var contents = session.OutputContents;
-        if (contents.HasFlag(PlanContents.AnimationSlotGroups))
+        if ((contents & PlanContents.AnimationGroups) != 0)
             Widgets.ColoredWrapped(Theme.Info, "Afterwards, choose in Penumbra what each new option group plays: they all start on \"-\".");
         if (session.AddsExpressionGroup)
             Widgets.ColoredWrapped(Theme.Info, $"Afterwards, the option group '{AnimationConversionPlanner.ExpressionGroupName}' in " +
@@ -125,8 +125,9 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
 
         var text = "Creates a new mod holding only what the plan converts, in the options it is in; everything else " +
                    "in this mod is left out. This mod is not modified.";
-        if (contents.HasFlag(PlanContents.AnimationSwap))
-            text += " While it stays enabled, the animation also keeps playing where it was.";
+        if (EmoteGroupsSentence(contents) is { } groups) text += " " + groups;
+        if ((contents & (PlanContents.AnimationSwap | EmoteGroupContents)) != 0)
+            text += " While this mod stays enabled, the animation also keeps playing where it was.";
         if (contents.HasFlag(PlanContents.AnimationSlotGroups))
             text += " " + SlotGroupsSentence;
         if (contents.HasFlag(PlanContents.AnimationRetarget))
@@ -141,12 +142,45 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
     private const string SlotGroupsSentence =
         "An idle ticked in several slots goes into a single-select option group per race instead, with an option for " +
         "each slot; its own files move out of the options they were in, into the option for its own slot, and a " +
-        "retarget's source race keeps a group too. A looped emote ticked in several slots gets the same groups, and so " +
-        "does an emote the plan swaps to several emotes, with an option per emote, while the emote itself stays or moves " +
-        "as for any swap. Every group starts on \"-\", so choose the slots in Penumbra.";
+        "retarget's source race keeps a group too. A looped emote ticked in several slots gets the same groups. Every " +
+        "group starts on \"-\", so choose the slots in Penumbra.";
 
     /// <summary>What becomes of an idle in slot groups until slots are chosen, in a mod it was in.</summary>
     private const string SlotGroupsUntilChosen = SlotGroupsSentence + " Until then an idle plays nowhere, not even where it was.";
+
+    private const PlanContents EmoteGroupContents =
+        PlanContents.AnimationEmoteChoice | PlanContents.AnimationVersionsPerEmote | PlanContents.AnimationEmotesPerVersion;
+
+    /// <summary>The option groups an emote's swaps go into, for every output mode; null when the plan makes none.</summary>
+    private static string? EmoteGroupsSentence(PlanContents contents)
+    {
+        if ((contents & EmoteGroupContents) == 0) return null;
+        var parts = new List<string>();
+        if (contents.HasFlag(PlanContents.AnimationEmoteChoice))
+            parts.Add("An emote added for several emotes gets one single-select option group with an option for each of them, " +
+                      "so one of them plays it at a time.");
+        if (contents.HasFlag(PlanContents.AnimationVersionsPerEmote))
+            parts.Add("Each emote added gets a single-select option group with an option for every version of the animation.");
+        if (contents.HasFlag(PlanContents.AnimationEmotesPerVersion))
+            parts.Add("Every version of the animation gets a single-select option group with an option for the emote it is for " +
+                      "now and one for each emote added.");
+        parts.Add("Every new group starts on \"-\", so choose in Penumbra.");
+        return string.Join(" ", parts);
+    }
+
+    /// <summary><see cref="EmoteGroupsSentence"/>, and what becomes of the animation where it is now when the mod itself is converted.</summary>
+    private static IEnumerable<string> EmoteGroupsInPlace(PlanContents contents)
+    {
+        if (EmoteGroupsSentence(contents) is not { } groups) yield break;
+        yield return groups;
+        if (contents.HasFlag(PlanContents.AnimationEmoteChoice))
+            yield return "The animation leaves the emote it was for, so until you choose it plays nowhere.";
+        if (contents.HasFlag(PlanContents.AnimationVersionsPerEmote))
+            yield return "The versions also stay in their options, so the emote they are for still plays them.";
+        if (contents.HasFlag(PlanContents.AnimationEmotesPerVersion))
+            yield return "The versions leave their options for these groups, so until you choose they play nowhere. A version " +
+                         "already alone in a group of its own stays there, and that group gets the emotes as options.";
+    }
 
     /// <summary>A new mod keeping the whole mod is this mod converted as in place, written elsewhere.</summary>
     private static string WholeModDescription(PlanContents contents, string? customization)
@@ -161,6 +195,7 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         if (contents.HasFlag(PlanContents.AnimationSwap))
             parts.Add("The animation moves to its destination and stops playing where it was; an idle stays in its " +
                       "current slot too while that slot is ticked.");
+        parts.AddRange(EmoteGroupsInPlace(contents));
         if (contents.HasFlag(PlanContents.AnimationSlotGroups))
             parts.Add(SlotGroupsUntilChosen);
         if (contents.HasFlag(PlanContents.AnimationRetarget))
@@ -195,6 +230,8 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         if (contents.HasFlag(PlanContents.AnimationSwap))
             parts.Add("The animation keeps playing where it is and also plays at every destination, switched by the " +
                       "same options.");
+        if (EmoteGroupsSentence(contents) is { } groups)
+            parts.Add(groups + " The emote it is for now keeps playing it as before.");
         if (contents.HasFlag(PlanContents.AnimationSlotGroups))
             parts.Add(SlotGroupsUntilChosen);
         if (contents.HasFlag(PlanContents.AnimationRetarget))
@@ -219,6 +256,7 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         if (contents.HasFlag(PlanContents.AnimationSwap))
             parts.Add("The animation moves to its destination and stops playing where it was; an idle stays in its " +
                       "current slot too while that slot is ticked.");
+        parts.AddRange(EmoteGroupsInPlace(contents));
         if (contents.HasFlag(PlanContents.AnimationSlotGroups))
             parts.Add(SlotGroupsUntilChosen);
         if (contents.HasFlag(PlanContents.AnimationRetarget))

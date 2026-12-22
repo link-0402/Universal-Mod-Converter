@@ -19,6 +19,9 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
     private string? _sweepMessage;
     private bool _measuring;
 
+    /// <summary>Counts what makes a measurement out of date, so one still running then is not shown.</summary>
+    private int _usageChanges;
+
     /// <summary>
     /// Where backups go (null while that is not known without Penumbra) and whether that folder
     /// exists. Working it out asks Penumbra and the disk, so it happens at most once a second
@@ -167,9 +170,15 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
 
     private void Invalidate()
     {
-        _usage = null;
+        ForgetUsage();
         _sweepMessage = null;
         _location = null;
+    }
+
+    private void ForgetUsage()
+    {
+        _usage = null;
+        _usageChanges++;
     }
 
     private (string? Folder, bool Exists) Location()
@@ -199,10 +208,17 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
         if (_usage != null || _measuring) return;
         _measuring = true;
         var root = PenumbraRoot();
+        var changes = _usageChanges;
         System.Threading.Tasks.Task.Run(() =>
         {
-            var measured = _plugin.BackupMaintenance.Measure(root);
-            _plugin.Session.Runner.Post(() => { _usage = measured; _measuring = false; });
+            BackupMaintenanceService.Usage? measured = null;
+            try { measured = _plugin.BackupMaintenance.Measure(root); }
+            catch (Exception ex) { Plugin.Log.Warning(ex, "[UMC] Could not measure the backups."); }
+            _plugin.Session.Runner.Post(() =>
+            {
+                _measuring = false;
+                if (changes == _usageChanges) _usage = measured ?? new BackupMaintenanceService.Usage(0, 0);
+            });
         });
     }
 
@@ -214,7 +230,7 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
             _sweepMessage = result == null ? "Cleaning up failed; /xllog says why."
                 : result.Folders == 0 ? "Nothing to clean up."
                 : $"Removed {result.Folders} backup(s), freeing {BackupMaintenanceService.Describe(result.Bytes)}.";
-            _usage = null;
+            ForgetUsage();
             _location = null;
         });
         _sweepMessage = started ? "Cleaning up" : "A cleanup is already running.";

@@ -96,7 +96,16 @@ public sealed partial class ConverterSession
 
     public ushort AnimationSourceRace { get; private set; }
 
-    public IReadOnlySet<ushort> AnimationTargetRaces => _animationTargetRaces;
+    /// <summary>
+    /// The races the retarget writes for: the ticked ones that can be given the animation where it
+    /// goes now (see <see cref="RetargetRaces"/>). A tick another slot or emote rules out counts for
+    /// nothing until the race is listed again.
+    /// </summary>
+    public IReadOnlyList<ushort> AnimationTargetRaces
+        => _animationTargetRaces.Count > 0 && Source?.Animation is { } source
+            ? [.. _animationTargetRaces.Where(RetargetRaces(source).Contains)]
+            : [];
+
     private readonly SortedSet<ushort> _animationTargetRaces = [];
 
     /// <summary>
@@ -234,6 +243,8 @@ public sealed partial class ConverterSession
     /// <summary>What the selected animation's conversion would do, for the output options (see <see cref="AnimationContents"/>).</summary>
     private PlanContents SelectionContents(AnimationSource source)
     {
+        if (UsesEveryVersion(source))
+            return AnimationGroupPerVersion ? PlanContents.AnimationEmotesPerVersion : PlanContents.AnimationVersionsPerEmote;
         var contents = PlanContents.None;
         if (Moves(source)) contents |= PlanContents.AnimationSwap;
         if (GroupsSlots(source)) contents |= PlanContents.AnimationSlotGroups;
@@ -247,6 +258,10 @@ public sealed partial class ConverterSession
     {
         if (request == null) return PlanContents.AnimationSwap;
         request = request.ForMode(PlanOutputMode);
+        // An emote's groups say themselves where the animation goes and whether it stays where it was.
+        if (request.EveryVersion)
+            return request.GroupPerVersion ? PlanContents.AnimationEmotesPerVersion : PlanContents.AnimationVersionsPerEmote;
+        if (request.ChoosesEmote) return PlanContents.AnimationEmoteChoice;
         var contents = PlanContents.None;
         if (request.Operation == AnimationOperation.Swap && !request.Variants.IsDefault &&
             request.Variants.Any(v => !AnimationConversionRequest.IsOwnSlot(v)))
@@ -375,7 +390,8 @@ public sealed partial class ConverterSession
 
     /// <summary>
     /// Whether the selection's swap turns every version into an option: whenever it can and the
-    /// box is ticked, for one emote added as for several. Unticked, one version has to be chosen.
+    /// box is ticked, for one emote added as for several. Unticked, a swap to one emote converts each
+    /// version where it is, and a swap to several needs one version chosen.
     /// </summary>
     private bool UsesEveryVersion(AnimationSource source) => AnimationEveryVersion && OffersEveryVersion(source);
 
@@ -579,7 +595,7 @@ public sealed partial class ConverterSession
     private string? RetargetBlockReason(AnimationSource source)
     {
         if (!source.Races.Contains(AnimationSourceRace)) return "Choose the race to retarget from.";
-        return _animationTargetRaces.Count == 0 ? "Choose at least one race to retarget to." : null;
+        return AnimationTargetRaces.Count == 0 ? "Choose at least one race to retarget to." : null;
     }
 
     private string? OperationBlockReason(AnimationSource source)
@@ -631,7 +647,7 @@ public sealed partial class ConverterSession
                 StaysAtSource     = StaysInSlot(source),
                 SlotGroupName     = IdleToEmote(source) ? null : SlotGroupName(source),
                 SourceRace        = AnimationAlsoRetargets ? AnimationSourceRace : (ushort)0,
-                TargetRaces       = AnimationAlsoRetargets ? [.. _animationTargetRaces] : [],
+                TargetRaces       = AnimationAlsoRetargets ? [.. AnimationTargetRaces] : [],
                 IncludeSourceRace = AnimationIncludesSourceRace,
             };
         if (AnimationOperation == AnimationOperation.Expression) return request;
@@ -647,7 +663,7 @@ public sealed partial class ConverterSession
             return request with
             {
                 SourceRace        = AnimationSourceRace,
-                TargetRaces       = [.. _animationTargetRaces],
+                TargetRaces       = [.. AnimationTargetRaces],
                 IncludeSourceRace = AnimationIncludesSourceRace,
             };
 
@@ -775,7 +791,7 @@ public sealed partial class ConverterSession
 
     /// <summary>"Miqo'te Female → Midlander Female", saying when a new mod leaves the source race out.</summary>
     private string DescribeRetarget()
-        => $"{RaceLabel(AnimationSourceRace)} → {string.Join(", ", _animationTargetRaces.Select(RaceLabel))}" +
+        => $"{RaceLabel(AnimationSourceRace)} → {string.Join(", ", AnimationTargetRaces.Select(RaceLabel))}" +
            (AnimationIncludesSourceRace ? string.Empty : $" (without {RaceLabel(AnimationSourceRace)} in a new mod)");
 
     /// <summary>What the selection does, as the plan's summary names it: "Animation swap + expression".</summary>
@@ -827,7 +843,7 @@ public sealed partial class ConverterSession
 
     /// <summary>The races an idle conversion writes for: the mod's (see <see cref="OwnIdleRaces"/>) and those it retargets to.</summary>
     private IReadOnlyList<ushort> IdleRaces(AnimationSource source)
-        => AnimationAlsoRetargets ? [.. OwnIdleRaces(source).Union(_animationTargetRaces).Order()] : source.Races;
+        => AnimationAlsoRetargets ? [.. OwnIdleRaces(source).Union(AnimationTargetRaces).Order()] : source.Races;
 
     /// <summary>
     /// The races an idle conversion writes for whichever races are ticked: the mod's, the source
@@ -919,5 +935,5 @@ public sealed partial class ConverterSession
     }
 
     private string RetargetNameLabel()
-        => _animationTargetRaces.Count == 1 ? RaceLabel(_animationTargetRaces.First()) : "Retargeted";
+        => AnimationTargetRaces is [var race] ? RaceLabel(race) : "Retargeted";
 }

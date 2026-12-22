@@ -313,13 +313,15 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                 ImGui.SetNextItemWidth(-1);
                 ImGui.InputTextWithHint("##ExpressionModFilter", "Filter mods", ref _expressionModFilter, 64);
                 var filter = _expressionModFilter.Trim();
-                // Two mods may share a name; the folder tells their rows apart.
-                foreach (var mod in mods.Where(m => filter.Length == 0 || m.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+                var matching = filter.Length == 0 ? mods : mods.Where(m => m.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+                Widgets.Clipped(matching.Count, ImGui.GetTextLineHeightWithSpacing(), i =>
                 {
+                    // Two mods may share a name; the folder tells their rows apart.
+                    var mod = matching[i];
                     using var id = ImRaii.PushId(mod.Directory);
                     if (ImGui.Selectable(mod.Name, ReferenceEquals(mod, current)))
                         session.SetExpressionMod(mod.Directory);
-                }
+                });
             }
         }
         if (mods.Count == 0) Widgets.MutedWrapped("Penumbra's mod list is not available.");
@@ -428,7 +430,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
                                               e.Timelines.Any(t => t.Key.Contains(filter, StringComparison.OrdinalIgnoreCase))))
             .ToList();
         var shown = matching.Where(e => session.ShowsTarget(session.HideModdedTargets ? session.ModdedEmote(source, e) : null,
-                e.Id == session.AnimationTargetEmote))
+                e.Id == session.AnimationTargetEmote || ticks && session.AnimationTickedEmotes.Contains(e.Id)))
             .ToList();
         if (ticks) DrawEmoteTicks(source, shown);
         if (missing > 0) NotListed(source, missing, missing == 1 ? "emote is" : "emotes are");
@@ -477,7 +479,8 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             if (ImGui.Checkbox("Every version as an option", ref every)) session.SetAnimationEveryVersion(every);
             Widgets.Tooltip("Options of this mod each have their own version of this animation. Ticked, adding emotes to the " +
                             "plan, one or several, turns every version into a choice in Penumbra, laid out as chosen below. " +
-                            "Every version is copied once per emote. Unticked, one version has to be chosen.");
+                            "Every version is copied once per emote. Unticked, a swap to one emote converts each version in " +
+                            "the option it is in, and a swap to several needs one version chosen.");
             if (every)
             {
                 using var indent = ImRaii.PushIndent();
@@ -506,19 +509,20 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         if (Widgets.Button("Clear ticks##ClearTicks", count == 0 ? "Nothing is ticked." : null))
             session.ClearTickedEmotes();
         ImGui.SameLine();
-        if (Widgets.Button($"Add {count} ticked to the plan##AddTicked", count == 0 ? "Tick the emotes to add first." : null,
-                primary: count > 0))
-            _tickMessage = session.EnqueueTickedEmotes();
-        Widgets.Tooltip("Add a swap to each ticked emote to the conversion plan, one entry each, as if each had been chosen " +
-                        "and added in turn. Swaps of this animation to several emotes are planned together.");
-        if (_tickMessage != null)
+        var blocked = session.EnqueueTickedBlockReason;
+        if (Widgets.Button($"Add {count} ticked to the plan##AddTicked", blocked, primary: blocked == null,
+                tooltip: "Add a swap to each ticked emote to the conversion plan, one entry each, as if each had been chosen " +
+                         "and added in turn. Swaps of this animation to several emotes are planned together."))
+            _tickMessage = session.EnqueueTickedEmotes() is { } skipped ? (source, skipped) : null;
+        if (_tickMessage is { } message && ReferenceEquals(message.Source, source))
         {
-            Widgets.ColoredWrapped(Theme.Warning, _tickMessage);
+            Widgets.ColoredWrapped(Theme.Warning, message.Text);
             if (ImGui.IsItemClicked()) _tickMessage = null;
         }
     }
 
-    private string? _tickMessage;
+    /// <summary>What the last "Add ticked" left out, and the animation it was pressed for.</summary>
+    private (AnimationSource Source, string Text)? _tickMessage;
 
     // ── Facial expressions ──────────────────────────────────────────────────
 
@@ -610,12 +614,11 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
 
     /// <summary>
     /// Says how many targets a swap would write nothing for, and so are not listed: the game has
-    /// no animation of their own there for any race the mod provides, and never asks for one.
+    /// no animation there that any race the mod provides would load, its own or a borrowed one.
     /// </summary>
     private static void NotListed(AnimationSource source, int count, string what)
-        => Widgets.MutedWrapped($"{count} {what} not listed: the game has no animation of its own there for " +
-                                $"{string.Join(", ", source.Races.Select(RaceNames.Name))}, which play another race's " +
-                                "instead, so a swapped file would never load.");
+        => Widgets.MutedWrapped($"{count} {what} not listed: the game has no animation there for " +
+                                $"{string.Join(", ", source.Races.Select(RaceNames.Name))}, so a swapped file would never load.");
 
     /// <summary>
     /// Says what "Hide modded" leaves out of a list, so that nothing just seems to be missing: the
@@ -668,12 +671,11 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     /// </summary>
     private void DrawTargetRaces(AnimationSource source, int columns)
     {
-        // Only races with a file of their own can be given one; ticked ones stay so they can be unticked.
+        // Only races with a file of their own can be given one.
         var sourceRace = session.AnimationSourceRace;
         var retargetable = session.RetargetRaces(source);
-        var targets = GenderRaces.Playable
-            .Where(r => r != sourceRace && (retargetable.Contains(r) || session.AnimationTargetRaces.Contains(r)))
-            .ToList();
+        var ticked = session.AnimationTargetRaces;
+        var targets = GenderRaces.Playable.Where(r => r != sourceRace && retargetable.Contains(r)).ToList();
         using var grid = ImRaii.Child("##Races", new Vector2(-1, -1), true);
         if (!grid.Success) return;
         if (targets.Count == 0)
@@ -689,7 +691,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             DrawSourceRace(source, sourceRace);
             foreach (var race in targets)
             {
-                var included = session.AnimationTargetRaces.Contains(race);
+                var included = ticked.Contains(race);
                 if (session.HidesRetargetRace(source, race, included))
                 {
                     hidden.Add(ConverterSession.RaceLabel(race));

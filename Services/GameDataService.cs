@@ -460,11 +460,14 @@ public sealed class GameDataService : IGameFileProvider
     /// Returns all equipment/accessory items for <paramref name="slot"/>, sorted by name.
     /// This is the full unfiltered list used to populate the target item picker.
     /// </summary>
-    public List<GameItem> GetAllItemsForSlot(EquipSlot slot)
-        => GetItemCache()
-            .Where(i => FitsSlot(i, slot))
+    public IReadOnlyList<GameItem> GetAllItemsForSlot(EquipSlot slot)
+        => _slotItems.GetOrAdd(slot, s => GetItemCache()
+            .Where(i => FitsSlot(i, s))
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ToList());
+
+    /// <summary>The item cache by slot, in name order: every target click asks for each slot of a set.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<EquipSlot, List<GameItem>> _slotItems = new();
 
     /// <summary>
     /// Whether <paramref name="item"/> can be worn in <paramref name="slot"/>. Rings fit either

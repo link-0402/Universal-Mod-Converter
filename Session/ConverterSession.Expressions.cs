@@ -138,7 +138,8 @@ public sealed partial class ConverterSession
         try
         {
             var mod = PenumbraMod.Load(directory);
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // The files read so far, each with the faces it holds: one file may be every race's pack.
+            var seen = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var container in mod.Containers)
             foreach (var (key, local) in container.FileEntries())
             {
@@ -147,13 +148,38 @@ public sealed partial class ConverterSession
                 string full;
                 try { full = PathSafety.ResolveRelative(directory, GamePath.ToLocal(local)); }
                 catch (InvalidDataException) { continue; }
-                if (!seen.Add(full) || !File.Exists(full)) continue;
+                var gamePath = GamePath.Normalize(key);
+                var file = Path.GetFileName(gamePath);
+                var where = container.Group == null ? string.Empty : $", {container.Label}";
+                if (seen.TryGetValue(full, out var known))
+                {
+                    AddPack(known);
+                    continue;
+                }
+                var faces = seen[full] = [];
+                if (!File.Exists(full)) continue;
+
+                // The faces of a pack, for the race whose pack this game path is. Whether it is one.
+                bool AddPack(List<string> entries)
+                {
+                    if (FacePack().Match(gamePath) is not { Success: true } pack) return false;
+                    // The game loads a nonresident pack by the name the timeline gives.
+                    var name = pack.Groups["where"].Value.Equals("nonresident", StringComparison.OrdinalIgnoreCase)
+                        ? pack.Groups["name"].Value
+                        : null;
+                    var race = ushort.Parse(pack.Groups["race"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                    foreach (var entry in entries)
+                    {
+                        packed.TryAdd(new FacialAnimation(entry, name), $"{entry[ExpressionPrefix.Length..]} ({file}{where})");
+                        if (!races.TryGetValue((entry, name), out var shipped)) races[(entry, name)] = shipped = [];
+                        shipped.Add(race);
+                    }
+                    return true;
+                }
+
                 try
                 {
-                    var gamePath = GamePath.Normalize(key);
                     var bytes = File.ReadAllBytes(full);
-                    var file = Path.GetFileName(gamePath);
-                    var where = container.Group == null ? string.Empty : $", {container.Label}";
                     void Played(TmbTimeline timeline)
                     {
                         foreach (var face in timeline.Faces.Where(f => f.StartsWith(ExpressionPrefix, StringComparison.Ordinal)))
@@ -168,21 +194,8 @@ public sealed partial class ConverterSession
                     }
 
                     var pap = new PapFile(bytes);
-                    if (FacePack().Match(gamePath) is { Success: true } pack)
-                    {
-                        // The game loads a nonresident pack by the name the timeline gives.
-                        var name = pack.Groups["where"].Value.Equals("nonresident", StringComparison.OrdinalIgnoreCase)
-                            ? pack.Groups["name"].Value
-                            : null;
-                        var race = ushort.Parse(pack.Groups["race"].Value, System.Globalization.CultureInfo.InvariantCulture);
-                        foreach (var (entry, _) in pap.FaceEntries.Where(e => e.Entry.Name.StartsWith(ExpressionPrefix, StringComparison.Ordinal)))
-                        {
-                            packed.TryAdd(new FacialAnimation(entry.Name, name), $"{entry.Name[ExpressionPrefix.Length..]} ({file}{where})");
-                            if (!races.TryGetValue((entry.Name, name), out var shipped)) races[(entry.Name, name)] = shipped = [];
-                            shipped.Add(race);
-                        }
-                        continue;
-                    }
+                    faces.AddRange(pap.FaceEntries.Select(e => e.Entry.Name).Where(n => n.StartsWith(ExpressionPrefix, StringComparison.Ordinal)));
+                    if (AddPack(faces)) continue;
 
                     foreach (var (_, index) in pap.BodyEntries)
                     {
@@ -200,8 +213,8 @@ public sealed partial class ConverterSession
 
         // A face the mod plays is offered the ways it plays it, which carry its pace; one it only
         // ships plays as the game plays that expression, or holds its first frame.
-        var faces = played.Keys.Select(f => f.Entry).ToHashSet(StringComparer.Ordinal);
-        return played.Concat(packed.Where(p => !faces.Contains(p.Key.Entry)))
+        var playedFaces = played.Keys.Select(f => f.Entry).ToHashSet(StringComparer.Ordinal);
+        return played.Concat(packed.Where(p => !playedFaces.Contains(p.Key.Entry)))
             .Select(f => new ModExpression(f.Value, f.Key,
                 races.GetValueOrDefault((f.Key.Entry, f.Key.Pack)) ?? (IReadOnlySet<ushort>)new HashSet<ushort>()))
             .OrderBy(e => e.Label, StringComparer.OrdinalIgnoreCase).ToList();

@@ -37,10 +37,20 @@ public enum PlanContents
     /// <summary>An expression attached where the animation is: "Only add an expression", or an idle kept in its slot.</summary>
     AnimationExpression = 16,
 
-    /// <summary>An idle ticked in several slots: an option per slot, in a single-select group per race.</summary>
+    /// <summary>An idle or looped emote ticked in several slots: an option per slot, in a single-select group per race.</summary>
     AnimationSlotGroups = 32,
 
-    Animation = AnimationSwap | AnimationRetarget | AnimationExpression | AnimationSlotGroups,
+    /// <summary>An emote swapped to several emotes: an option per emote, in one single-select group.</summary>
+    AnimationEmoteChoice = 64,
+
+    /// <summary>Every version of an emote as an option, in a single-select group per destination emote.</summary>
+    AnimationVersionsPerEmote = 128,
+
+    /// <summary>Every version of an emote in a single-select group of its own, with an option per emote.</summary>
+    AnimationEmotesPerVersion = 256,
+
+    /// <summary>Everything that ends up in new option groups, which start on "-".</summary>
+    AnimationGroups = AnimationSlotGroups | AnimationEmoteChoice | AnimationVersionsPerEmote | AnimationEmotesPerVersion,
 }
 
 /// <summary>The outcome of the last conversion or revert, shown above the plan.</summary>
@@ -853,7 +863,7 @@ public sealed partial class ConverterSession
         TargetCandidates = [];
     }
 
-    private List<GameItem> _slotItems = new();
+    private IReadOnlyList<GameItem> _slotItems = [];
 
     private void ReloadCandidates()
     {
@@ -862,7 +872,7 @@ public sealed partial class ConverterSession
             // Never build the item cache on the framework thread; Tick retries once it is ready.
             _candidatesWaitForItems = true;
             GameData.WarmUp();
-            _slotItems = new();
+            _slotItems = [];
             TargetCandidates = [];
             return;
         }

@@ -485,7 +485,7 @@ internal sealed class ConversionCards(ConverterSession session)
         Widgets.MutedWrapped(
             $"The {RaceNames.Name(session.GearSourceRace)} model is reshaped for {RaceNames.Name(session.GearTargetRace)} " +
             "and keeps its materials and textures. The race gets the item's EQDP entry, so the game loads its new model" +
-            (SlotInfo.ToGearSlot(session.TargetSlot) == GearSlot.Head
+            (session.Source is { } source && SlotInfo.ToGearSlot(source.Slot) == GearSlot.Head
                 ? ", and the EST entry naming the extra skeleton its physics bones need."
                 : "."));
     }

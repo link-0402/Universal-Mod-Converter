@@ -49,7 +49,12 @@ internal sealed class ModBrowserPanel(ConverterSession session)
 
                 var busy = session.IsBusy;
                 var clears = PlanClearedNote();
-                Widgets.Clipped(mods.Count, ImGui.GetTextLineHeightWithSpacing(), i =>
+                var rowHeight = ImGui.GetTextLineHeightWithSpacing();
+                // Before the rows: the clipper never draws a selected mod that is out of view.
+                if (ImGui.IsWindowAppearing() &&
+                    mods.FindIndex(m => string.Equals(m.Directory, session.ModDirectory, StringComparison.OrdinalIgnoreCase)) is >= 0 and var at)
+                    ImGui.SetScrollY(Math.Max(0, at * rowHeight - ImGui.GetWindowHeight() / 2));
+                Widgets.Clipped(mods.Count, rowHeight, i =>
                 {
                     var mod = mods[i];
                     var selected = string.Equals(mod.Directory, session.ModDirectory, StringComparison.OrdinalIgnoreCase);
@@ -59,7 +64,6 @@ internal sealed class ModBrowserPanel(ConverterSession session)
                     var tip = string.Equals(mod.Folder, mod.Name, StringComparison.Ordinal) ? null : mod.Folder;
                     if (!selected && (busy ? BusyNote : clears) is { } note) tip = tip == null ? note : $"{tip}\n{note}";
                     Widgets.Tooltip(tip);
-                    if (selected && ImGui.IsWindowAppearing()) ImGui.SetScrollHereY();
                 });
             }
         }

@@ -96,7 +96,8 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         var bodyHeight   = ImGui.GetContentRegionAvail().Y;
         var config       = _plugin.Configuration;
         var maxWidth     = Math.Min(MaxBrowserWidth * Theme.Scale, ImGui.GetContentRegionAvail().X * 0.5f);
-        var browserWidth = Math.Clamp(config.ModBrowserWidth * Theme.Scale, MinBrowserWidth * Theme.Scale, maxWidth);
+        // Docked, the window can be narrower than its minimum; half of it is then all the list gets.
+        var browserWidth = Math.Clamp(config.ModBrowserWidth * Theme.Scale, Math.Min(MinBrowserWidth * Theme.Scale, maxWidth), maxWidth);
 
         using (var left = ImRaii.Child("##Browser", new Vector2(browserWidth, bodyHeight)))
         {

@@ -184,7 +184,7 @@ internal static class ConversionRow
         var targetRoom = Math.Max(room / 2, room - ImGui.CalcTextSize(source.Name).X);
         using (ImRaii.Group())
         {
-            DrawSide(source, iconSize, sourceRoom, Theme.Muted);
+            using (ImRaii.PushId("source")) DrawSide(source, iconSize, sourceRoom, Theme.Muted);
             ImGui.SameLine();
             using (ImRaii.PushFont(UiBuilder.IconFont))
             {
@@ -192,7 +192,7 @@ internal static class ConversionRow
                 ImGui.TextColored(Theme.Accent, FontAwesomeIcon.LongArrowAltRight.ToIconString());
             }
             ImGui.SameLine();
-            DrawSide(target, iconSize, targetRoom, Theme.Success);
+            using (ImRaii.PushId("target")) DrawSide(target, iconSize, targetRoom, Theme.Success);
         }
     }
 

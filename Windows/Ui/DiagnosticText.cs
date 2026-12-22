@@ -38,15 +38,22 @@ internal static class DiagnosticText
         // Animations: option groups
         ["several_sources"]        = "Choose which version",
         ["swap_choice_group"]      = "One emote choice",
+        ["no_versions"]            = "No versions to choose from",
+        ["version_groups"]         = "Groups for the versions",
+        ["options_kept"]           = "Option already there",
+        ["companion_switched"]     = "Another option's file wins",
 
         // Animations: retargeting
         ["authored_race"]          = "Built for another race",
         ["retarget_source"]        = "Made for another skeleton",
         ["inherited_by"]           = "Shared with other races",
         ["borrowed_file"]          = "Plays another race's file",
+        ["followed_file"]          = "Keeps playing the mod's file",
+        ["shared_follower"]        = "Races get one version only",
         ["moved_request"]          = "Plays a file from another folder",
         ["load_table_unreadable"]  = "Load table unreadable",
         ["retarget_note"]          = "Retargeting note",
+        ["retarget_detail"]        = "Retargeting details",
         ["retarget_failed"]        = "Retargeting failed",
         ["retarget_unavailable"]   = "Retargeting unavailable",
         ["no_target_race"]         = "No target race chosen",
@@ -85,12 +92,29 @@ internal static class DiagnosticText
         ["pbd_missing"]            = "Race data missing",
         ["pbd_invalid"]            = "Race data invalid",
         ["accessory_skin_material"] = "Body materials on an accessory",
+        ["accessory_skin_left_out"] = "Body parts left out",
         ["race_bones_unresolved"]  = "Some parts keep their shape",
+        ["race_conversion"]        = "Cannot convert between these races",
+        ["race_model_missing"]     = "No model for the source race",
         ["converted_option_refused"] = "No option of its own",
+        ["converted_option_kept"]  = "Some files stay beside the original",
         ["unused_material_kept"]   = "Unused material kept",
         ["accessory_part_tags"]    = "Part toggles on an accessory",
         ["part_tags_not_merged"]   = "Part tags not renamed",
         ["left_ring_shared_material"] = "Left ring shares the right ring's material",
+
+        // Models the race conversion cannot reshape
+        ["empty_mdl"]                   = "Model without vertices",
+        ["malformed_bone_table"]        = "Model file malformed",
+        ["malformed_bone_index"]        = "Model file malformed",
+        ["malformed_shape_data"]        = "Model file malformed",
+        ["missing_vertex_channel"]      = "Model lacks vertex data",
+        ["ambiguous_vertex_channel"]    = "Model has doubled vertex data",
+        ["ambiguous_face_data"]         = "Face data unclear",
+        ["unweighted_vertex"]           = "Vertices without weights",
+        ["unsupported_blend_encoding"]  = "Unsupported weight format",
+        ["unsupported_vertex_encoding"] = "Unsupported vertex format",
+        ["unsupported_edge_geometry"]   = "Unsupported edge geometry",
 
         // Skin and face retextures
         ["not_fan_out"]            = "No longer a retexture",
@@ -130,6 +154,9 @@ internal static class DiagnosticText
         ["unsafe_local_path"]      = "Unsafe file path",
     };
 
-    /// <summary>The title to show for a code, falling back to the code itself.</summary>
-    public static string Title(string code) => Titles.GetValueOrDefault(code, code);
+    /// <summary>The title to show for a code, falling back to its own words.</summary>
+    public static string Title(string code)
+        => Titles.TryGetValue(code, out var title) ? title
+            : code.Length == 0 ? code
+            : char.ToUpperInvariant(code[0]) + code[1..].Replace('_', ' ');
 }
