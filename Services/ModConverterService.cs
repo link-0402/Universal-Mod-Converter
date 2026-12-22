@@ -586,7 +586,7 @@ public sealed class ModConverterService
             // The swap moves whole folders, which cannot cross drives: say so now, not after copying the mod.
             if (!SameVolume(backupRoot, parent)) throw new InvalidOperationException(BackupOnOtherDrive(backupRoot));
             backupDir = Path.Combine(backupRoot, BackupRetention.FolderName(name, DateTime.UtcNow, id));
-            task.JournalPath = Path.Combine(parent, $".{name}.umc-recovery-{id}.json");
+            task.JournalPath = JournalPath(parent, name, id);
 
             Log($"Staging complete mod shadow: {stageDir}");
             CopyDirectory(sourceDir, stageDir);
@@ -614,16 +614,7 @@ public sealed class ModConverterService
             FolderMove.Move(stageDir, ready, Log);
             stageDir = ready;
 
-            File.WriteAllText(task.JournalPath, JsonSerializer.Serialize(new
-            {
-                Version = 1,
-                Source = sourceDir,
-                Backup = backupDir,
-                Stage = stageDir,
-                task.SourceFingerprint,
-                task.PlanFingerprint,
-                CreatedUtc = DateTime.UtcNow,
-            }, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+            WriteJournal(task.JournalPath, sourceDir, backupDir);
 
             FolderMove.Move(sourceDir, backupDir, Log);
             sourceMoved = true;
@@ -665,6 +656,18 @@ public sealed class ModConverterService
             onLog?.Invoke($"Error: {task.ErrorMessage}");
         }
     }
+
+    /// <summary>The recovery journal of a folder swap, beside the mod; <see cref="BackupMaintenanceService"/> reads it.</summary>
+    internal static string JournalPath(string parent, string name, string id) => Path.Combine(parent, $".{name}.umc-recovery-{id}.json");
+
+    /// <summary>
+    /// Written before the first folder of a swap moves: whatever ends the swap halfway, the original in
+    /// <paramref name="backup"/> then goes back to <paramref name="source"/> at the next start.
+    /// </summary>
+    internal static void WriteJournal(string path, string source, string backup)
+        => File.WriteAllText(path, JsonSerializer.Serialize(
+            new { Version = 1, Source = source, Backup = backup, CreatedUtc = DateTime.UtcNow },
+            new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
 
     /// <summary>Why a backup folder on another drive than the mods cannot be used.</summary>
     internal static string BackupOnOtherDrive(string backupFolder)
@@ -745,9 +748,11 @@ public sealed class ModConverterService
     /// The recovery journal only matters while a swap is in flight. One that cannot be deleted is no
     /// reason to call a finished or rolled-back conversion failed: the leftover sweep removes it later.
     /// </summary>
-    private static void DeleteJournal(ConversionTask task, Action<string>? onLog)
+    private static void DeleteJournal(ConversionTask task, Action<string>? onLog) => DeleteJournal(task.JournalPath, onLog);
+
+    internal static void DeleteJournal(string? journal, Action<string>? onLog)
     {
-        if (task.JournalPath is not { } journal || !File.Exists(journal)) return;
+        if (!File.Exists(journal)) return;
         try { File.Delete(journal); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

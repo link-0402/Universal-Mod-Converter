@@ -711,6 +711,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         var sourceNames = GenderRaces.Names(source.GenderRace);
         var targetNames = GenderRaces.Names(target.GenderRace);
         var occupied = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clashing = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         // Skeleton entries name the model, which both clans of a race share.
         var modelSource = CustomizationPaths.Owner(source);
         var modelTarget = CustomizationPaths.Owner(target);
@@ -735,6 +736,18 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             task.Diagnostics.Add(new PlanDiagnostic("target_conflict",
                 $"The mod already redirects {occupied.Count} of the target's path(s) itself, such as {occupied.First()}; " +
                 "converting would replace them. Choose another target, or remove those from the mod first.", true));
+        if (clashing.Count > 0)
+            task.Diagnostics.Add(new PlanDiagnostic("target_conflict",
+                $"Different files of the source would take the same path of the target, such as {clashing.First()}; " +
+                "only one of them would be left. Remove one from the mod, or give each its own option.", true));
+
+        bool SameContent(bool files, string? a, string? b)
+        {
+            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!files || a == null || b == null) return false;
+            var (first, second) = (Path.Combine(root, GamePath.ToLocal(a)), Path.Combine(root, GamePath.ToLocal(b)));
+            return File.Exists(first) && File.Exists(second) && File.ReadAllBytes(first).AsSpan().SequenceEqual(File.ReadAllBytes(second));
+        }
 
         void AddFallbacks(Dictionary<string, string> added, string changeType, List<JsonFieldChange> changes)
         {
@@ -774,11 +787,16 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                         var staying = dict.Where(p => keepSource || keys.Target(p.Key) == null)
                             .Select(p => Normalize(p.Key))
                             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        // What each converted path gets, to find two of the source's going to one (a shared hair root's).
+                        var taken = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
                         var added = new JsonObject();
                         var variantAdditions = new JsonObject();
                         foreach (var (dictKey, dictValue) in dict.ToList())
                         {
                             var newKey = keys.Target(dictKey);
+                            if (newKey != null && !taken.TryAdd(Normalize(newKey), Json.GetString(dictValue)) &&
+                                !SameContent(key == "Files", taken[Normalize(newKey)], Json.GetString(dictValue)))
+                                clashing.Add(Normalize(newKey));
                             // A copy is the target's alone: a path that stays keeps loading the original.
                             var isCopied = key == "Files" && dictValue is JsonValue original && original.TryGetValue<string>(out var originalLocal) &&
                                            copied.Contains(Normalize(originalLocal));
@@ -1505,6 +1523,9 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         /// <summary>Whether the game has a file at a game path.</summary>
         private readonly Func<string, bool> _inGame;
 
+        /// <summary>Every path the mod redirects, in any of its options.</summary>
+        private readonly HashSet<string> _inMod;
+
         /// <summary>Hair skeleton keys copied to the target race's folder (see <see cref="HairSkeletonCopies"/>).</summary>
         private readonly IReadOnlyDictionary<string, string> _skeletonKeys;
 
@@ -1519,6 +1540,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             _source = source;
             _target = target;
             _inGame = inGame;
+            _inMod = resources.Files.Keys.Concat(resources.FileSwaps.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
             _skeletonKeys = skeletonKeys;
             _builtFiles = builtFiles;
             _otherClan = CustomizationPaths.OtherClan(target);
@@ -1598,13 +1620,14 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         /// <summary>
         /// A Hrothgar tail or skin target may load any of v0001-v0005; the other folders get the same file.
         /// The other clan loading the target's model (Raen for Xaela tail 103) gets the same file
-        /// where the game has no material of its own there, so the model it now loads finds one.
+        /// where neither the game nor the mod has a material of its own there, so the model it now loads finds one.
         /// </summary>
         public IEnumerable<string> ExtraTargetVariants(string newKey)
         {
             if (!newKey.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase)) yield break;
             if (_otherClan is { } other && CustomizationPaths.Contains(newKey, _target) &&
-                CustomizationPaths.Rewrite(newKey, _target, other) is var shared && !_inGame(shared))
+                CustomizationPaths.Rewrite(newKey, _target, other) is var shared &&
+                !_inGame(shared) && !_inMod.Contains(Normalize(shared)))
                 yield return shared;
             if (!CustomizationPaths.HasFurFolders(_target)) yield break;
             var match = MaterialVariant().Match(newKey);

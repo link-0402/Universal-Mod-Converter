@@ -21,9 +21,11 @@ internal static class CustomizationPlannerTests
         ("Planner: a material name with a space is renamed in the model too", MaterialNameWithSpace),
         ("Planner: a game material landing on a path the option has is a conflict", BorrowedMaterialConflict),
         ("Planner: the other clan keeps the material the mod gives it", OtherClanKeepsMaterial),
+        ("Planner: an option leaves the other clan the material Default gives it", OtherClanKeepsMaterialFromOption),
         ("Planner: a second clan's shape switches go by its own face ID", ClanFaceSwitches),
         ("Planner: of two materials taking one name, the hair's own gets it", SharedRootNames),
         ("Planner: options with a material name each keep their own", SharedRootNamesPerOption),
+        ("Planner: two loaded materials taking one name are a conflict", SharedRootNamesClash),
         ("Planner: a mod folder named after the source is not renamed", FolderNamedAfterSource),
         ("Planner: a swapped material is the game's, not the mod's own", SwapLoadsGameFile),
         ("Planner: two materials swapped for each other are no cycle", SwapsCrossed),
@@ -172,6 +174,28 @@ internal static class CustomizationPlannerTests
         }
     }
 
+    private static void OtherClanKeepsMaterialFromOption()
+    {
+        // An option recolours the Raen tail, by file or by swap; the Xaela material is Default's.
+        static string Mtrl(ushort id) => $"chara/human/c1401/obj/tail/t{id:D4}/material/v0001/mt_c1401t{id:D4}_a.mtrl";
+        foreach (var mode in EveryMode)
+        foreach (var swap in new[] { false, true })
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files((Model(Tail(1401, 2)), "tail.mdl"), (Mtrl(107), "xaela.mtrl")),
+                Group("Colour", ("Red", swap ? Files() + Swaps((Mtrl(2), Mtrl(5))) : Files((Mtrl(2), "red.mtrl")))));
+            mod.File("tail.mdl", TestAssets.CreateMdl(material: "/mt_c1401t0002_a.mtrl"));
+            mod.File("red.mtrl", TestAssets.BuildMtrl("red.tex"));
+            mod.File("xaela.mtrl", TestAssets.BuildMtrl("xaela.tex"));
+            var game = new FakeGame { [Mtrl(2)] = TestAssets.BuildMtrl("raen.tex"), [Mtrl(5)] = TestAssets.BuildMtrl("red.tex") };
+
+            var option = Apply(mod, game, Plan(mod, game, Tail(1401, 2), Tail(1401, 7), mode)).Groups[0].Containers[0];
+            Assert.Equal("red.tex", MtrlFile.ReadTexturePaths(mod.Read(option, Mtrl(7), game))[0]);
+            var keys = option.FileEntries().Select(e => e.Key).Concat(option.SwapEntries().Select(e => e.Key));
+            Assert.True(!keys.Contains(Mtrl(107)), $"{mode}, swap {swap}: the option leaves the Xaela material alone");
+        }
+    }
+
     private static void SharedRootNames()
     {
         // The Miqo'te hair names its own material; the mod has the Midlander one of the same folder too.
@@ -216,6 +240,26 @@ internal static class CustomizationPlannerTests
         var converted = $"{HairFolder(201, 130)}/material/v0001/mt_c0201h0130_c0801_hir_a.mtrl";
         Assert.Equal("long.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[0], converted))[0]);
         Assert.Equal("short.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[1], converted))[0]);
+    }
+
+    private static void SharedRootNamesClash()
+    {
+        // Default holds both options' materials, and both would get the target's one name.
+        var own = $"{HairFolder(201, 120)}/material/v0001/mt_c0201h0120_c0801_hir_a.mtrl";
+        var plain = $"{HairFolder(201, 120)}/material/v0001/mt_c0201h0120_hir_a.mtrl";
+        foreach (var mode in EveryMode)
+        foreach (var same in new[] { false, true })
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files((own, "long.mtrl"), (plain, "short.mtrl")), Group("Style",
+                ("Long", Files((Model(Hair(801, 120)), "long.mdl"))), ("Short", Files((Model(Hair(801, 120)), "short.mdl")))));
+            mod.File("long.mdl", TestAssets.CreateMdl(material: "/mt_c0201h0120_c0801_hir_a.mtrl"));
+            mod.File("short.mdl", TestAssets.CreateMdl(material: "/mt_c0201h0120_hir_a.mtrl"));
+            mod.File("long.mtrl", TestAssets.BuildMtrl("long.tex"));
+            mod.File("short.mtrl", TestAssets.BuildMtrl(same ? "long.tex" : "short.tex"));
+            var task = Plan(mod, new FakeGame(), Hair(801, 120), Hair(801, 130), mode);
+            Assert.Equal(!same, task.Diagnostics.Any(d => d.Code == "target_conflict" && d.IsBlocker));
+        }
     }
 
     private static void FolderNamedAfterSource()

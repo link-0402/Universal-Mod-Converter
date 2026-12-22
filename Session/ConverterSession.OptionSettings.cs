@@ -104,7 +104,11 @@ public sealed partial class ConverterSession
             ? $"The mod's option groups or their options changed places or names, so the settings of {kept.Settings.Count} collection(s) are set aside while Penumbra reloads it, and put back by name."
             : $"Penumbra could not reload the mod with the settings {kept.Settings.Count} collection(s) have for it; they are set aside and it is reloaded again.");
         foreach (var settings in kept.Settings)
+        {
+            // Should the game close before they are back, this is the only place that still has them.
+            Plugin.Log.Information("[UMC] Settings of '{0}' set aside: {1}", kept.Folder, System.Text.Json.JsonSerializer.Serialize(settings));
             _plugin.PenumbraIpc.TryInheritMod(settings.Collection, kept.Folder, true);
+        }
         kept.SetAside = true;
         return ReloadInPenumbra(kept.Folder);
     }

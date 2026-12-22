@@ -32,6 +32,9 @@ public sealed class BackupMaintenanceService(
     /// <summary>How long a recovery journal is left alone, so a swap still being made is never undone under it.</summary>
     public static readonly TimeSpan SwapGrace = TimeSpan.FromMinutes(2);
 
+    /// <summary>A journal written before this session began cannot belong to a conversion it is running.</summary>
+    private readonly DateTime _sessionStartUtc = DateTime.UtcNow;
+
     public sealed record Usage(long Bytes, int Folders);
 
     /// <param name="PrunedRecords">Records whose backup was deleted; the caller marks them.</param>
@@ -41,8 +44,12 @@ public sealed class BackupMaintenanceService(
     }
 
     /// <param name="Restored">Mods an interrupted conversion had moved away, back in their place: Penumbra has to be told.</param>
+    /// <param name="Unrecorded">Conversions that took their mod's place but were cut off before the history knew of them (it may know some after all).</param>
     /// <param name="Waiting">An interrupted conversion is too recent to be told from one still running; look again after <see cref="SwapGrace"/>.</param>
-    public sealed record OrphanResult(IReadOnlyList<string> Restored, bool Waiting);
+    public sealed record OrphanResult(IReadOnlyList<Swap> Restored, IReadOnlyList<Swap> Unrecorded, bool Waiting);
+
+    /// <summary>A mod's folder, and where the original it had was moved.</summary>
+    public sealed record Swap(string Mod, string Backup, DateTime WrittenUtc);
 
     /// <summary>Every folder backups may live in: the configured root, roots history points at and the former default.</summary>
     public IReadOnlyList<string> Roots(string? penumbraRoot)
@@ -93,12 +100,14 @@ public sealed class BackupMaintenanceService(
     {
         // While a mod is missing because a conversion was interrupted, none of its conversions looks
         // revertable, and the journal's backup is the mod itself: nothing goes until it is back.
-        if (ModRoots(penumbraRoot).SelectMany(Journals).Any(j => j.Interrupted)) return SweepResult.Empty;
+        var journals = ModRoots(penumbraRoot).SelectMany(Journals).ToList();
+        if (journals.Any(j => j.Interrupted)) return SweepResult.Empty;
 
         // A backup the user could still revert to outlives every limit: losing it would lose
         // the only untouched copy of their mod. That includes one waiting behind later in-place
         // conversions of the same mod, which have to be reverted first.
-        var protectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // So does the backup of a conversion that is still being finished.
+        var protectedNames = journals.Select(j => FolderName(j.Backup)).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var records = history.Snapshot();
         foreach (var record in records.Where(history.CanStillRevert))
             if (FolderName(record.RecoveryPath) is { } name)
@@ -135,7 +144,8 @@ public sealed class BackupMaintenanceService(
     /// </summary>
     public OrphanResult SweepOrphans(string? penumbraRoot)
     {
-        var restored = new List<string>();
+        var restored = new List<Swap>();
+        var unrecorded = new List<Swap>();
         var waiting = false;
         var now = DateTime.UtcNow;
 
@@ -144,11 +154,14 @@ public sealed class BackupMaintenanceService(
             foreach (var journal in Journals(root))
             {
                 // A mod folder gone with its backup still there is a swap the plugin died in the middle of,
-                // which only a swap still running could be mistaken for, and that takes seconds. Any other
-                // journal waits out the longer grace, in case its conversion is still being written.
-                if (now - journal.WrittenUtc < (journal.Interrupted ? SwapGrace : OrphanGrace))
+                // which only a swap still running could be mistaken for, and that takes seconds. So does one
+                // that took its mod's place before this session. Any other journal waits out the longer
+                // grace, in case its conversion is still being written.
+                var published = !journal.Interrupted && Directory.Exists(journal.Source) && Directory.Exists(journal.Backup);
+                var settled = journal.Interrupted || published && journal.WrittenUtc < _sessionStartUtc;
+                if (now - journal.WrittenUtc < (settled ? SwapGrace : OrphanGrace))
                 {
-                    waiting |= journal.Interrupted;
+                    waiting |= settled;
                     continue;
                 }
                 try
@@ -156,9 +169,10 @@ public sealed class BackupMaintenanceService(
                     if (journal.Interrupted)
                     {
                         FolderMove.Move(journal.Backup!, journal.Source!, message => log.Information("[UMC] {0}", message));
-                        restored.Add(journal.Source!);
+                        restored.Add(new Swap(journal.Source!, journal.Backup!, journal.WrittenUtc));
                         log.Warning("[UMC] An interrupted conversion was rolled back: restored {0}.", journal.Source!);
                     }
+                    else if (published) unrecorded.Add(new Swap(journal.Source!, journal.Backup!, journal.WrittenUtc));
                     File.Delete(journal.Path);
                 }
                 catch (Exception ex)
@@ -175,7 +189,7 @@ public sealed class BackupMaintenanceService(
             }
         }
 
-        return new OrphanResult(restored, waiting);
+        return new OrphanResult(restored, unrecorded, waiting);
     }
 
     public static string Describe(long bytes) => bytes switch

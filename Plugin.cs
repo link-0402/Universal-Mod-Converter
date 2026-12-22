@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Game.Command;
@@ -154,7 +155,8 @@ public sealed class Plugin : IDalamudPlugin
             try
             {
                 if (includeOrphans) orphans = BackupMaintenance.SweepOrphans(root);
-                if (prune) result = BackupMaintenance.Sweep(root);
+                // A conversion the history learns about below is not protected before that: the next sweep will do.
+                if (prune && orphans is not { Unrecorded.Count: > 0 }) result = BackupMaintenance.Sweep(root);
             }
             catch (Exception ex)
             {
@@ -167,7 +169,10 @@ public sealed class Plugin : IDalamudPlugin
             Session.Runner.Post(() =>
             {
                 if (result is { PrunedRecords.Count: > 0 }) History.MarkBackupsPruned(result.PrunedRecords);
-                if (orphans is { Restored.Count: > 0 }) Session.ShowRestoredMods(orphans.Restored);
+                foreach (var swap in orphans?.Restored ?? []) History.MarkRestored(swap.Backup);
+                if (orphans is { Restored.Count: > 0 }) Session.ShowRestoredMods([.. orphans.Restored.Select(s => s.Mod)]);
+                foreach (var swap in orphans?.Unrecorded ?? [])
+                    if (History.RecordInterrupted(swap.Mod, swap.Backup, swap.WrittenUtc)) Session.ShowUnfinishedConversion(swap.Mod);
                 done?.Invoke(result);
             });
             // Too soon after a crash to tell its conversion from one still running: look once more.

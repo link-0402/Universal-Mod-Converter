@@ -52,6 +52,42 @@ public sealed class ConversionHistoryService(Configuration configuration)
         return record;
     }
 
+    /// <summary>
+    /// A conversion that ended between taking the original's place and being recorded (a crash while it
+    /// was verified) gets its record now, so it can be reverted and its backup is kept for that.
+    /// </summary>
+    /// <returns>False when it is in the history already.</returns>
+    public bool RecordInterrupted(string modDirectory, string backup, DateTime writtenUtc)
+    {
+        if (configuration.History.Any(r => IsBackupOf(r, backup))) return false;
+        var record = new ConversionRecord
+        {
+            TimestampUtc       = writtenUtc,
+            Mode               = ConversionOutputMode.InPlace,
+            Description        = "Interrupted conversion",
+            SourceModName      = Path.GetFileName(Normalize(modDirectory)),
+            SourceModDirectory = Normalize(modDirectory),
+            PublishedPath      = Normalize(modDirectory),
+            RecoveryPath       = backup,
+        };
+        // Newest first, which decides what has to be reverted before what.
+        var index = configuration.History.FindIndex(r => r.TimestampUtc <= writtenUtc);
+        configuration.History.Insert(index < 0 ? configuration.History.Count : index, record);
+        configuration.Save();
+        return true;
+    }
+
+    /// <summary>The original in <paramref name="backup"/> is back in its place after an interrupted swap, so its conversion is undone.</summary>
+    public void MarkRestored(string backup)
+    {
+        var records = configuration.History.Where(r => !r.IsReverted && IsBackupOf(r, backup)).ToList();
+        foreach (var record in records) record.RevertedUtc = DateTime.UtcNow;
+        if (records.Count > 0) configuration.Save();
+    }
+
+    private static bool IsBackupOf(ConversionRecord record, string backup)
+        => record.RecoveryPath is { Length: > 0 } path && string.Equals(Normalize(path), Normalize(backup), StringComparison.OrdinalIgnoreCase);
+
     public ConversionRecord? Find(Guid id) => configuration.History.FirstOrDefault(r => r.Id == id);
 
     /// <summary>Returns null when <paramref name="record"/> can be reverted, otherwise why not.</summary>
@@ -81,7 +117,7 @@ public sealed class ConversionHistoryService(Configuration configuration)
     {
         if (RevertBlockReason(record) == null) return true;
         if (record.IsReverted || !record.Mode.EditsSourceMod() || !HasBackup(record) ||
-            !Directory.Exists(record.PublishedPath))
+            !Directory.Exists(record.PublishedPath) && !IsReverting(record.PublishedPath))
             return false;
 
         // History is newest first: every later conversion of this mod must be revertable too.
@@ -90,6 +126,11 @@ public sealed class ConversionHistoryService(Configuration configuration)
             .Where(r => IsLiveInPlace(r, record.SourceModDirectory))
             .All(r => HasBackup(r) || _reverting.ContainsKey(r.Id));
     }
+
+    /// <summary>Whether the folder is only missing because a revert is moving it right now.</summary>
+    private bool IsReverting(string publishedPath)
+        => Snapshot().Any(r => _reverting.ContainsKey(r.Id) &&
+                               string.Equals(r.PublishedPath, publishedPath, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsLiveInPlace(ConversionRecord record, string sourceModDirectory)
         => record.Mode.EditsSourceMod() && !record.IsReverted &&
@@ -117,9 +158,12 @@ public sealed class ConversionHistoryService(Configuration configuration)
         if (!ModConverterService.SameVolume(parked, parent))
             return new RevertResult(false, ModConverterService.BackupOnOtherDrive(Path.GetDirectoryName(parked)!), null, null);
         var moved    = false;
+        // A new mod has no original to bring back.
+        var journal  = record.Mode.EditsSourceMod() ? ModConverterService.JournalPath(parent, name, Guid.NewGuid().ToString("N")) : null;
         _reverting[record.Id] = 0;
         try
         {
+            if (journal != null) ModConverterService.WriteJournal(journal, published, record.RecoveryPath!);
             FolderMove.Move(published, parked, log);
             moved = true;
             log($"Moved converted output to {parked}");
@@ -149,6 +193,11 @@ public sealed class ConversionHistoryService(Configuration configuration)
             _reverting.TryRemove(record.Id, out _);
             log($"[ERROR] Revert failed: {ex.Message}{where}");
             return new RevertResult(false, ex.Message + where, null, null);
+        }
+        finally
+        {
+            // While the mod is missing the journal stays: it brings the original back at the next start.
+            if (Directory.Exists(published)) ModConverterService.DeleteJournal(journal, log);
         }
     }
 

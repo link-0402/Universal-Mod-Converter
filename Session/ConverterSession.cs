@@ -552,6 +552,11 @@ public sealed partial class ConverterSession
         RefreshMods();
     }
 
+    /// <summary>A conversion was in place before it was cut off; the history has it now.</summary>
+    public void ShowUnfinishedConversion(string directory)
+        => Log.Add(LogLevel.Warning, $"A conversion of '{ModFolder(directory)}' was interrupted after it was written. " +
+                                     "It can be reverted from the history.");
+
     public void RefreshMods()
     {
         var root = _plugin.PenumbraIpc.GetModDirectory()?.TrimEnd('/', '\\') ?? string.Empty;
