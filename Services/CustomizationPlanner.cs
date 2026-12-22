@@ -1460,8 +1460,11 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             {
                 continue;
             }
-            var replacements = MaterialReplacements(task, sourceFile, Path.GetFullPath(Path.Combine(root, model.Local)));
-            var needing = model.GamePaths.SelectMany(uses.Supplying).Distinct().ToList();
+            var file = Path.GetFullPath(Path.Combine(root, model.Local));
+            var replacements = MaterialReplacements(task, sourceFile, file);
+            // The options with this very model: another may have its own at the same path, and materials to go with it.
+            var needing = uses.Loading(file, key => model.GamePaths.Contains(GamePath.Normalize(key)));
+            if (needing.Count == 0) needing = model.GamePaths.SelectMany(uses.Supplying).Distinct().ToList();
             foreach (var material in materials)
             {
                 var name = replacements.GetValueOrDefault(material, material);

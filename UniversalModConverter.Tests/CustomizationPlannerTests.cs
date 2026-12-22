@@ -26,6 +26,7 @@ internal static class CustomizationPlannerTests
         ("Planner: of two materials taking one name, the hair's own gets it", SharedRootNames),
         ("Planner: options with a material name each keep their own", SharedRootNamesPerOption),
         ("Planner: two loaded materials taking one name are a conflict", SharedRootNamesClash),
+        ("Planner: a model is only checked for materials where it loads", MaterialsOfEachOption),
         ("Planner: a mod folder named after the source is not renamed", FolderNamedAfterSource),
         ("Planner: a swapped material is the game's, not the mod's own", SwapLoadsGameFile),
         ("Planner: two materials swapped for each other are no cycle", SwapsCrossed),
@@ -259,6 +260,29 @@ internal static class CustomizationPlannerTests
             mod.File("short.mtrl", TestAssets.BuildMtrl(same ? "long.tex" : "short.tex"));
             var task = Plan(mod, new FakeGame(), Hair(801, 120), Hair(801, 130), mode);
             Assert.Equal(!same, task.Diagnostics.Any(d => d.Code == "target_conflict" && d.IsBlocker));
+        }
+    }
+
+    private static void MaterialsOfEachOption()
+    {
+        // Every option has its own hair at the one path, naming a material of its own.
+        static string Mtrl(string part) => $"{HairFolder(801, 5)}/material/v0001/mt_c0801h0005_hir_{part}.mtrl";
+        foreach (var mode in EveryMode)
+        foreach (var missing in new[] { false, true })
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files((Model(Hair(801, 5)), "a.mdl"), (Mtrl("a"), "a.mtrl")), Group("Style",
+                ("Long", missing ? Files((Model(Hair(801, 5)), "b.mdl")) : Files((Model(Hair(801, 5)), "b.mdl"), (Mtrl("b"), "b.mtrl"))),
+                ("Extra", missing ? Files((Mtrl("b"), "b.mtrl")) : Files())));
+            foreach (var part in new[] { "a", "b" })
+            {
+                mod.File(part + ".mdl", TestAssets.CreateMdl(material: $"/mt_c0801h0005_hir_{part}.mtrl"));
+                mod.File(part + ".mtrl", TestAssets.BuildMtrl(Common));
+            }
+            var task = Plan(mod, new FakeGame(), Hair(801, 5), Hair(801, 7), mode);
+            var warned = task.Diagnostics.Where(d => d.Code == "material_not_loaded").ToList();
+            Assert.Equal(missing ? 1 : 0, warned.Count);
+            if (missing) Assert.True(warned[0].Message.Contains("'Style / Extra'"), warned[0].Message);
         }
     }
 
