@@ -54,7 +54,7 @@ During gear conversion you can tick off parts of the mesh you'd like to remove. 
 
 - Nothing is written during preview, and new mods are validated in a staging folder before being moved into place.
 - Converting in place or adding to a mod keeps a backup and swaps in atomically; a failed load restores the original automatically. Merges always create a new mod, so they leave both modpacks untouched.
-- Reverting never deletes anything — it moves the output into a backup folder. Backups expire after a configurable age/count (never one you could still revert to), and a crash is cleaned up on the next start whether or not old backups are deleted automatically.
+- Reverting never deletes anything — it moves the output into a backup folder (by default a hidden `.umc-backups` folder next to your mods). Backups expire after a configurable age/count (never one you could still revert to), and a crash is cleaned up on the next start whether or not old backups are deleted automatically.
 
 ## License
 

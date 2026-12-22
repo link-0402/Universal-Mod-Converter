@@ -40,7 +40,7 @@ public sealed class BackupMaintenanceService(
         public static SweepResult Empty { get; } = new(0, 0, []);
     }
 
-    /// <summary>Every folder backups may live in: the configured root plus roots history points at.</summary>
+    /// <summary>Every folder backups may live in: the configured root, roots history points at and the former default.</summary>
     public IReadOnlyList<string> Roots(string? penumbraRoot)
     {
         var roots = new List<string>();
@@ -62,6 +62,8 @@ public sealed class BackupMaintenanceService(
             Add(Parent(record.RecoveryPath));
             Add(Parent(record.RevertedOutputPath));
         }
+        // So is one no record points at any more in the folder that was the default up to 1.8.0.1.
+        Add(ModConverterService.FormerBackupRoot);
 
         return roots;
     }

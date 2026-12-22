@@ -81,9 +81,8 @@ public class Configuration : IPluginConfiguration
     public float PlanHeight { get; set; } = 130f;
 
     /// <summary>
-    /// Where in-place originals and reverted outputs are kept. Empty means the default: the
-    /// system temp folder, or a hidden .umc-backups folder beside the mods when temp is on
-    /// another volume (publishing moves whole directories, which cannot cross volumes).
+    /// Where in-place originals and reverted outputs are kept. Empty means the default: a hidden
+    /// .umc-backups folder beside the mods.
     /// </summary>
     public string BackupDirectory { get; set; } = string.Empty;
 

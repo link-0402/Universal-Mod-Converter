@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using UniversalModConverter.Core;
 using UniversalModConverter.Services;
 using UniversalModConverter.Session;
@@ -21,11 +20,11 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
     private bool _measuring;
 
     /// <summary>
-    /// Where backups go, whether that folder exists, and the hint for the folder field. Working
-    /// them out touches the disk (every history record's folder, links on the way to the temp
-    /// folder), so it happens at most once a second rather than every frame.
+    /// Where backups go (null while that is not known without Penumbra) and whether that folder
+    /// exists. Working it out asks Penumbra and the disk, so it happens at most once a second
+    /// rather than every frame.
     /// </summary>
-    private (string? Folder, bool Exists, string Hint, DateTime At)? _location;
+    private (string? Folder, bool Exists, DateTime At)? _location;
 
     public ConfigWindow(Plugin plugin) : base(
         "Universal Mod Converter — Settings###UMCConfig",
@@ -86,7 +85,7 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
         // A fixed width: the window sizes itself to its content, so a field that fills the
         // available width would make it grow a little every frame.
         ImGui.SetNextItemWidth(ImGui.GetFontSize() * 28f - buttonWidth * 2 - ImGui.GetStyle().ItemSpacing.X * 2);
-        if (ImGui.InputTextWithHint("##BackupDirectory", location.Hint, ref backupDir, 512))
+        if (ImGui.InputTextWithHint("##BackupDirectory", "Default: a hidden .umc-backups folder next to the mods", ref backupDir, 512))
         {
             cfg.BackupDirectory = backupDir;
             cfg.Save();
@@ -95,7 +94,7 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
 
         ImGui.SameLine();
         var folder     = location.Folder;
-        var openReason = folder != null && location.Exists ? null : "This folder does not exist yet.";
+        var openReason = folder == null ? "Penumbra is not available." : location.Exists ? null : "This folder does not exist yet.";
         if (Widgets.IconButton("##OpenBackupDir", FontAwesomeIcon.FolderOpen, "Open this folder", openReason))
             ConverterSession.OpenFolder(folder!);
 
@@ -174,21 +173,17 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
         _location = null;
     }
 
-    private (string? Folder, bool Exists, string Hint) Location()
+    private (string? Folder, bool Exists) Location()
     {
         var now = DateTime.UtcNow;
-        if (_location is { } known && now - known.At < TimeSpan.FromSeconds(1)) return (known.Folder, known.Exists, known.Hint);
+        if (_location is { } known && now - known.At < TimeSpan.FromSeconds(1)) return (known.Folder, known.Exists);
 
-        var root = PenumbraRoot();
-        var hint = ModConverterService.SameVolume(Path.GetTempPath(), root ?? Path.GetTempPath())
-            ? "Default: the system temp folder"
-            : "Default: a hidden .umc-backups folder next to the mods";
-        var folder = !string.IsNullOrWhiteSpace(_plugin.Configuration.BackupDirectory)
-            ? _plugin.Configuration.BackupDirectory
-            : _plugin.BackupMaintenance.Roots(root).FirstOrDefault()
-              ?? (root != null ? ModConverterService.BackupRoot(root, null, create: false) : null);
-        _location = (folder, folder != null && Directory.Exists(folder), hint, now);
-        return (folder, _location.Value.Exists, hint);
+        var custom = _plugin.Configuration.BackupDirectory;
+        var folder = !string.IsNullOrWhiteSpace(custom) ? custom
+            : PenumbraRoot() is { Length: > 0 } root ? ModConverterService.BackupRoot(root, create: false)
+            : null;
+        _location = (folder, folder != null && Directory.Exists(folder), now);
+        return (folder, _location.Value.Exists);
     }
 
     /// <summary>

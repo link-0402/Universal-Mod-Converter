@@ -24,8 +24,8 @@ public sealed class ModConverterService
 {
     private const string BackupFolderName = ".umc-backups";
 
-    /// <summary>Backups under the system temp folder live here, all Penumbra roots together.</summary>
-    internal const string TempBackupFolderName = "UniversalModConverter-backups";
+    /// <summary>The default up to 1.8.0.1 where temp was on the mods' drive, all Penumbra roots together. Only cleaned up now.</summary>
+    internal static string FormerBackupRoot => Path.Combine(Path.GetTempPath(), "UniversalModConverter-backups");
 
     private readonly IPluginLog           _log;
     private readonly IGameFileProvider    _gameFiles;
@@ -670,13 +670,12 @@ public sealed class ModConverterService
            "Choose a folder on the same drive in Settings, or clear it to use the default.";
 
     /// <summary>
-    /// Where backups are written, preferring the system temp folder so they are transient
-    /// storage the machine can reclaim. Publishing a conversion swaps whole directories with
-    /// <see cref="Directory.Move"/>, which cannot cross volumes, so a temp folder on another
-    /// drive than the Penumbra root is no use: that case falls back to a hidden folder beside
-    /// the mods, where Penumbra never discovers it as a duplicate mod. A configured
-    /// <paramref name="customBackupDirectory"/> wins over both, and is the user's problem to
-    /// keep on the right volume.
+    /// Where backups are written: a hidden folder beside the mods, where Penumbra never discovers it
+    /// as a duplicate mod. It is on the mods' drive, as it has to be: publishing a conversion swaps
+    /// whole directories with <see cref="Directory.Move"/>, which cannot cross volumes. Not the
+    /// system temp folder: cleaners delete old files there one by one, and a revert would put what
+    /// is left of the mod back. A configured <paramref name="customBackupDirectory"/> wins, and is
+    /// the user's problem to keep on the right volume.
     /// </summary>
     /// <param name="create">False to resolve the path without creating anything on disk.</param>
     internal static string BackupRoot(string penumbraRoot, string? customBackupDirectory = null, bool create = true)
@@ -685,13 +684,6 @@ public sealed class ModConverterService
         {
             if (create) Directory.CreateDirectory(customBackupDirectory);
             return customBackupDirectory;
-        }
-
-        var temp = Path.Combine(Path.GetTempPath(), TempBackupFolderName);
-        if (SameVolume(temp, penumbraRoot))
-        {
-            if (create) Directory.CreateDirectory(temp);
-            return temp;
         }
 
         var root = Path.Combine(penumbraRoot, BackupFolderName);
