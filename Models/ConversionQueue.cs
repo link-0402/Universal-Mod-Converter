@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using UniversalModConverter.Core;
-using UniversalModConverter.Services;
 
 namespace UniversalModConverter.Models;
+
+/// <summary>A container of the mod (Default or an option) that holds an animation.</summary>
+public sealed record AnimationProvider(ContainerAddress Address, string Label);
 
 /// <summary>
 /// One conversion waiting to be run together with the others. It carries its own

@@ -22,7 +22,195 @@ internal static class ModMergerTests
         ("Merging groups: an IMC group for every variant is outranked for each of them", AllVariantsGroupIsOutranked),
         ("Merging modpacks: the top pack's groups keep their own order", TopGroupsKeepOrder),
         ("Merging modpacks: a merged group stays where it is when nothing calls for more", MergedGroupKeepsPlace),
+        ("Merging IMC groups: an option switching attributes the top pack's do is left out, its references kept", ImcOptionsNeverShareAttributes),
+        ("Merging modpacks: references resolve where the lower pack has no IDs", MissingIdsAreFilled),
+        ("Merging modpacks: the top pack's pages keep their names and its features are required", PagesAndFeatures),
+        ("Merging modpacks: an IMC group that decides the top pack's default entry is mentioned", HiddenImcEntryIsNoted),
+        ("Merging IMC groups: one for every variant is not replaced by one for a single variant", AllVariantsGroupIsKept),
+        ("Merging modpacks: a plan is not written once a modpack has changed", ChangedPackIsNoticed),
     ];
+
+    private const string ImcIdentifier = """{"PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"}""";
+
+    private static string Entry(int material) =>
+        $$"""{"MaterialId":{{material}},"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":0,"SoundId":0}""";
+
+    /// <summary>A modpack with only these definition properties, and no files.</summary>
+    private static ModMergePlan MergeDefinitions(string lower, string top)
+    {
+        using var baseMod = new TempDir();
+        using var overlay = new TempDir();
+        baseMod.Json("meta.json", $$"""{"FileVersion":4,"Name":"Base",{{lower}}}""");
+        overlay.Json("meta.json", $$"""{"FileVersion":4,"Name":"Top",{{top}}}""");
+        return ModMerger.Plan(baseMod.Path, overlay.Path, "Merged");
+    }
+
+    /// <summary>
+    /// Penumbra drops an IMC option whose attributes another one has, and refuses a mod with a condition on it. The lower
+    /// pack's "Kapuze" is the top pack's "Hood" by attribute, and "Both" overlaps it, so neither is added beside it and
+    /// what the lower pack hangs on them follows. "Belt" shares nothing and stays. The two packs use the same IDs for
+    /// different things, which must not cross over.
+    /// </summary>
+    private static void ImcOptionsNeverShareAttributes()
+    {
+        const string kapuze = "aaaaaaaa-0000-0000-0000-000000000002", both = "aaaaaaaa-0000-0000-0000-000000000003";
+        const string belt = "aaaaaaaa-0000-0000-0000-000000000004", hide = "aaaaaaaa-0000-0000-0000-000000000005";
+        const string hood = "bbbbbbbb-0000-0000-0000-000000000002", off = "bbbbbbbb-0000-0000-0000-000000000003";
+        string Child(string name, string id, string condition) => $$$"""
+            {"Type":"Multi","Id":"{{{id}}}","Name":"{{{name}}}","Options":[{"Name":"On","Files":{},"Condition":{"Option":"{{{condition}}}"} }]}
+            """;
+        var plan = MergeDefinitions($$"""
+            "Groups":[{"Type":"Imc","Name":"Parts","Identifier":{{ImcIdentifier}},"DefaultEntry":{{Entry(1)}},"Options":[
+                {"Id":"{{kapuze}}","Name":"Kapuze","AttributeMask":1},{"Id":"{{both}}","Name":"Both","AttributeMask":6},
+                {"Id":"{{belt}}","Name":"Belt","AttributeMask":8},{"Id":"{{hide}}","Name":"Hide","IsDisableSubMod":true,"AttributeMask":0}]},
+              {{Child("On Kapuze", "aaaaaaaa-0000-0000-0000-000000000010", kapuze)}},
+              {{Child("On Both", "aaaaaaaa-0000-0000-0000-000000000011", both)}},
+              {{Child("On Hide", "aaaaaaaa-0000-0000-0000-000000000012", hide)}}]
+            """, $$"""
+            "Groups":[{"Type":"Imc","Name":"Parts","Identifier":{{ImcIdentifier}},"DefaultEntry":{{Entry(2)}},"Options":[
+                {"Id":"{{hood}}","Name":"Hood","AttributeMask":1},{"Id":"{{both}}","Name":"Cape","AttributeMask":2},
+                {"Id":"{{off}}","Name":"Off","IsDisableSubMod":true,"AttributeMask":0}]},
+              {{Child("On Cape", "bbbbbbbb-0000-0000-0000-000000000010", both)}}]
+            """);
+
+        var groups = plan.Result.Groups;
+        var parts = groups.Single(g => g.Name == "Parts");
+        Assert.Equal(new[] { "Hood", "Cape", "Off", "Belt" }, parts.Options.Select(o => Json.GetString(o["Name"])!).ToArray());
+        var used = 0;
+        foreach (var mask in parts.Options.Select(o => Json.GetInt(o["AttributeMask"], 0)))
+        {
+            Assert.Equal(0, used & mask);
+            used |= mask;
+        }
+        string Named(string group) => Json.GetString(groups.Single(g => g.Name == group).Options.Single()["Condition"]!["Option"])!;
+        string IdOf(string option) => Json.GetString(parts.Options.Single(o => Json.StringEquals(o["Name"], option))["Id"])!;
+        Assert.Equal(4, parts.Options.Select(o => Json.GetString(o["Id"])).Distinct().Count());
+        Assert.Equal(IdOf("Hood"), Named("On Kapuze"));
+        Assert.Equal(IdOf("Cape"), Named("On Both"));
+        Assert.Equal(IdOf("Off"), Named("On Hide"));
+        Assert.Equal(IdOf("Cape"), Named("On Cape"));
+        Assert.True(plan.Notes.Any(n => n.Contains("'Both'") && !n.Contains("'Kapuze'")), string.Join("\n", plan.Notes));
+    }
+
+    /// <summary>A hand-written lower pack may leave IDs out; the top pack's conditions on what is merged must still find it.</summary>
+    private static void MissingIdsAreFilled()
+    {
+        const string style = "bbbbbbbb-0000-0000-0000-000000000001", red = "bbbbbbbb-0000-0000-0000-000000000002";
+        const string parts = "bbbbbbbb-0000-0000-0000-000000000003", hood = "bbbbbbbb-0000-0000-0000-000000000004";
+        string Groups(bool ids)
+        {
+            string Id(string id) => ids ? $"\"Id\":\"{id}\"," : string.Empty;
+            return $$"""
+                {"Type":"Multi",{{Id(style)}}"Name":"Style","Options":[{ {{Id(red)}}"Name":"Red"}]},
+                {"Type":"Imc",{{Id(parts)}}"Name":"Parts","Identifier":{{ImcIdentifier}},"DefaultEntry":{{Entry(1)}},
+                 "Options":[{ {{Id(hood)}}"Name":"Hood","AttributeMask":1}]}
+                """;
+        }
+        var result = MergeDefinitions($"\"Groups\":[{Groups(false)}]", $$"""
+            "Groups":[{{Groups(true)}},
+              {"Type":"Multi","Id":"bbbbbbbb-0000-0000-0000-000000000005","Name":"Extras","ParentSetting":"{{red}}","Options":[
+                {"Name":"Glow","Condition":{"Option":"{{hood}}"} }]}]
+            """).Result;
+        var known = result.Groups.SelectMany(g => g.Options.Prepend(g.Node)).Select(n => Json.GetString(n["Id"])).OfType<string>().ToList();
+        Assert.Equal(known.Distinct(StringComparer.OrdinalIgnoreCase).Count(), known.Count);
+        var extras = result.Groups.Single(g => g.Name == "Extras");
+        var styleGroup = result.Groups.Single(g => g.Name == "Style");
+        Assert.Equal(Json.GetString(styleGroup.Options.Single()["Id"])!, Json.GetString(extras.Node["ParentSetting"])!);
+        Assert.True(Json.GetString(styleGroup.Node["Id"]) != null, "the merged group takes the top pack's ID");
+        Assert.True(known.Contains(Json.GetString(extras.Options.Single()["Condition"]!["Option"])!), "the condition finds the IMC option");
+    }
+
+    /// <summary>
+    /// The top pack's groups go to a page of their name: the lower pack's where it has one, a new one where the lower pack
+    /// uses the number for something else, and a page without a name keeps its number.
+    /// </summary>
+    private static void PagesAndFeatures()
+    {
+        string OnPage(string name, int page) => $$"""{"Type":"Multi","Name":"{{name}}","Page":{{page}},"Options":[{"Name":"On"}]}""";
+        var result = MergeDefinitions($$"""
+            "RequiredFeatures":["Atch"],"PageNames":{"0":"Colours","2":"Extras"},
+            "Groups":[{{OnPage("A", 0)}},{{OnPage("B", 1)}},{{OnPage("C", 2)}}]
+            """, $$"""
+            "RequiredFeatures":["Atch","Shp"],"PageNames":{"0":"extras","1":"Shapes","4":"Sounds"},
+            "Groups":[{{OnPage("D", 0)}},{{OnPage("E", 1)}},{{OnPage("F", 3)}},{{OnPage("G", 4)}},{{OnPage("A", 4)}}]
+            """).Result;
+        int PageOf(string name) => Json.GetInt(result.Groups.Single(g => g.Name == name).Node["Page"], 0);
+        var names = (JsonObject)result.Meta["PageNames"]!;
+        Assert.Equal(new[] { 0, 1, 2 }, new[] { "A", "B", "C" }.Select(PageOf).ToArray());
+        Assert.Equal(new[] { 2, 5, 3, 4 }, new[] { "D", "E", "F", "G" }.Select(PageOf).ToArray());
+        Assert.Equal("Colours|Extras|Sounds|Shapes", string.Join("|", new[] { "0", "2", "4", "5" }.Select(p => Json.GetString(names[p]))));
+        Assert.Equal(4, names.Count);
+        Assert.Equal(2, ((JsonArray)result.Meta["RequiredFeatures"]!).Count);
+    }
+
+    /// <summary>An IMC group wins over the default, so the top pack's default entry can only be pointed out as lost.</summary>
+    private static void HiddenImcEntryIsNoted()
+    {
+        string Default(int material)
+        {
+            var manipulation = (JsonObject)JsonNode.Parse(ImcIdentifier)!;
+            manipulation["Entry"] = JsonNode.Parse(Entry(material));
+            return $$"""
+                "DefaultData":{"Manipulations":[{"Type":"Imc","Manipulation":{{manipulation.ToJsonString()}}}]}
+                """;
+        }
+        var group = $$"""{"Type":"Imc","Name":"Parts","Identifier":{{ImcIdentifier}},"DefaultEntry":{{Entry(1)}},"Options":[{"Name":"Bow","AttributeMask":1}]}""";
+        bool Noted(string top) => MergeDefinitions($"\"Groups\":[{group}]", top).Notes.Any(n => n.Contains("'Parts' from 'Base'"));
+        Assert.True(Noted(Default(2)), "the top pack's other material folder is hidden");
+        Assert.True(!Noted(Default(1)), "the group starts from the same entry");
+        Assert.True(!Noted($"{Default(2)},\"Groups\":[{group}]"), "the top pack's own group hides it there too");
+    }
+
+    /// <summary>
+    /// The top pack's group for variant 1 is added above the lower pack's for every variant: it decides variant 1 and the
+    /// others keep their options. The other way round one group covers both.
+    /// </summary>
+    private static void AllVariantsGroupIsKept()
+    {
+        string Parts(bool all, int material) => $$"""
+            "Groups":[{"Type":"Imc","Name":"Parts","AllVariants":{{(all ? "true" : "false")}},"Identifier":{{ImcIdentifier}},
+              "DefaultEntry":{{Entry(material)}},"Options":[{"Name":"Bow","AttributeMask":1}]}]
+            """;
+        var plan = MergeDefinitions(Parts(true, 1), Parts(false, 2));
+        var groups = plan.Result.Groups;
+        Assert.Equal(2, groups.Count);
+        Assert.True(Json.TryGetBool(groups[0].Node["AllVariants"], out var every) && every, "the lower pack's group keeps every variant");
+        Assert.True(Json.GetInt(groups[1].Node["Priority"], 0) > Json.GetInt(groups[0].Node["Priority"], 0), "the top pack's wins its variant");
+        Assert.True(plan.Notes.Any(n => n.Contains("every variant")), string.Join("\n", plan.Notes));
+        Assert.Equal(1, MergeDefinitions(Parts(false, 1), Parts(true, 2)).Result.Groups.Count);
+    }
+
+    /// <summary>
+    /// A plan decides which files are shared, renamed or missing, so one made before a modpack changed is refused. The time
+    /// Penumbra writes into the definition on every save is no change.
+    /// </summary>
+    private static void ChangedPackIsNoticed()
+    {
+        using var baseMod = new TempDir();
+        using var overlay = new TempDir();
+        using var output = new TempDir(create: false);
+        string Meta(string name, string more = "") => $$$"""
+            {"FileVersion":4,"Name":"{{{name}}}"{{{more}}},"DefaultData":{"Files":{"{{{Texture}}}":"t.tex"}} }
+            """;
+        baseMod.Json("meta.json", Meta("Base"));
+        baseMod.File("t.tex", "one"u8.ToArray());
+        overlay.Json("meta.json", Meta("Top"));
+        overlay.File("t.tex", "one"u8.ToArray());
+
+        var plan = ModMerger.Plan(baseMod.Path, overlay.Path, "Merged");
+        overlay.File("t.tex", "changed"u8.ToArray());
+        Assert.True(Assert.Throws<MergeSourceChangedException>(() => ModMerger.Write(plan, output.Path)).Message.Contains("'Top'"), "the message names the modpack");
+        Assert.True(!Directory.Exists(output.Path), "nothing is created");
+
+        plan = ModMerger.Plan(baseMod.Path, overlay.Path, "Merged");
+        baseMod.Json("meta.json", Meta("Base", ",\"Author\":\"Alice\""));
+        Assert.True(Assert.Throws<MergeSourceChangedException>(() => ModMerger.Write(plan, output.Path)).Message.Contains("'Base'"), "the message names the modpack");
+
+        plan = ModMerger.Plan(baseMod.Path, overlay.Path, "Merged");
+        baseMod.Json("meta.json", Meta("Base", ",\"Author\":\"Alice\",\"LastWrite\":\"2026-12-22T10:00:00Z\""));
+        ModMerger.Write(plan, output.Path);
+        Assert.True(File.Exists(Path.Combine(output.Path, "meta.json")), "a save without a change does not matter");
+    }
 
     /// <summary>
     /// Options of an IMC group pair by name, not by position: a top pack with fewer or reordered
@@ -464,7 +652,10 @@ internal static class ModMergerTests
         var written = PenumbraMod.Load(output.Path);
         Assert.Equal(2, written.Groups.Count);
         Assert.Equal("upscaled model", File.ReadAllText(Path.Combine(output.Path, "a", "x_2.mdl")));
-        Assert.Equal("base model", File.ReadAllText(Path.Combine(output.Path, "a", "x.mdl")));
+        // Nothing loads the base's own models any more, so they are neither copied nor counted.
+        Assert.True(!File.Exists(Path.Combine(output.Path, "a", "x.mdl")) && !File.Exists(Path.Combine(output.Path, "a", "red.mdl")),
+            "Replaced files are left behind.");
+        Assert.Equal(5, plan.Copies.Count);
         Assert.True(File.Exists(Path.Combine(output.Path, "t", "green.tex")), "The top pack's own files are copied.");
     }
 

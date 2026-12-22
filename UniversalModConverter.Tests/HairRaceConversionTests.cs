@@ -75,7 +75,7 @@ internal static class HairRaceConversionTests
     private static readonly Vector3 Pin = new(0.01f, 0.02f, 0.03f);
 
     /// <summary>One simulator with one chain (two bones and a tip), three attracts and a pin.</summary>
-    private static byte[] Physics()
+    internal static byte[] Physics()
     {
         var data = new byte[Pins + 48];
         void U32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), value);
@@ -168,10 +168,11 @@ internal static class HairRaceConversionTests
     {
         var (source, target) = Rests();
         Assert.Throws<InvalidDataException>(() => HairPhysicsRace.Convert(Physics().AsSpan(0, Pins + 10), source, target, _ => Deform, out _));
-        Assert.Throws<InvalidDataException>(() => HairPhysicsRace.Convert(new byte[8], source, target, _ => Deform, out _));
-        // A file without simulators is returned as it is.
-        var empty = new byte[16];
-        Assert.Equal(empty, HairPhysicsRace.Convert(empty, source, target, _ => Deform, out _));
+        Assert.Throws<InvalidDataException>(() => HairPhysicsRace.Convert(new byte[7], source, target, _ => Deform, out _));
+        Assert.Throws<InvalidDataException>(() => HairPhysicsRace.Convert(Physics().AsSpan(0, 12), source, target, _ => Deform, out _));
+        // A file without simulators is returned as it is, the game's own 12 bytes for no physics as well.
+        foreach (var empty in new[] { new byte[16], [0, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0] })
+            Assert.Equal(empty, HairPhysicsRace.Convert(empty, source, target, _ => Deform, out _));
     }
 
     private static void EstSkeletons()

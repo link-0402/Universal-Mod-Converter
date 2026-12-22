@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using UniversalModConverter.Core;
 using UniversalModConverter.Models;
-using Dalamud.Plugin.Services;
 
 namespace UniversalModConverter.Services;
 
@@ -21,10 +20,11 @@ internal sealed record SkeletonResolution(
     IReadOnlyList<string> Warnings);
 
 /// <summary>Resolves TexTools-compatible base and customization skeleton stacks.</summary>
+/// <param name="warn">Told of a skeleton that could not be read.</param>
 internal sealed class SkeletonHierarchyService(
-    GameDataService gameData,
+    IGameFileProvider gameData,
     ISkeletonHierarchyReader hierarchyReader,
-    IPluginLog log)
+    Action<Exception, string>? warn = null)
 {
     private const ushort MidlanderMale = 101;
     private readonly Dictionary<string, BoneHierarchy> _gameCache = new(StringComparer.OrdinalIgnoreCase);
@@ -72,7 +72,7 @@ internal sealed class SkeletonHierarchyService(
             else
             {
                 if (_gameCache.TryGetValue(resolvedPath, out var cached)) return cached;
-                bytes = gameData.GetRawFileBytes(resolvedPath);
+                bytes = gameData.ReadFile(resolvedPath);
                 if (bytes == null) throw new FileNotFoundException("Game SKLB file was not found.", resolvedPath);
             }
 
@@ -84,7 +84,7 @@ internal sealed class SkeletonHierarchyService(
         {
             var warning = $"Skeleton '{gamePath}' could not be read; unresolved bones will remain unchanged. {ex.Message}";
             warnings.Add(warning);
-            log.Warning(ex, "[UMC] {0}", warning);
+            warn?.Invoke(ex, warning);
             return null;
         }
     }
@@ -107,7 +107,7 @@ internal sealed class SkeletonHierarchyService(
             var resolvedEstPath = FollowFileSwaps(estPath, resources.FileSwaps);
             estBytes = resources.Files.TryGetValue(resolvedEstPath, out var localPath)
                 ? File.ReadAllBytes(localPath)
-                : gameData.GetRawFileBytes(resolvedEstPath);
+                : gameData.ReadFile(resolvedEstPath);
         }
         catch (Exception ex)
         {
@@ -139,7 +139,7 @@ internal sealed class SkeletonHierarchyService(
                 string resolved;
                 try { resolved = FollowFileSwaps(path, resources.FileSwaps); }
                 catch (InvalidDataException) { return path; } // TryLoad reports the cycle.
-                return resources.Files.ContainsKey(resolved) || ((IGameFileProvider)gameData).FileExists(resolved) ? path : null;
+                return resources.Files.ContainsKey(resolved) || gameData.FileExists(resolved) ? path : null;
             }
             race = pbd.GetParentRace(current);
         }

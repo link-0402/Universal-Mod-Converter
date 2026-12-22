@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace UniversalModConverter.Core;
@@ -28,11 +29,18 @@ public sealed class ModMergePlan
     /// <summary>The modpack whose content is kept on a conflict.</summary>
     public required string OverlayName { get; init; }
 
+    /// <summary>Both modpacks as they were when this was planned (see <see cref="ModFingerprint.SourceState"/>).</summary>
+    public required IReadOnlyList<(string Directory, string Name, string State)> Sources { get; init; }
+
     public int GroupsMerged { get; init; }
     public int GroupsAdded { get; init; }
     public int SharedFiles { get; init; }
     public int RenamedFiles { get; init; }
 }
+
+/// <summary>A modpack is no longer what the merge was planned from, so the plan has to be made again.</summary>
+public sealed class MergeSourceChangedException(string modName)
+    : IOException($"'{modName}' has changed since the merge was planned.");
 
 /// <summary>
 /// Merges two modpacks into one. Some authors split a mod across packs — a base with the
@@ -67,9 +75,17 @@ public static class ModMerger
             overlayDirectory, PenumbraMod.Load(overlayDirectory), name).Build();
     }
 
-    /// <summary>Writes the merged mod into <paramref name="outputDirectory"/>, which must be empty or absent.</summary>
+    /// <summary>
+    /// Writes the merged mod into <paramref name="outputDirectory"/>, which must be empty or absent.
+    /// Which files are shared, renamed or missing was decided from the modpacks as they were, so
+    /// nothing is written when one of them has changed (<see cref="MergeSourceChangedException"/>).
+    /// </summary>
     public static void Write(ModMergePlan plan, string outputDirectory, Action<string>? log = null)
     {
+        foreach (var (directory, name, state) in plan.Sources)
+            if (ModFingerprint.SourceState(directory, PenumbraMod.Load(directory)) != state)
+                throw new MergeSourceChangedException(name);
+
         Directory.CreateDirectory(outputDirectory);
         if (Directory.EnumerateFileSystemEntries(outputDirectory).Any())
             throw new IOException($"The output directory is not empty: {outputDirectory}");
@@ -107,8 +123,16 @@ public static class ModMerger
         /// <summary>The top pack's group and option IDs that had to change, old → new.</summary>
         private readonly Dictionary<string, string> _idRemap = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>The same for the lower pack's: options left out for one of the top pack's. Both packs may use the same IDs.</summary>
+        private readonly Dictionary<string, string> _baseIdRemap = new(StringComparer.OrdinalIgnoreCase);
+
         private readonly HashSet<string> _ids = new(StringComparer.OrdinalIgnoreCase);
-        private readonly List<JsonObject> _appended = [];
+
+        /// <summary>The groups and options taken from the top pack, whose conditions name its IDs.</summary>
+        private readonly HashSet<JsonObject> _topNodes = [];
+
+        /// <summary>Where each of the top pack's pages ends up in the merged mod.</summary>
+        private readonly Dictionary<int, int> _pages = [];
 
         private string BaseName => DisplayName(baseMod, baseDir);
         private string OverlayName => DisplayName(overlay, overlayDir);
@@ -117,12 +141,20 @@ public static class ModMerger
 
         public ModMergePlan Build()
         {
+            // Before anything is decided from the files, so a change made meanwhile is noticed too.
+            var sources = new[]
+            {
+                (baseDir, BaseName, ModFingerprint.SourceState(baseDir, baseMod)),
+                (overlayDir, OverlayName, ModFingerprint.SourceState(overlayDir, overlay)),
+            };
             RegisterBaseFiles();
             CollectIds();
             MergeMeta();
             MergeDefault();
             MergeGroups();
+            NoteHiddenImcEntries();
             RemapReferences();
+            CopyBaseFiles();
 
             return new ModMergePlan
             {
@@ -133,6 +165,7 @@ public static class ModMerger
                 MissingFiles = _missing,
                 BaseName     = BaseName,
                 OverlayName  = OverlayName,
+                Sources      = sources,
                 GroupsMerged = _groupsMerged,
                 GroupsAdded  = _groupsAdded,
                 SharedFiles  = _shared,
@@ -150,18 +183,29 @@ public static class ModMerger
         {
             foreach (var container in _result.Containers)
             foreach (var (_, local) in container.FileEntries())
+                _taken.TryAdd(GamePath.NormalizeLocal(local), (baseDir, local, local));
+        }
+
+        /// <summary>
+        /// Copies the lower pack's files the merged mod still loads. Those the top pack replaced
+        /// everywhere are left behind, so this runs once every entry has its final file.
+        /// </summary>
+        private void CopyBaseFiles()
+        {
+            var copies = new List<MergeCopy>();
+            var missing = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var container in _result.Containers)
+            foreach (var (_, local) in container.FileEntries())
             {
                 var key = GamePath.NormalizeLocal(local);
-                if (_taken.ContainsKey(key)) continue;
-                if (!File.Exists(Path.Combine(baseDir, GamePath.ToLocal(local))))
-                {
-                    _missing.Add($"{BaseName}: {local}");
-                    _taken[key] = (baseDir, local, local);
-                    continue;
-                }
-                _taken[key] = (baseDir, local, local);
-                _copies.Add(new MergeCopy(baseDir, GamePath.ToLocal(local), GamePath.ToLocal(local)));
+                if (!seen.Add(key) || !_taken.TryGetValue(key, out var file) || file.Directory != baseDir) continue;
+                if (File.Exists(Path.Combine(baseDir, GamePath.ToLocal(file.Source))))
+                    copies.Add(new MergeCopy(baseDir, GamePath.ToLocal(file.Source), GamePath.ToLocal(file.Local)));
+                else missing.Add($"{BaseName}: {file.Source}");
             }
+            _copies.InsertRange(0, copies);
+            _missing.InsertRange(0, missing);
         }
 
         /// <summary>
@@ -256,7 +300,7 @@ public static class ModMerger
                     ? overlayDescription
                     : $"{baseDescription}\n\n{OverlayName}:\n{overlayDescription}";
 
-            foreach (var list in new[] { "ModTags", "DefaultPreferredItems" })
+            foreach (var list in new[] { "ModTags", "DefaultPreferredItems", "RequiredFeatures" })
                 UnionArray(meta, overlay.Meta, list);
         }
 
@@ -272,6 +316,39 @@ public static class ModMerger
             foreach (var item in additions)
                 if (seen.Add(item?.ToJsonString()))
                     existing.Add(item?.DeepClone());
+        }
+
+        /// <summary>The name a pack gives one of its pages; null for the plain "Page 1".</summary>
+        private static string? PageName(PenumbraMod mod, int page)
+            => (mod.Meta["PageNames"] as JsonObject)?[page.ToString(CultureInfo.InvariantCulture)] is { } name ? Json.GetString(name) : null;
+
+        private static int Page(ModGroup group) => Json.GetInt(group.Node["Page"], 0);
+
+        /// <summary>
+        /// The page a group added from the top pack goes on. A page the top pack names keeps its name: it is
+        /// the lower pack's page of that name, or a page of its own where the lower pack uses that number.
+        /// </summary>
+        private int MergedPage(int page)
+        {
+            if (_pages.TryGetValue(page, out var known)) return known;
+            if (PageName(overlay, page) is not { Length: > 0 } name) return _pages[page] = page;
+
+            var basePages = NamedPages(baseMod).Concat(baseMod.Groups.Select(Page)).ToHashSet();
+            foreach (var same in basePages)
+                if (string.Equals(PageName(baseMod, same), name, StringComparison.OrdinalIgnoreCase))
+                    return _pages[page] = same;
+
+            var merged = basePages.Contains(page)
+                ? basePages.Concat(NamedPages(overlay)).Concat(overlay.Groups.Select(Page)).Concat(_pages.Values).Max() + 1
+                : page;
+            if (_result.Meta["PageNames"] is not JsonObject names) _result.Meta["PageNames"] = names = new JsonObject();
+            names[merged.ToString(CultureInfo.InvariantCulture)] = name;
+            return _pages[page] = merged;
+
+            static IEnumerable<int> NamedPages(PenumbraMod mod)
+                => ((mod.Meta["PageNames"] as JsonObject)?.Select(p => p.Key) ?? [])
+                    .Select(key => int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : -1)
+                    .Where(number => number >= 0);
         }
 
         // ── Containers ──────────────────────────────────────────────────────
@@ -632,7 +709,7 @@ public static class ModMerger
                     foreach (var (key, _) in Content(clone)) _fromTop.Add((clone, key));
                     layers.Add(layer = OptionLayer(clone, array.Count, null));
                     array.Add(clone);
-                    _appended.Add(clone);
+                    _topNodes.Add(clone);
                 }
                 layer.TopRank ??= Rank(option, -i);
             }
@@ -653,36 +730,108 @@ public static class ModMerger
         {
             if (!JsonNode.DeepEquals(target.Node["Identifier"], group.Node["Identifier"])) return false;
             if (JsonNode.DeepEquals(target.Node, group.Node)) return true;
+            if (IsSet(target.Node, "AllVariants") && !IsSet(group.Node, "AllVariants"))
+            {
+                // Merged, the other variants would lose their options; on its own, the top pack's wins for its variant.
+                _notes.Add($"'{group.Name}' is for every variant of the item in '{BaseName}' and for only one in '{OverlayName}', " +
+                           $"so the one from '{OverlayName}' was added as its own group. It decides that variant, and the one from " +
+                           $"'{BaseName}' the others.");
+                return false;
+            }
 
             // The top pack's attributes win, under the lower pack's IDs: those are what the lower
             // pack's conditions refer to, and references to the top pack's are mapped onto them.
             var clone = (JsonObject)group.Node.DeepClone();
-            if (Json.GetString(target.Node["Id"]) is { } id) clone["Id"] = id;
-            var cloneOptions = (clone["Options"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-            var topOptions = group.Options.ToList();
+            TakeId(clone, target.Node);
+            // It stays on the lower pack's page, as every merged group does.
+            if (target.Node["Page"] is { } page) clone["Page"] = page.DeepClone();
+            else clone.Remove("Page");
+            var options = (clone["Options"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
             // Options pair by name, as in every other group, so a reordered or missing option does
-            // not hand its ID to another one; the lower pack's options the top pack lacks are kept.
+            // not hand its ID to another one, then by the attributes they switch.
             var unmatched = target.Options.ToList();
-            for (var i = 0; i < cloneOptions.Count; i++)
+            var pairs = new JsonObject?[options.Count];
+            foreach (var find in new Func<JsonObject, JsonObject?>[]
+                     {
+                         o => FindOption(unmatched, o),
+                         o => unmatched.Find(u => IsSet(o, "IsDisableSubMod")
+                             ? IsSet(u, "IsDisableSubMod")
+                             : ImcMask(o) != 0 && ImcMask(o) == ImcMask(u) && !IsSet(u, "IsDisableSubMod")),
+                     })
+                for (var i = 0; i < options.Count; i++)
+                    if (pairs[i] == null && (pairs[i] = find(options[i])) is { } pair)
+                        unmatched.Remove(pair);
+            for (var i = 0; i < options.Count; i++)
             {
-                if (FindOption(unmatched, cloneOptions[i]) is { } existing && Json.GetString(existing["Id"]) is { } optionId)
-                {
-                    cloneOptions[i]["Id"] = optionId;
-                    unmatched.Remove(existing);
-                    if (i < topOptions.Count) MapId(topOptions[i], existing);
-                }
-                else FreshId(cloneOptions[i]);
+                TakeId(options[i], pairs[i]);
+                _topNodes.Add(options[i]);
             }
-            if (unmatched.Count > 0 && clone["Options"] is JsonArray options)
-            {
-                foreach (var kept in unmatched) options.Add(kept.DeepClone());
-                _notes.Add($"The '{group.Name}' IMC options only '{BaseName}' has were kept in the merged group.");
-            }
+            KeepImcOptions(group.Name, clone, options, unmatched);
+
             _result.Groups[target.Index] = new ModGroup(clone, target.Index);
-            _appended.Add(clone);
-            MapId(group.Node, target.Node);
+            _topNodes.Add(clone);
             _conflicts.Add(new MergeConflict($"IMC attributes of '{group.Name}'", group.Name, OverlayName));
             return true;
+        }
+
+        /// <summary>
+        /// Adds the lower pack's IMC options the top pack has no counterpart for to the merged group. Penumbra drops an
+        /// option that switches an attribute another one does, or a second one that disables the group, and refuses the
+        /// whole mod when a condition names it, so such an option is left out here and its references go to that other one.
+        /// </summary>
+        private void KeepImcOptions(string name, JsonObject merged, List<JsonObject> options, List<JsonObject> unmatched)
+        {
+            var kept = 0;
+            var leftOut = new List<string>();
+            foreach (var option in unmatched)
+            {
+                var other = options.Find(o => IsSet(o, "IsDisableSubMod") && IsSet(option, "IsDisableSubMod") ||
+                                              (ImcMask(o) & ImcMask(option)) != 0);
+                if (other == null)
+                {
+                    var clone = (JsonObject)option.DeepClone();
+                    if (merged["Options"] is not JsonArray array) merged["Options"] = array = [];
+                    array.Add(clone);
+                    options.Add(clone);
+                    kept++;
+                    continue;
+                }
+                leftOut.Add($"'{Json.GetString(option["Name"])}'");
+                if (Json.GetString(option["Id"]) is not { } id) continue;
+                // The option left out no longer needs its ID.
+                if (Json.GetString(other["Id"]) is { } otherId) _baseIdRemap[id] = otherId;
+                else other["Id"] = id;
+            }
+            if (kept > 0)
+                _notes.Add($"The '{name}' IMC options only '{BaseName}' has were kept in the merged group.");
+            if (leftOut.Count > 0)
+                _notes.Add($"'{name}' lost {string.Join(", ", leftOut)} of '{BaseName}': options of '{OverlayName}' switch the same " +
+                           "attributes, and Penumbra allows only one for each.");
+        }
+
+        private static int ImcMask(JsonObject option) => Json.GetInt(option["AttributeMask"], 0) & 0x3FF;
+
+        private static bool IsSet(JsonObject node, string property) => Json.TryGetBool(node[property], out var value) && value;
+
+        /// <summary>
+        /// Notes the lower pack's IMC groups that decide an entry the top pack sets by default. A group wins over the
+        /// default, and taking the group away would take its options, so this can only be said.
+        /// </summary>
+        private void NoteHiddenImcEntries()
+        {
+            var entries = (overlay.Default.Manipulations?.OfType<JsonObject>() ?? [])
+                .Where(m => Json.StringEquals(m["Type"], "Imc") &&
+                            !overlay.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupCovers(g.Node, m))).ToList();
+            foreach (var group in _result.Groups.Where(g => g.IsImc && !_topNodes.Contains(g.Node)))
+            {
+                var entry = ImcEntry.FromJson(group.Node["DefaultEntry"]);
+                var variants = entries.Where(m => GearManipulations.ImcGroupCovers(group.Node, m) &&
+                                                  ImcEntry.FromJson(m["Manipulation"]!["Entry"]) != entry)
+                    .Select(m => Json.GetInt(m["Manipulation"]!["Variant"], 0)).Distinct().Order().ToList();
+                if (variants.Count > 0)
+                    _notes.Add($"'{group.Name}' from '{BaseName}' decides the item's look (IMC entry) for variant {string.Join(", ", variants)}, " +
+                               $"which '{OverlayName}' sets differently by default: in Penumbra a group wins over the default.");
+            }
         }
 
         private bool TryMergeCombining(ModGroup target, ModGroup group)
@@ -732,13 +881,20 @@ public static class ModMerger
                            "has a different group of that name.");
             }
 
+            // Penumbra shows a group with a parent below that parent, whatever its page.
+            if (Json.GetString(node["ParentSetting"]) == null && MergedPage(Page(group)) is var page && page != Page(group))
+                node["Page"] = page;
+
             FreshId(node);
+            _topNodes.Add(node);
             if (node["Options"] is JsonArray options)
                 foreach (var option in options.OfType<JsonObject>())
+                {
                     FreshId(option);
+                    _topNodes.Add(option);
+                }
 
             _result.Groups.Add(new ModGroup(node, _result.Groups.Count));
-            _appended.Add(node);
             _groupsAdded++;
             return node;
         }
@@ -778,54 +934,67 @@ public static class ModMerger
             _ids.Add(fresh);
         }
 
+        /// <summary>Points references to the top pack's <paramref name="from"/> at the lower pack's <paramref name="to"/>, which gets an ID when it has none.</summary>
         private void MapId(JsonObject from, JsonObject to)
         {
-            if (Json.GetString(from["Id"]) is { } source && Json.GetString(to["Id"]) is { } target &&
-                !string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
-                _idRemap[source] = target;
+            if (Json.GetString(from["Id"]) is not { } source) return;
+            if (Json.GetString(to["Id"]) is not { } target)
+            {
+                to["Id"] = source;
+                FreshId(to);
+                return;
+            }
+            if (!string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) _idRemap[source] = target;
+        }
+
+        /// <summary>Gives a copy of a group or option of the top pack the ID of the lower pack's it replaces, or one nothing else has.</summary>
+        private void TakeId(JsonObject copy, JsonObject? replaced)
+        {
+            if (Json.GetString(replaced?["Id"]) is not { } id)
+            {
+                FreshId(copy);
+                return;
+            }
+            if (Json.GetString(copy["Id"]) is { } own && !string.Equals(own, id, StringComparison.OrdinalIgnoreCase)) _idRemap[own] = id;
+            copy["Id"] = id;
         }
 
         private void RemapReferences()
         {
-            if (_idRemap.Count == 0) return;
-            foreach (var node in _appended)
+            foreach (var node in _result.Groups.SelectMany(g => g.Options.Prepend(g.Node)))
             {
-                Remap(node["ParentSetting"], v => node["ParentSetting"] = v);
-                RemapTree(node["Condition"]);
-                if (node["Options"] is JsonArray options)
-                    foreach (var option in options.OfType<JsonObject>())
-                    {
-                        Remap(option["ParentSetting"], v => option["ParentSetting"] = v);
-                        RemapTree(option["Condition"]);
-                    }
+                var ids = _topNodes.Contains(node) ? _idRemap : _baseIdRemap;
+                if (ids.Count == 0) continue;
+                Remap(node["ParentSetting"], v => node["ParentSetting"] = v, ids);
+                RemapTree(node["Condition"], ids);
             }
         }
 
-        private void RemapTree(JsonNode? node)
+        private static void RemapTree(JsonNode? node, Dictionary<string, string> ids)
         {
             switch (node)
             {
                 case JsonObject obj:
                     foreach (var key in obj.Select(p => p.Key).ToList())
                     {
-                        if (obj[key] is JsonValue) Remap(obj[key], v => obj[key] = v);
-                        else RemapTree(obj[key]);
+                        if (obj[key] is JsonValue) Remap(obj[key], v => obj[key] = v, ids);
+                        else RemapTree(obj[key], ids);
                     }
                     break;
                 case JsonArray array:
                     for (var i = 0; i < array.Count; i++)
                     {
                         var index = i;
-                        if (array[i] is JsonValue) Remap(array[i], v => array[index] = v);
-                        else RemapTree(array[i]);
+                        if (array[i] is JsonValue) Remap(array[i], v => array[index] = v, ids);
+                        else RemapTree(array[i], ids);
                     }
                     break;
             }
         }
 
-        private void Remap(JsonNode? value, Action<string> set)
+        private static void Remap(JsonNode? value, Action<string> set, Dictionary<string, string> ids)
         {
-            if (Json.GetString(value) is { } text && _idRemap.TryGetValue(text, out var mapped)) set(mapped);
+            if (Json.GetString(value) is { } text && ids.TryGetValue(text, out var mapped)) set(mapped);
         }
     }
 }

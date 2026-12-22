@@ -264,7 +264,7 @@ public sealed class MergeSession(Plugin plugin)
             }
 
             var folder = Path.GetFileName(output);
-            var loaded = plugin.PenumbraIpc.AddMod(folder) && plugin.PenumbraIpc.ReloadMod(folder);
+            var loaded = plugin.PenumbraIpc.AddMod(folder) && Main.ReloadInPenumbra(folder);
             Main.RefreshMods();
             Main.Log.Add(loaded ? LogLevel.Success : LogLevel.Warning,
                 loaded ? $"'{name}' is now available in Penumbra." : $"'{name}' was created but Penumbra did not load it.");
@@ -277,8 +277,16 @@ public sealed class MergeSession(Plugin plugin)
                     output, record.Id);
         }, ex =>
         {
+            if (ex is MergeSourceChangedException)
+            {
+                Changed(); // Plans it again from the modpacks as they are now.
+                Main.Log.Add(LogLevel.Warning, $"Nothing was created: {ex.Message}");
+                Result = new ResultBanner(BannerKind.Warning, "Nothing was created",
+                    $"{ex.Message} The merge is planned again from its current files: check it, then press Create again.");
+                return;
+            }
             Main.Log.Add(LogLevel.Error, $"Merging failed: {ex.Message}");
             Result = new ResultBanner(BannerKind.Error, "Merging failed", ex.Message);
-        });
+        }, writes: true);
     }
 }

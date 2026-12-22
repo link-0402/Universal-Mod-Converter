@@ -7,8 +7,10 @@ namespace UniversalModConverter.Core;
 
 /// <param name="NeckMoved">How far, in metres, fitting the neck to the target race moved its seam (0: not fitted).</param>
 /// <param name="NeckProblem">Why a neck that was to be fitted was not, or null.</param>
+/// <param name="SkippedMeshes">How many meshes with vertices hang on no bones and were left as they are.</param>
 public sealed record MdlConversionReport(int LodCount, int MeshCount, int VertexCount,
-    int ShapeVertexCount, ImmutableArray<BoneResolution> BoneResolutions, float NeckMoved = 0, string? NeckProblem = null);
+    int ShapeVertexCount, ImmutableArray<BoneResolution> BoneResolutions, float NeckMoved = 0, string? NeckProblem = null,
+    int SkippedMeshes = 0);
 
 /// <summary>
 /// One vertex of a face's neck seam, the ring where it meets the body, as a face model's neck
@@ -50,11 +52,13 @@ public static class MdlRaceConverter
             throw new MdlConversionException("unsupported_edge_geometry",
                 "The MDL contains edge geometry whose skinning layout cannot be proven.");
 
-        var transformedPositions = new List<Vector3>();
         var allPositions = new List<Vector3>();
-        var bonePositions = Enumerable.Range(0, model.Bones.Length).Select(_ => new List<Vector3>()).ToArray();
         var usedBones = new HashSet<string>(StringComparer.Ordinal);
         var vertexCount = 0;
+        var skippedMeshes = 0;
+        // Each mesh's first vertex among those of the whole model, which the face data lists.
+        var firstVertex = new int[model.Meshes.Length];
+        var totalVertices = 0;
         // Written once the neck is fitted, which needs every vertex deformed first.
         var deformed = new List<DeformedVertex>();
 
@@ -64,10 +68,17 @@ public static class MdlRaceConverter
             for (var meshIndex = lod.MeshIndex; meshIndex < lod.MeshIndex + lod.MeshCount; meshIndex++)
             {
                 var mesh = model.Meshes[meshIndex];
+                firstVertex[meshIndex] = totalVertices;
+                totalVertices += mesh.VertexCount;
                 // Unskinned meshes (no bone table) have no bones to deform and stay as they are. Penumbra's
                 // importer marks them with 255, which names no table in a model with fewer than that.
                 if (mesh.BoneTableIndex == ushort.MaxValue ||
-                    mesh.BoneTableIndex == 255 && model.BoneTables.Length <= 255) continue;
+                    mesh.BoneTableIndex == 255 && model.BoneTables.Length <= 255)
+                {
+                    if (mesh.VertexCount > 0) skippedMeshes++;
+                    allPositions.AddRange(Positions(model, lodIndex, meshIndex));
+                    continue;
+                }
                 if (mesh.BoneTableIndex >= model.BoneTables.Length)
                     throw new MdlConversionException("malformed_bone_table", $"Mesh {meshIndex} references an invalid bone table.");
                 var declaration = model.VertexDeclarations[meshIndex];
@@ -89,7 +100,6 @@ public static class MdlRaceConverter
                     var flow = flowElement == null ? Vector3.Zero
                         : ReadVector(model, lodIndex, meshIndex, vertexIndex, flowElement);
                     var influences = ImmutableArray.CreateBuilder<VertexInfluence>(influenceCount);
-                    var influencedBones = new List<int>(influenceCount);
                     var totalWeight = 0f;
                     for (var influence = 0; influence < influenceCount; influence++)
                     {
@@ -105,7 +115,6 @@ public static class MdlRaceConverter
                                 $"Mesh {meshIndex} references global bone index {globalBoneIndex}.");
                         var bone = model.Bones[globalBoneIndex];
                         influences.Add(new VertexInfluence(bone, weight));
-                        influencedBones.Add(globalBoneIndex);
                         totalWeight += weight;
                         usedBones.Add(bone);
                     }
@@ -117,10 +126,17 @@ public static class MdlRaceConverter
                         influences.ToImmutable());
                     var converted = Deform(original, plan);
                     deformed.Add(new DeformedVertex(lodIndex, meshIndex, vertexIndex, positionElement, normalElement,
-                        tangentElement, flowElement, position, converted, influencedBones.Distinct().ToArray()));
+                        tangentElement, flowElement, position, converted));
                 }
             }
         }
+
+        if (deformed.Count == 0)
+            throw new MdlConversionException("empty_mdl", "The MDL contains no transformable vertices.");
+        if (model.FaceData.Length != 0 && model.FaceData.Length != totalVertices)
+            throw new MdlConversionException("ambiguous_face_data",
+                $"Face-data count {model.FaceData.Length} does not match vertex count {totalVertices}.");
+        var facePositions = model.FaceData.Select(f => f.Position).ToArray();
 
         var (fitted, neckMoved, neckProblem) = neck == null ? (false, 0f, null) : FitNeck(model, neck, deformed);
         // The neck morphs list the seam vertices, so they move with them.
@@ -136,38 +152,40 @@ public static class MdlRaceConverter
             if (vertex.FlowElement != null)
                 WriteVector(model, lodIndex, meshIndex, vertexIndex, vertex.FlowElement, converted.Flow);
 
-            transformedPositions.Add(converted.Position);
             allPositions.Add(converted.Position);
-            foreach (var boneIndex in vertex.Bones) bonePositions[boneIndex].Add(converted.Position);
             vertexCount++;
+            // The game's faces list every LOD 0 vertex's position there, but mostly something unknown for
+            // the lower LODs, so only an entry that holds its vertex's position moves with it.
+            var global = firstVertex[meshIndex] + vertexIndex;
+            if (global < facePositions.Length && Vector3.Distance(facePositions[global], vertex.OriginalPosition) < FaceDataTolerance)
+                facePositions[global] = converted.Position;
         }
 
-        if (allPositions.Count == 0)
-            throw new MdlConversionException("empty_mdl", "The MDL contains no transformable vertices.");
-        if (model.FaceData.Length != 0)
-        {
-            if (model.FaceData.Length != transformedPositions.Count)
-                throw new MdlConversionException("ambiguous_face_data",
-                    $"Face-data count {model.FaceData.Length} does not match vertex count {transformedPositions.Count}.");
-            model.SetFaceData(transformedPositions);
-        }
-
-        var modelBounds = Bounds(allPositions);
-        var boneBounds = bonePositions.Select(points => points.Count == 0
-            ? new MdlBoundingBox(Vector4.Zero, Vector4.Zero)
-            : Bounds(points)).ToArray();
-        model.SetBounds(modelBounds, boneBounds);
+        if (facePositions.Length != 0) model.SetFaceData(facePositions);
+        model.SetBounds(Bounds(allPositions));
 
         var resolutions = plan.BoneResolutions
             .Where(resolution => usedBones.Contains(resolution.Bone))
             .ToImmutableArray();
         return new MdlConversionReport(model.Header.LodCount, model.Meshes.Length, vertexCount,
-            CountShapeVertices(model), resolutions, neckMoved, neckProblem);
+            CountShapeVertices(model), resolutions, neckMoved, neckProblem, skippedMeshes);
+    }
+
+    /// <summary>How far (metres) a vertex stored in half precision may be from its position in the face data.</summary>
+    private const float FaceDataTolerance = 0.001f;
+
+    /// <summary>Where the vertices of a mesh that stays as it is are, or nothing when they are stored in a way this does not read.</summary>
+    private static IEnumerable<Vector3> Positions(MdlFile model, int lod, int mesh)
+    {
+        var element = model.VertexDeclarations[mesh].Elements.FirstOrDefault(e => e.Usage == MdlVertexUsage.Position && e.UsageIndex == 0);
+        if (element is not { Type: MdlVertexType.Single3 or MdlVertexType.Single4 or MdlVertexType.Half4 }) yield break;
+        for (var vertex = 0; vertex < model.Meshes[mesh].VertexCount; vertex++)
+            yield return ReadVector(model, lod, mesh, vertex, element);
     }
 
     private sealed record DeformedVertex(int Lod, int Mesh, int Index, MdlVertexElement PositionElement,
         MdlVertexElement NormalElement, MdlVertexElement? TangentElement, MdlVertexElement? FlowElement,
-        Vector3 OriginalPosition, DeformableVertex Converted, int[] Bones)
+        Vector3 OriginalPosition, DeformableVertex Converted)
     {
         public DeformableVertex Converted { get; set; } = Converted;
     }

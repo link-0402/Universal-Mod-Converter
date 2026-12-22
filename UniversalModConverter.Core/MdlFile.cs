@@ -88,6 +88,7 @@ public sealed class MdlFile
     public const uint Version6 = 0x01000006;
     private const int HeaderSize = 0x44;
     private const int VertexDeclarationSize = 17 * 8;
+    private const int MaxStrings = 16384;
 
     private byte[] _bytes;
 
@@ -195,7 +196,7 @@ public sealed class MdlFile
         var indexStreaming = r.U8() != 0;
         var edgeGeometry = r.U8() != 0;
         var headerReserved = r.U8();
-        if (declarationCount > 4096 || lodCount > 3)
+        if (declarationCount > 4096 || lodCount is 0 or > 3)
             throw new InvalidDataException("MDL header contains impossible counts.");
         if (stackSize != declarationCount * VertexDeclarationSize)
             throw new InvalidDataException("MDL vertex declaration stack size is inconsistent.");
@@ -236,7 +237,7 @@ public sealed class MdlFile
         var stringCount = r.U16();
         var stringUnknown = r.U16();
         var stringSize = r.U32();
-        if (stringCount > 16384 || stringSize > int.MaxValue)
+        if (stringCount > MaxStrings || stringSize > int.MaxValue)
             throw new InvalidDataException("MDL string table is too large.");
         var stringData = r.Bytes((int)stringSize);
         var stringList = ImmutableArray.CreateBuilder<string>(stringCount);
@@ -248,6 +249,7 @@ public sealed class MdlFile
         {
             if (stringPosition >= stringData.Length)
                 throw new InvalidDataException("MDL string table count exceeds its data.");
+            if (i >= MaxStrings) throw new InvalidDataException("MDL string table is too large.");
             var end = stringPosition;
             while (end < stringData.Length && stringData[end] != 0) end++;
             if (end == stringData.Length)
@@ -401,6 +403,8 @@ public sealed class MdlFile
                     neckMorphs.Add(new MdlNeckMorph(r.Vector3(), r.U32(), r.Vector3(), r.Bytes(4).ToImmutableArray()));
 
             var faceDataStart = r.Position;
+            // Checked before any room is made for them: a damaged count can claim millions.
+            if (modelHeader.FaceDataCount * 16L > dataOffset - faceDataStart) return null;
             var faceData = ImmutableArray.CreateBuilder<MdlFaceData>(checked((int)modelHeader.FaceDataCount));
             for (var i = 0; i < modelHeader.FaceDataCount; i++) faceData.Add(new MdlFaceData(r.Vector3(), r.U32()));
             var padding = r.U8();
@@ -483,6 +487,7 @@ public sealed class MdlFile
         var lod0 = Lods[0];
         if (Enumerable.Range(lod0.MeshIndex, lod0.MeshCount).All(remove.Contains))
             throw new InvalidDataException("At least one mesh of the model must remain.");
+        var faceData = FaceData.IsEmpty ? FaceData : FaceDataWithout(remove);
 
         int KeptBefore(int index) => index - remove.Count(r => r < index);
         (ushort Start, ushort Count) Remap(ushort start, ushort count)
@@ -560,7 +565,33 @@ public sealed class MdlFile
         Meshes = meshes.ToImmutable();
         VertexDeclarations = declarations.ToImmutable();
         Submeshes = submeshes.ToImmutable();
+        FaceData = faceData;
         RequiresRebuild = true;
+    }
+
+    /// <summary>
+    /// The face data without the entries of the removed meshes. There is one entry for every vertex of every
+    /// LOD, and the first ones belong to the vertices of LOD 0 in order. Which of the rest belongs to which
+    /// vertex is not known, so a lower LOD's mesh cannot be taken out of a model with face data.
+    /// </summary>
+    private ImmutableArray<MdlFaceData> FaceDataWithout(HashSet<int> remove)
+    {
+        var lods = Lods.Take(Header.LodCount).Select(l => Enumerable.Range(l.MeshIndex, l.MeshCount).ToList()).ToList();
+        if (lods.Sum(l => l.Sum(m => (long)Meshes[m].VertexCount)) != FaceData.Length)
+            throw new InvalidDataException("The model's face data does not match its vertices, so its mesh groups cannot be removed.");
+        if (lods.Skip(1).Any(l => l.Any(m => remove.Contains(m) && Meshes[m].VertexCount > 0)))
+            throw new InvalidDataException("The model has face data for its lower levels of detail, which cannot be matched to " +
+                                           "their meshes, so its mesh groups cannot be removed. Single parts can.");
+
+        var kept = ImmutableArray.CreateBuilder<MdlFaceData>(FaceData.Length);
+        var start = 0;
+        foreach (var mesh in lods[0])
+        {
+            if (!remove.Contains(mesh)) kept.AddRange(FaceData.AsSpan(start, Meshes[mesh].VertexCount));
+            start += Meshes[mesh].VertexCount;
+        }
+        kept.AddRange(FaceData.AsSpan(start, FaceData.Length - start));
+        return kept.ToImmutable();
     }
 
     /// <summary>
@@ -704,24 +735,33 @@ public sealed class MdlFile
                 if (index >= Meshes[m].SubmeshIndex && index < Meshes[m].SubmeshIndex + Meshes[m].SubmeshCount)
                     mesh = m;
             if (mesh < 0) throw new InvalidDataException($"MDL submesh {index} belongs to no mesh.");
-            var lod = -1;
-            for (var l = 0; l < Math.Min(Header.LodCount, Lods.Length) && lod < 0; l++)
-                if (mesh >= Lods[l].MeshIndex && mesh < Lods[l].MeshIndex + Lods[l].MeshCount)
-                    lod = l;
-            if (lod < 0) throw new InvalidDataException($"MDL mesh {mesh} belongs to no LOD.");
-
-            var submesh = Submeshes[index];
-            if (submesh.IndexCount == 0) continue;
-            // Submesh index offsets count from the start of their LOD's index buffer.
-            var end = ((long)submesh.IndexOffset + submesh.IndexCount) * 2;
-            if (end > Lods[lod].IndexBufferSize)
-                throw new InvalidDataException($"MDL submesh {index} exceeds its LOD's index buffer.");
-            var span = _bytes.AsSpan(checked((int)(Lods[lod].IndexDataOffset + submesh.IndexOffset * 2)),
-                checked((int)submesh.IndexCount * 2));
-            var first = BinaryPrimitives.ReadUInt16LittleEndian(span);
-            for (var i = 2; i < span.Length; i += 2) BinaryPrimitives.WriteUInt16LittleEndian(span[i..], first);
-            CollapseShapeValues(lod, mesh, submesh.IndexOffset, submesh.IndexCount, first);
+            Collapse(mesh, Submeshes[index].IndexOffset, Submeshes[index].IndexCount);
         }
+    }
+
+    /// <summary>Hides a whole mesh (by absolute mesh-table index) the way <see cref="RemoveSubmeshes"/> hides a submesh; it may have none.</summary>
+    public void HideMesh(int meshIndex)
+    {
+        if ((uint)meshIndex >= (uint)Meshes.Length)
+            throw new ArgumentOutOfRangeException(nameof(meshIndex), "A mesh index is outside the mesh table.");
+        Collapse(meshIndex, Meshes[meshIndex].StartIndex, Meshes[meshIndex].IndexCount);
+    }
+
+    /// <summary>Sets <paramref name="count"/> indices of a mesh to the first of them. They count from the start of its LOD's index buffer.</summary>
+    private void Collapse(int mesh, uint start, uint count)
+    {
+        var lod = -1;
+        for (var l = 0; l < Math.Min(Header.LodCount, Lods.Length) && lod < 0; l++)
+            if (mesh >= Lods[l].MeshIndex && mesh < Lods[l].MeshIndex + Lods[l].MeshCount)
+                lod = l;
+        if (lod < 0) throw new InvalidDataException($"MDL mesh {mesh} belongs to no LOD.");
+        if (count == 0) return;
+        if (((long)start + count) * 2 > Lods[lod].IndexBufferSize)
+            throw new InvalidDataException($"The indices of MDL mesh {mesh} exceed its LOD's index buffer.");
+        var span = _bytes.AsSpan(checked((int)(Lods[lod].IndexDataOffset + start * 2)), checked((int)count * 2));
+        var first = BinaryPrimitives.ReadUInt16LittleEndian(span);
+        for (var i = 2; i < span.Length; i += 2) BinaryPrimitives.WriteUInt16LittleEndian(span[i..], first);
+        CollapseShapeValues(lod, mesh, start, count, first);
     }
 
     /// <summary>
@@ -799,15 +839,16 @@ public sealed class MdlFile
         NeckMorphs = morphs.ToImmutableArray();
     }
 
-    internal void SetBounds(MdlBoundingBox modelBounds, IReadOnlyList<MdlBoundingBox> boneBounds)
+    /// <summary>
+    /// Sets the box around the model's vertices. As in the game's own models, the first of the two global
+    /// boxes reaches to the origin as well. The boxes of the bones are relative to their bone and stay.
+    /// </summary>
+    internal void SetBounds(MdlBoundingBox modelBounds)
     {
-        if (boneBounds.Count != Bones.Length) throw new InvalidDataException("MDL bone-bound count is invalid.");
-        BoundingBox = modelBounds;
+        BoundingBox = new MdlBoundingBox(Vector4.Min(modelBounds.Minimum, Vector4.UnitW), Vector4.Max(modelBounds.Maximum, Vector4.UnitW));
         ModelBoundingBox = modelBounds;
-        BoneBoundingBoxes = boneBounds.ToImmutableArray();
-        WriteBounds(BoundsOffset, modelBounds);
+        WriteBounds(BoundsOffset, BoundingBox);
         WriteBounds(BoundsOffset + 32, modelBounds);
-        for (var i = 0; i < boneBounds.Count; i++) WriteBounds(BoundsOffset + 128 + i * 32, boneBounds[i]);
         var radius = new Vector3(
             MathF.Max(MathF.Abs(modelBounds.Minimum.X), MathF.Abs(modelBounds.Maximum.X)),
             MathF.Max(MathF.Abs(modelBounds.Minimum.Y), MathF.Abs(modelBounds.Maximum.Y)),

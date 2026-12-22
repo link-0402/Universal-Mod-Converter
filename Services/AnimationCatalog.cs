@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using Dalamud.Plugin.Services;
 using Lumina.Excel.Sheets;
 
@@ -81,9 +82,6 @@ public enum AnimationSourceKind
     Expression,
     Other,
 }
-
-/// <summary>A container of the mod (Default or an option) that holds an animation.</summary>
-public sealed record AnimationProvider(ContainerAddress Address, string Label);
 
 /// <summary>
 /// An animation a mod replaces, for every race it provides: an idle slot (loop and start), all

@@ -21,7 +21,7 @@ internal static class CustomizationRuleTests
         ("Other race tail to Hrothgar tail", OtherToHrothgarTail),
         ("Hrothgar tail to Hrothgar tail keeps shared materials", HrothgarToHrothgarTail),
         ("A Hrothgar tail material already named for its tail keeps the shared root's name", TaggedHrothgarTail),
-        ("A second clan's face keeps the metadata written for the face it loads", ClanFaceMetadata),
+        ("A second clan's face keeps its own switches and the skeleton of the face it loads", ClanFaceMetadata),
         ("Face, tail and ear materials are named as the game reads them", GameMaterialIdentity),
         ("Face and ear materials have no variant folder", FaceAndEarFolders),
         ("Au Ra tails own a Xaela material root at ID + 100", AuRaXaelaRoots),
@@ -390,13 +390,16 @@ internal static class CustomizationRuleTests
 
     private static void ClanFaceMetadata()
     {
-        // A second clan's face (101-104) loads the first clan's model, so the conversion writes its
-        // metadata for that face (1-4): a new mod of only the converted face keeps it.
+        // A second clan's face (101-104) loads the first clan's model and the skeleton of that face
+        // (1-4), but Penumbra compares a switch's ID with the character's own face.
         var xaela = new CustomizationPathEndpoint(AssetKind.Face, 1401, 101);
         static System.Text.Json.Nodes.JsonObject Parse(string json) => System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
         Assert.True(CustomizationOutput.IsAbout(Parse(
+            """{"Type":"Shp","Manipulation":{"Slot":"Face","Id":101,"GenderRaceCondition":1401,"Shape":"shpx_a","Entry":true}}"""), xaela),
+            "its own shape switch");
+        Assert.True(!CustomizationOutput.IsAbout(Parse(
             """{"Type":"Shp","Manipulation":{"Slot":"Face","Id":1,"GenderRaceCondition":1401,"Shape":"shpx_a","Entry":true}}"""), xaela),
-            "the shape switch of the face it loads");
+            "the first clan's shape switch stays out");
         Assert.True(CustomizationOutput.IsAbout(Parse(
             """{"Type":"Est","Manipulation":{"Entry":3,"Gender":"Female","Race":"AuRa","SetId":1,"Slot":"Face"}}"""), xaela),
             "the extra skeleton of the face it loads");

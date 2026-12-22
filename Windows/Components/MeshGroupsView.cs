@@ -338,6 +338,7 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
             Widgets.MutedWrapped($"Your character shows your choices while it has the original {look}.");
 
         preview.Request(models, session.Task.MeshRemovals);
+        if (preview.Note is { } note) Widgets.MutedWrapped(note);
         if (preview.Problem is { } problem) Widgets.ColoredWrapped(Theme.Warning, problem);
     }
 

@@ -60,6 +60,27 @@ public static class ModFingerprint
         return ComputePlan(operations, salt);
     }
 
+    /// <summary>
+    /// What a plan made from <paramref name="mod"/>, as loaded from <paramref name="directory"/>, rests on: its
+    /// definition and the size and time of every file it names, or that the file is missing. The time Penumbra
+    /// notes in the definition whenever it saves the mod says nothing about its content and is left out.
+    /// </summary>
+    public static string SourceState(string directory, PenumbraMod mod)
+    {
+        var definition = mod.Clone();
+        definition.Meta.Remove("LastWrite");
+        var files = mod.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.NormalizeLocal(e.Local))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(local =>
+            {
+                var path = Path.Combine(directory, local);
+                return File.Exists(path) && new FileInfo(path) is var file
+                    ? $"{local}\0{file.Length}\0{file.LastWriteTimeUtc.Ticks}"
+                    : local;
+            });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', files.Prepend(DefinitionHash(definition))))));
+    }
+
     /// <summary>A hash of the mod definition a plan would write.</summary>
     public static string DefinitionHash(PenumbraMod mod)
     {

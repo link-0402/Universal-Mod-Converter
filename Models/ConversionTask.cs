@@ -142,6 +142,12 @@ public class ConversionTask
     public HashSet<string> CustomizationOutputKeys { get; } = new(System.StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Hair, face, tail and ear conversions: the files the mod named without having them before the
+    /// conversion (normalized, relative to the mod), which are not the conversion's to report.
+    /// </summary>
+    public HashSet<string> MissingLocalFiles { get; } = new(System.StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// All physical asset files discovered in the item's asset chain during planning
     /// (models, materials, textures – including files whose paths don't change).
     /// Populated by <see cref="ModConverterService.PlanConversion"/> and used when

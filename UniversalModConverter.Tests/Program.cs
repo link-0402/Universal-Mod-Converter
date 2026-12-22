@@ -59,6 +59,10 @@ var tests = new (string Name, Action Run)[]
     ("MDL neck-morph count without data (Penumbra export)", TestMdlNeckMorphCountWithoutData),
     ("MDL unresolved bone identity warning", TestMdlUnresolvedBone),
     ("MDL mesh without a bone table (index 255) is not deformed", TestMdlUnskinnedMesh),
+    ("MDL meshes left out of a race conversion are counted and stay inside the model's box", TestMdlSkippedMesh),
+    ("MDL race conversion keeps the bones' boxes and reaches the first global one to the origin", TestMdlConvertedBounds),
+    ("MDL face data that is no vertex's position is left alone", TestMdlUnknownFaceData),
+    ("MDL with impossible counts is refused before room is made for them", TestMdlImpossibleCounts),
     ("Backup retention protects a backup by its folder name", TestBackupProtectedByName),
     ("A folder move waits for files still open in it", TestFolderMoveWaitsForOpenFiles),
     ("Read-only files are copied writable and deleted with their folder", TestReadOnlyFiles),
@@ -77,6 +81,7 @@ var tests = new (string Name, Action Run)[]
 }
     .Concat(GearConversionTests.All)
     .Concat(CustomizationRuleTests.All)
+    .Concat(CustomizationPlannerTests.All)
     .Concat(AnimationTests.All)
     .Concat(SkeletonMatchingTests.All)
     .Concat(ModMergerTests.All)
@@ -665,6 +670,85 @@ static void TestMdlUnskinnedMesh()
     }
     catch (MdlConversionException ex) { Equal("empty_mdl", ex.Code); }
 }
+
+static void TestMdlSkippedMesh()
+{
+    // The second of two meshes hangs on no bones: it stays where it is while the first moves.
+    var bytes = TestAssets.CreateMultiMeshMdl(["mt_a.mtrl", "mt_b.mtrl"]);
+    BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(MdlModelHeader(bytes) + 56 + 3 * 60 + 36 + 14), 255);
+    var model = MdlFile.Read(bytes);
+    var report = MdlRaceConverter.Convert(model, OneStep(
+        new Dictionary<string, Matrix4x4> { ["j_root"] = Matrix4x4.CreateTranslation(2, 3, 4) }));
+    Equal(1, report.SkippedMeshes);
+    Equal(1, report.VertexCount);
+    var output = MdlFile.Read(model.Write());
+    Near(new Vector3(2, 2, 3), Box(output.ModelBoundingBox.Minimum));
+    Near(new Vector3(3, 5, 7), Box(output.ModelBoundingBox.Maximum));
+}
+
+static void TestMdlConvertedBounds()
+{
+    // The game's models store each bone's box relative to the bone, and their first global box includes the origin.
+    var bytes = CreateMdl();
+    var box = MdlFile.Read(bytes).BoundsOffset + 4 * 32;
+    float[] values = [-.1f, -.2f, -.3f, 1f, .1f, .2f, .3f, 1f];
+    for (var i = 0; i < values.Length; i++) BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(box + i * 4), values[i]);
+    var model = MdlFile.Read(bytes);
+    MdlRaceConverter.Convert(model, OneStep(
+        new Dictionary<string, Matrix4x4> { ["j_root"] = Matrix4x4.CreateTranslation(2, -5, 4) }));
+    var output = MdlFile.Read(model.Write());
+    Near(new Vector3(-.1f, -.2f, -.3f), Box(output.BoneBoundingBoxes.Single().Minimum));
+    Near(new Vector3(.1f, .2f, .3f), Box(output.BoneBoundingBoxes.Single().Maximum));
+    Near(new Vector3(0, -3, 0), Box(output.BoundingBox.Minimum));
+    Near(new Vector3(3, 0, 7), Box(output.BoundingBox.Maximum));
+    Near(new Vector3(3, -3, 7), Box(output.ModelBoundingBox.Minimum));
+}
+
+static void TestMdlUnknownFaceData()
+{
+    // In the game's faces the entries of the lower LODs mostly hold something other than their vertex's position.
+    var bytes = CreateMdl(faceData: true, shape: true);
+    var second = new byte[12];
+    BinaryPrimitives.WriteSingleLittleEndian(second, 2);
+    BinaryPrimitives.WriteSingleLittleEndian(second.AsSpan(4), 2);
+    BinaryPrimitives.WriteSingleLittleEndian(second.AsSpan(8), 3);
+    BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(bytes.AsSpan().IndexOf(second) + 8), 9);
+    var model = MdlFile.Read(bytes);
+    Near(new Vector3(2, 2, 9), model.FaceData[1].Position);
+    MdlRaceConverter.Convert(model, OneStep(
+        new Dictionary<string, Matrix4x4> { ["j_root"] = Matrix4x4.CreateTranslation(2, 3, 4) }));
+    var output = MdlFile.Read(model.Write());
+    Near(new Vector3(3, 5, 7), output.FaceData[0].Position);
+    Near(new Vector3(2, 2, 9), output.FaceData[1].Position);
+}
+
+static void TestMdlImpossibleCounts()
+{
+    var bytes = CreateMdl();
+    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(MdlModelHeader(bytes) + 48), 9_000_000);
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    Throws<InvalidDataException>(() => MdlFile.Read(bytes));
+    True(GC.GetAllocatedBytesForCurrentThread() - before < 10_000_000);
+
+    // No level of detail at all: there would be no mesh to describe.
+    bytes = CreateMdl();
+    bytes[64] = 0;
+    bytes[MdlModelHeader(bytes) + 22] = 0;
+    Throws<InvalidDataException>(() => MdlFile.Read(bytes));
+
+    // A table whose count leaves out more strings than any model has.
+    bytes = TestAssets.CreateMultiMeshMdl(["mt_a.mtrl"], attributes: Enumerable.Repeat("a", 20_000).ToArray());
+    BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(0x44 + (int)BitConverter.ToUInt32(bytes, 4)), 3);
+    Throws<InvalidDataException>(() => MdlFile.Read(bytes));
+}
+
+static int MdlModelHeader(byte[] bytes)
+{
+    var table = 0x44 + (int)BitConverter.ToUInt32(bytes, 4);
+    return table + 8 + (int)BitConverter.ToUInt32(bytes, table + 4);
+}
+
+static Vector3 Box(Vector4 corner) => new(corner.X, corner.Y, corner.Z);
 
 // A folder with a file still open cannot move; the move waits until it is let go, and gives up on
 // a destination that is taken.

@@ -1895,6 +1895,11 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                         $"{origin}: {string.Join(", ", unresolved)} {(unresolved.Count == 1 ? "is" : "are")} in neither the game's race " +
                         $"tree nor below a bone that is, so the parts weighted to {(unresolved.Count == 1 ? "it" : "them")} keep their " +
                         $"{RaceNames.Name(from)} shape.");
+                if (report.SkippedMeshes > 0)
+                    Warn("race_mesh_unskinned",
+                        $"{origin}: {report.SkippedMeshes} {(report.SkippedMeshes == 1 ? "mesh hangs" : "meshes hang")} on no bones and " +
+                        $"cannot be reshaped, so {(report.SkippedMeshes == 1 ? "it keeps its" : "they keep their")} {RaceNames.Name(from)} " +
+                        $"shape and place while the rest of the model fits {RaceNames.Name(to)}.");
                 return output;
             }
             catch (UnsupportedMdlVersionException ex)

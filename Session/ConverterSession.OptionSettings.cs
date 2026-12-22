@@ -68,7 +68,7 @@ public sealed partial class ConverterSession
     /// Reloads a mod and says whether Penumbra has it afterwards. A mod it cannot read it drops
     /// from its list, and still calls the reload a success; one it dropped before is added again.
     /// </summary>
-    private bool ReloadInPenumbra(string folder)
+    internal bool ReloadInPenumbra(string folder)
     {
         if (!IsListed(folder)) _plugin.PenumbraIpc.AddMod(folder);
         if (!_plugin.PenumbraIpc.ReloadMod(folder)) return false;

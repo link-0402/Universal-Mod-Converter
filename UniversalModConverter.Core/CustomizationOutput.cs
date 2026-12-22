@@ -193,11 +193,11 @@ public static class CustomizationOutput
     /// Whether a manipulation is about the converted customization itself: its extra skeleton
     /// (Est), or a shape or attribute switch (Shp, Atr) for its ID and race. Anything about other
     /// items, or every hair or face of a race, is not part of it. A second clan's face (101-104)
-    /// loads the first clan's model, and its metadata is written for that face.
+    /// loads the first clan's model and its extra skeleton, so that entry is written for the first
+    /// clan's face; a switch is for the character's own face ID, which Penumbra compares it with.
     /// </summary>
     public static bool IsAbout(JsonObject manipulation, CustomizationPathEndpoint target)
     {
-        target = CustomizationPaths.Owner(target);
         if (manipulation["Manipulation"] is not JsonObject fields) return false;
         var slot = target.Kind switch { AssetKind.Hair => "Hair", AssetKind.Face => "Face", _ => null };
         if (slot == null || !string.Equals(Json.GetString(fields["Slot"]), slot, StringComparison.OrdinalIgnoreCase)) return false;
@@ -205,7 +205,7 @@ public static class CustomizationOutput
         if (type.Equals("Est", StringComparison.OrdinalIgnoreCase))
         {
             var (race, gender) = GenderRaces.Names(target.GenderRace);
-            return Json.TryGetInt(fields["SetId"], out var setId) && setId == target.ModelId &&
+            return Json.TryGetInt(fields["SetId"], out var setId) && setId == CustomizationPaths.Owner(target).ModelId &&
                    string.Equals(Json.GetString(fields["Race"]), race, StringComparison.OrdinalIgnoreCase) &&
                    string.Equals(Json.GetString(fields["Gender"]), gender, StringComparison.OrdinalIgnoreCase);
         }

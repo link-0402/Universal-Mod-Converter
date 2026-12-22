@@ -42,7 +42,7 @@ public static class MdlMeshGroups
                 parts.Add(new MdlMeshPart(s - mesh.SubmeshIndex, (int)(submesh.IndexCount / 3), Names(submesh.AttributeMask)));
             }
             groups.Add(new MdlMeshGroup(g, material, (int)(mesh.IndexCount / 3), mesh.VertexCount,
-                mesh.SubmeshCount, Names(mask), ResourceReferences.IsSkinMaterial(material), parts.ToImmutable()));
+                parts.Count, Names(mask), ResourceReferences.IsSkinMaterial(material), parts.ToImmutable()));
         }
         return groups;
 
@@ -67,8 +67,12 @@ public static class MdlMeshGroups
         var submeshes = PartSubmeshes(model, removal.PartsOrEmpty.Where(p => !removal.Groups.Contains(p.Group)));
         foreach (var group in removal.Groups)
             foreach (var mesh in MatchingMeshes(model, group))
+            {
+                // A mesh without parts is drawn as a whole.
+                if (model.Meshes[mesh].SubmeshCount == 0) model.HideMesh(mesh);
                 for (var p = 0; p < model.Meshes[mesh].SubmeshCount; p++)
                     submeshes.Add(model.Meshes[mesh].SubmeshIndex + p);
+            }
         model.RemoveSubmeshes(submeshes);
         return model.Write();
     }
@@ -183,6 +187,39 @@ public sealed record GearOutputModel(string Local, ImmutableArray<string> GamePa
         => Conversion is { } conversion && conversion.Source.Slot != conversion.Target.Slot && IsSkin(group);
 
     private bool IsSkin(int group) => group >= 0 && group < Groups.Count && Groups[group].IsSkin;
+}
+
+/// <summary>Which of a conversion's models a character shows at each of the source item's game paths.</summary>
+/// <param name="ByPath">The model at each path.</param>
+/// <param name="Selected">Those of them that other options have another model for, and that the character loads.</param>
+/// <param name="Guessed">Those that other options have another model for, where the character loads none of them.</param>
+public sealed record PreviewModels(IReadOnlyDictionary<string, GearOutputModel> ByPath, IReadOnlyList<GearOutputModel> Selected,
+    IReadOnlyList<GearOutputModel> Guessed)
+{
+    /// <summary>
+    /// Options of a mod can each have a model of their own for one path, and only the selected one's is loaded.
+    /// <paramref name="loaded"/> has the file the character loads at each path, where that is known.
+    /// </summary>
+    public static PreviewModels Choose(IEnumerable<GearOutputModel> models, IReadOnlyDictionary<string, string> loaded)
+    {
+        var byPath = new Dictionary<string, GearOutputModel>(StringComparer.Ordinal);
+        var selected = new List<GearOutputModel>();
+        var guessed = new List<GearOutputModel>();
+        foreach (var path in models.Where(m => m.SourceFile != null && !m.SourceGamePaths.IsDefault)
+                     .SelectMany(m => m.SourceGamePaths.Select(p => (Path: p, Model: m))).GroupBy(p => p.Path, p => p.Model))
+        {
+            var candidates = path.ToList();
+            var match = candidates.Find(m => loaded.TryGetValue(path.Key, out var file) && SameFile(m.SourceFile!, file));
+            byPath[path.Key] = match ?? candidates[0];
+            if (candidates.Count == 1) continue;
+            var among = match == null ? guessed : selected;
+            if (!among.Contains(byPath[path.Key])) among.Add(byPath[path.Key]);
+        }
+        return new PreviewModels(byPath, selected, guessed);
+    }
+
+    private static bool SameFile(string one, string other)
+        => string.Equals(one.Replace('/', '\\'), other.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
 }
 
 public static partial class GearOutputModels

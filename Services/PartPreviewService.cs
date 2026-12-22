@@ -20,8 +20,11 @@ namespace UniversalModConverter.Services;
 /// converting never reorders meshes or parts, so the indices of both agree. The models are
 /// rebuilt in the background, one build at a time; everything else, Penumbra included, runs on
 /// the framework thread.
+///
+/// Where options of the mod each have a model for one path, only the selected option's is shown.
+/// Penumbra is asked which that is while the temporary mod does not cover the answer.
 /// </summary>
-public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog log) : IDisposable
+public sealed class PartPreviewService : IDisposable
 {
     private const string Tag = "Universal Mod Converter part preview";
 
@@ -45,6 +48,21 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
     private bool _active;
     private List<string> _files = [];
 
+    /// <summary>The temporary mod's files by game path, while it is active.</summary>
+    private Dictionary<string, string> _paths = [];
+
+    /// <summary>
+    /// The file the character loads at each game path asked about, without the temporary mod; empty where
+    /// Penumbra did not say. Let go when the preview ends.
+    /// </summary>
+    private Dictionary<string, string> _loaded = new(StringComparer.Ordinal);
+
+    /// <summary>Counts up when <see cref="_loaded"/> changes, which calls for a new build.</summary>
+    private int _loadedVersion;
+
+    /// <summary>Set when a mod's settings changed, which can select another option; from any thread.</summary>
+    private volatile bool _modsChanged;
+
     /// <summary>The choice being built in the background, or null.</summary>
     private string? _buildingKey;
 
@@ -59,7 +77,22 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
     /// </summary>
     private readonly Dictionary<string, (DateTime Written, byte[] Bytes)> _sources = new(StringComparer.OrdinalIgnoreCase);
 
-    private sealed record Build(string Key, List<string> Files, Dictionary<string, string> Paths, int Failed);
+    private sealed record Build(string Key, List<string> Files, Dictionary<string, string> Paths, int Failed, string? Note);
+
+    private readonly PenumbraIpcService penumbra;
+    private readonly IPluginLog log;
+
+    public PartPreviewService(PenumbraIpcService penumbra, IPluginLog log)
+    {
+        this.penumbra = penumbra;
+        this.log = log;
+        penumbra.ModsChanged += OnModsChanged;
+    }
+
+    private void OnModsChanged() => _modsChanged = true;
+
+    /// <summary>Which option's model the character shows, where the mod's options have several for one path; null otherwise.</summary>
+    public string? Note { get; private set; }
 
     /// <summary>
     /// Why what the character shows is not the choices on screen, or null: a model that could not
@@ -105,54 +138,105 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
             _requested = null;
             _requestedKey = null;
         }
+        if (_modsChanged) AskAgain();
+        var wanted = $"{_requestedKey}@{_loadedVersion}";
 
         if (Interlocked.Exchange(ref _built, null) is { } built)
         {
             _buildingKey = null;
             // Only the latest choice is shown; a build the user has moved on from is thrown away.
-            if (_requested != null && built.Key == _requestedKey) Show(built);
+            if (_requested != null && built.Key == wanted) Show(built);
             else Delete(built.Files);
         }
 
         if (_requested is not { } request)
         {
             if (_shownKey != null) Restore();
+            _loaded.Clear();
             return;
         }
-        if (_buildingKey != null || _requestedKey == _shownKey || now - _requestedSince < SettleDelay) return;
-        StartBuild(_requestedKey!, request.Models, request.Removals);
+        if (_buildingKey != null || wanted == _shownKey || now - _requestedSince < SettleDelay) return;
+        // The temporary mod only covers paths asked about before, so what is new here can be asked while it is on.
+        Ask(_loaded, request.Models.Where(m => !m.SourceGamePaths.IsDefault).SelectMany(m => m.SourceGamePaths));
+        StartBuild(wanted, PreviewModels.Choose(request.Models, _loaded), request.Removals);
     }
 
-    private void StartBuild(string key, IReadOnlyList<GearOutputModel> models, Dictionary<string, MeshRemoval> removals)
+    /// <summary>Adds what the character loads at the paths not in <paramref name="loaded"/> yet.</summary>
+    private void Ask(Dictionary<string, string> loaded, IEnumerable<string> gamePaths)
+    {
+        var paths = gamePaths.Where(p => !loaded.ContainsKey(p)).Distinct(StringComparer.Ordinal).ToArray();
+        if (paths.Length == 0) return;
+        var files = penumbra.GetCollectionForObject(0) is { } collection && collection.Id != Guid.Empty
+            ? penumbra.ResolvePaths(collection.Id, paths)
+            : null;
+        for (var i = 0; i < paths.Length; i++)
+            loaded[paths[i]] = files != null && i < files.Length ? files[i] : string.Empty;
+    }
+
+    /// <summary>
+    /// Asks Penumbra again after a change to any mod. The temporary mod hides the answer, so it is taken out
+    /// meanwhile and put back until a new build replaces it; the character is only redrawn for that build.
+    /// </summary>
+    private void AskAgain()
+    {
+        _modsChanged = false;
+        if (_loaded.Count == 0) return;
+        if (_active) penumbra.RemoveTemporaryModAll(Tag, Priority);
+        var loaded = new Dictionary<string, string>(StringComparer.Ordinal);
+        Ask(loaded, _loaded.Keys);
+        if (_active && !penumbra.AddTemporaryModAll(Tag, _paths, Priority))
+        {
+            _active = false;
+            penumbra.RedrawObject(0);
+        }
+        if (loaded.All(l => _loaded[l.Key] == l.Value)) return;
+        _loaded = loaded;
+        _loadedVersion++;
+    }
+
+    /// <summary>Says which option's model is shown where several share a path, or null.</summary>
+    private static string? NoteFor(PreviewModels shown)
+    {
+        static string Options(IEnumerable<GearOutputModel> models) => string.Join(", ", models.SelectMany(m => m.Options).Distinct());
+        if (shown.Guessed.Count > 0)
+            return "Several options have a model for the same place, and your character seems to use none of them in Penumbra. " +
+                   $"It shows your choices for: {Options(shown.Guessed)}.";
+        return shown.Selected.Count > 0
+            ? $"Your character shows your choices for the option selected in Penumbra: {Options(shown.Selected)}."
+            : null;
+    }
+
+    private void StartBuild(string key, PreviewModels shown, Dictionary<string, MeshRemoval> removals)
     {
         _buildingKey = key;
+        var note = NoteFor(shown);
         Task.Run(() =>
         {
             var files = new List<string>();
             var paths = new Dictionary<string, string>(StringComparer.Ordinal);
             var failed = 0;
-            foreach (var model in models)
+            foreach (var use in shown.ByPath.GroupBy(p => p.Value, p => p.Key))
             {
                 if (_disposed) break;
-                if (model.SourceFile == null || model.SourceGamePaths.IsDefaultOrEmpty ||
-                    !removals.TryGetValue(model.Local, out var removal)) continue;
+                var model = use.Key;
+                if (!removals.TryGetValue(model.Local, out var removal)) continue;
                 try
                 {
-                    var bytes = MdlMeshGroups.Hide(Source(model.SourceFile), removal);
+                    var bytes = MdlMeshGroups.Hide(Source(model.SourceFile!), removal);
                     Directory.CreateDirectory(_folder);
                     var file = Path.Combine(_folder, $"{Guid.NewGuid():N}.mdl");
                     File.WriteAllBytes(file, bytes);
                     files.Add(file);
-                    foreach (var path in model.SourceGamePaths) paths[path] = file;
+                    foreach (var path in use) paths[path] = file;
                 }
                 catch (Exception ex)
                 {
                     failed++;
-                    log.Warning(ex, "[UMC] Could not build the mesh preview for {0}", model.SourceFile);
+                    log.Warning(ex, "[UMC] Could not build the mesh preview for {0}", model.SourceFile!);
                 }
             }
             if (_disposed) Delete(files);
-            else Volatile.Write(ref _built, new Build(key, files, paths, failed));
+            else Volatile.Write(ref _built, new Build(key, files, paths, failed, note));
         });
     }
 
@@ -172,6 +256,8 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
         _shownKey = build.Key;
         var previous = _files;
         _files = build.Files;
+        _paths = build.Paths;
+        Note = build.Note;
 
         Problem = build.Failed > 0
             ? $"{build.Failed} model(s) could not be prepared for the preview, so your character shows them unchanged. /xllog says why."
@@ -206,6 +292,7 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
     {
         _shownKey = null;
         Problem = null;
+        Note = null;
         if (_active)
         {
             penumbra.RemoveTemporaryModAll(Tag, Priority);
@@ -214,6 +301,7 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
         }
         Delete(_files);
         _files = [];
+        _paths = [];
         lock (_sources) _sources.Clear();
     }
 
@@ -228,6 +316,7 @@ public sealed class PartPreviewService(PenumbraIpcService penumbra, IPluginLog l
     public void Dispose()
     {
         _disposed = true;
+        penumbra.ModsChanged -= OnModsChanged;
         if (_shownKey != null) Restore();
         try
         {

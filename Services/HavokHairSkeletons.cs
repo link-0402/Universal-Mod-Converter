@@ -12,19 +12,13 @@ namespace UniversalModConverter.Services;
 /// runtime. May be called from any thread (planning runs on a background task): the native work
 /// is marshalled onto the framework thread.
 /// </summary>
-internal sealed unsafe class HavokHairSkeletons(IFramework framework)
+internal sealed unsafe class HavokHairSkeletons(IFramework framework) : IHairSkeletonFiles
 {
     private const float Tolerance = 1e-5f;
 
-    /// <summary>The main skeleton of a skeleton file.</summary>
     public SkeletonDescription Describe(byte[] sklb) => Run(() => HavokAnimation.DescribeMain(sklb));
 
-    /// <summary>
-    /// <paramref name="source"/> with <paramref name="bones"/> as its reference pose, behind the
-    /// header of <paramref name="template"/>, a hair skeleton of the race the file is for (Instant
-    /// Edit builds its hair skeletons on such a header too). The bones must be the source's, in
-    /// its order. The result is read back and must hold them.
-    /// </summary>
+    /// <remarks>The result is read back and must hold the bones.</remarks>
     public byte[] Write(byte[] source, byte[] template, ImmutableArray<SkeletonBone> bones)
         => Run(() => WriteOnFrameworkThread(source, template, bones));
 

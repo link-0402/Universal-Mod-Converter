@@ -94,6 +94,7 @@ internal static class DiagnosticText
         ["accessory_skin_material"] = "Body materials on an accessory",
         ["accessory_skin_left_out"] = "Body parts left out",
         ["race_bones_unresolved"]  = "Some parts keep their shape",
+        ["race_mesh_unskinned"]    = "Some parts keep their shape",
         ["race_conversion"]        = "Cannot convert between these races",
         ["race_model_missing"]     = "No model for the source race",
         ["converted_option_refused"] = "No option of its own",

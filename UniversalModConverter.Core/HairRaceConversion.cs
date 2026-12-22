@@ -16,6 +16,21 @@ public readonly record struct BoneFrame(Vector3 Position, Quaternion Rotation)
     public Vector3 ToLocal(Vector3 model) => Vector3.Transform(model - Position, Quaternion.Conjugate(Rotation));
 }
 
+/// <summary>Reads and writes skeleton files, which takes the game's Havok runtime.</summary>
+public interface IHairSkeletonFiles
+{
+    /// <summary>The main skeleton of a skeleton file.</summary>
+    SkeletonDescription Describe(byte[] sklb);
+
+    /// <summary>
+    /// <paramref name="source"/> with <paramref name="bones"/> as its reference pose, behind the
+    /// header of <paramref name="template"/>, a hair skeleton of the race the file is for (Instant
+    /// Edit builds its hair skeletons on such a header too). The bones must be the source's, in
+    /// its order.
+    /// </summary>
+    byte[] Write(byte[] source, byte[] template, ImmutableArray<SkeletonBone> bones);
+}
+
 /// <summary>
 /// A hair skeleton made for one race, rebuilt for another. The game binds the hair's physics
 /// bones at the rest places its skeleton file gives them, measured from the file's own first bone,
@@ -100,8 +115,9 @@ public static class HairPhysicsRace
         var data = phyb.ToArray();
         var count = 0;
         moved = 0;
-        if (data.Length < 16) throw new InvalidDataException("The physics file is truncated.");
-        // A file without a version or data type holds no simulators.
+        // A file without a version or data type holds no simulators, and may end there: the game's own
+        // files for hair without physics are 12 bytes.
+        Need(0, 8);
         if (U32(0) == 0 || U32(4) == 0) return data;
         var simulators = U32(12);
         if ((long)simulators + 4 > data.Length) return data;
