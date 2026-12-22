@@ -47,6 +47,8 @@ var tests = new (string Name, Action Run)[]
     ("MDL v6 lossless round trip", TestMdlRoundTrip),
     ("MDL v6 changed-string rebuild", TestMdlRebuild),
     ("MTRL length-changing string rebuild", TestMtrlRebuild),
+    ("MTRL textures flagged for DirectX 11 go by their '--' path", TestMtrlDx11Textures),
+    ("Model material names are read with spaces and other letters", TestStructuredMaterialNames),
     ("MDL v6 racial deformation", TestMdlDeformation),
     ("MDL sequential multi-influence deformation", TestMdlSequentialDeformation),
     ("MDL v6 NByte4 blend weights", TestMdlNByteBlendWeights),
@@ -71,7 +73,21 @@ var tests = new (string Name, Action Run)[]
     ("TexTools-style equipment/accessory path retargeting", TestGearPaths),
     ("Hair material sharing and skin references", TestCharacterMaterialPaths),
     ("Plan fingerprint is deterministic", TestFingerprint),
-}.Concat(GearConversionTests.All).Concat(CustomizationRuleTests.All).Concat(AnimationTests.All).Concat(SkeletonMatchingTests.All).Concat(ModMergerTests.All).Concat(MeshPartTests.All).Concat(TextureFanOutTests.All).Concat(ChangedItemKeyTests.All).Concat(ConvertedOptionRunTests.All).Concat(FreeSetTests.All).Concat(GearLookTests.All).Concat(HairRaceConversionTests.All).Concat(DiagnosticNoteTests.All).ToArray();
+}
+    .Concat(GearConversionTests.All)
+    .Concat(CustomizationRuleTests.All)
+    .Concat(AnimationTests.All)
+    .Concat(SkeletonMatchingTests.All)
+    .Concat(ModMergerTests.All)
+    .Concat(MeshPartTests.All)
+    .Concat(TextureFanOutTests.All)
+    .Concat(ChangedItemKeyTests.All)
+    .Concat(ConvertedOptionRunTests.All)
+    .Concat(FreeSetTests.All)
+    .Concat(GearLookTests.All)
+    .Concat(HairRaceConversionTests.All)
+    .Concat(DiagnosticNoteTests.All)
+    .ToArray();
 
 var failures = 0;
 foreach (var test in tests)
@@ -125,6 +141,44 @@ static void TestMtrlRebuild()
     True(Encoding.UTF8.GetString(rewritten).Contains("uv1\0colorset\0character.shpk\0",
         StringComparison.Ordinal));
     True(rewritten.AsSpan(rewritten.Length - 3).SequenceEqual(new byte[] { 0xaa, 0xbb, 0xcc }));
+}
+
+// Older materials flag a texture instead of naming its DirectX 11 file: the game puts "--" before the name itself.
+static void TestMtrlDx11Textures()
+{
+    const string plain = "chara/equipment/e0100/texture/v01_c0201e0100_top_n.tex";
+    const string asked = "chara/equipment/e0100/texture/--v01_c0201e0100_top_n.tex";
+    var bytes = BuildMtrl(plain, "uv1", "colorset", "character.shpk", [0xaa, 0xbb]);
+    Equal(plain, MtrlFile.ReadTexturePaths(bytes).Single());
+    BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(18), 0x8007);
+    Equal(asked, MtrlFile.ReadTexturePaths(bytes).Single());
+
+    // Moved to another "--" path the flag stays, and the material holds the name without the dashes.
+    var moved = MtrlFile.RewritePaths(bytes, new Dictionary<string, string> { [asked] = asked.Replace("0100", "0300") });
+    Equal(asked.Replace("0100", "0300"), MtrlFile.ReadTexturePaths(moved).Single());
+    Equal((ushort)0x8007, BinaryPrimitives.ReadUInt16LittleEndian(moved.AsSpan(18)));
+    True(Encoding.UTF8.GetString(moved).Contains(plain.Replace("0100", "0300"), StringComparison.Ordinal));
+    // Moved to a path without them the flag has to go, or the game would ask for the dashes again.
+    var unflagged = MtrlFile.RewritePaths(bytes, new Dictionary<string, string> { [asked] = plain });
+    Equal(plain, MtrlFile.ReadTexturePaths(unflagged).Single());
+    Equal((ushort)7, BinaryPrimitives.ReadUInt16LittleEndian(unflagged.AsSpan(18)));
+    // The path without the dashes is not one this material asks for.
+    Equal(asked, MtrlFile.ReadTexturePaths(MtrlFile.RewritePaths(bytes, new Dictionary<string, string> { [plain] = "x.tex" })).Single());
+}
+
+static void TestStructuredMaterialNames()
+{
+    var original = TestAssets.CreateMultiMeshMdl(ThreeMaterials());
+    var materials = MdlFile.Read(original).Materials;
+    string[] names = ["/mt_c0801h0005_hair main.mtrl", "/mt_c0801h0005_haïr.mtrl"];
+    var bytes = ResourceReferences.RewriteMdlStrings(original,
+        new Dictionary<string, string> { [materials[0]] = names[0], [materials[1]] = names[1] });
+    True(names.All(StructuredPathRewriter.Read("model.mdl", bytes).Contains));
+    var renamed = StructuredPathRewriter.Rewrite("model.mdl", bytes,
+        names.ToDictionary(n => n, n => n.Replace("h0005", "h0007")));
+    True(names.All(n => StructuredPathRewriter.Read("model.mdl", renamed).Contains(n.Replace("h0005", "h0007"))));
+    // What cannot be parsed still gives the paths its bytes hold.
+    Equal("chara/a/b.tex", StructuredPathRewriter.Read("broken.mtrl", Encoding.ASCII.GetBytes("x\0chara/a/b.tex\0")).Single());
 }
 
 static void TestContainment()

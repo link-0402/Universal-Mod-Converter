@@ -490,7 +490,7 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
         // A material of the game's for the target: the textures the mod gives the source move with it, the others stay.
         byte[] Converted(byte[] bytes, IReadOnlyList<ModContainer> needing)
         {
-            var replacements = BinaryPathRewriter.ExtractPaths(bytes)
+            var replacements = StructuredPathRewriter.Read(".mtrl", bytes)
                 .Where(p => resources.Files.ContainsKey(Normalize(p)) || resources.FileSwaps.ContainsKey(Normalize(p)))
                 .ToDictionary(p => p, p => CustomizationPaths.RewriteOwnedReference(p, source, target), StringComparer.Ordinal);
             textures.AddRange(replacements.Where(r => r.Key != r.Value).Select(r => (needing, r.Key, r.Value)));
@@ -555,7 +555,7 @@ internal sealed partial class CustomizationPlanner(GameDataService? gameData, IP
         public IReadOnlyList<string> Of(string file)
         {
             if (!_paths.TryGetValue(file, out var paths))
-                _paths[file] = paths = BinaryPathRewriter.ExtractPaths(File.ReadAllBytes(file));
+                _paths[file] = paths = StructuredPathRewriter.Read(file, File.ReadAllBytes(file));
             return paths;
         }
     }

@@ -92,7 +92,7 @@ public static class CustomizationOutput
         {
             if (_references.TryGetValue(file, out var references)) return references;
             return _references[file] = StructuredExtensions.Contains(Path.GetExtension(file)) && bytes() is { } content
-                ? References(content, file).Select(GamePath.Normalize).Distinct(StringComparer.Ordinal).ToList()
+                ? StructuredPathRewriter.Read(file, content).Select(GamePath.Normalize).Distinct(StringComparer.Ordinal).ToList()
                 : [];
         }
     }
@@ -150,17 +150,6 @@ public static class CustomizationOutput
         }
     }
 
-    /// <summary>
-    /// The paths in a file. A model loads what its material list names, not every string it holds
-    /// (bone and attribute names among them).
-    /// </summary>
-    private static IReadOnlyList<string> References(byte[] bytes, string file)
-    {
-        if (string.Equals(Path.GetExtension(file), ".mdl", StringComparison.OrdinalIgnoreCase))
-            try { return ResourceReferences.ReadMdlMaterials(bytes); }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException) { }
-        return BinaryPathRewriter.ExtractPaths(bytes);
-    }
 
     /// <summary>
     /// The mod's redirects into the extra skeletons that EST entries about <paramref name="target"/>

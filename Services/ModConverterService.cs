@@ -1207,7 +1207,7 @@ public sealed class ModConverterService
         foreach (var binaryFile in Directory.EnumerateFiles(task.ModDirectory, "*", SearchOption.AllDirectories)
                      .Where(file => structuredExtensions.Contains(Path.GetExtension(file))))
         {
-            if (kept.Contains(binaryFile) || !BinaryPathRewriter.ExtractPaths(File.ReadAllBytes(binaryFile))
+            if (kept.Contains(binaryFile) || !StructuredPathRewriter.Read(binaryFile, File.ReadAllBytes(binaryFile))
                     .Any(Moved) || !flagged.Add(binaryFile)) continue;
             hits.Add(new LeftoverHit
             {

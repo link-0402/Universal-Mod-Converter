@@ -14,7 +14,16 @@ public static class MtrlFile
     private const int HeaderSize = 16;
     private const int Signature = 0x01030000;
 
-    /// <summary>Returns the texture paths (the first string group) of a material.</summary>
+    /// <summary>
+    /// A texture flagged with this is asked for with "--" before its file name (the DirectX 11
+    /// variant of older materials), which is the path a mod redirects.
+    /// </summary>
+    private const ushort Dx11Flag = 0x8000;
+
+    /// <summary>
+    /// Returns the texture paths (the first string group) of a material as the game asks for them:
+    /// with the "--" its flag stands for, where it has one.
+    /// </summary>
     public static IReadOnlyList<string> ReadTexturePaths(byte[] input)
     {
         if (input.Length < HeaderSize) throw new InvalidDataException("MTRL header is truncated.");
@@ -33,11 +42,15 @@ public static class MtrlFile
             var offset = BinaryPrimitives.ReadInt16LittleEndian(input.AsSpan(HeaderSize + index * 4));
             if (offset < 0 || offset >= stringBlockSize)
                 throw new InvalidDataException("MTRL string offset is outside the string block.");
-            result.Add(ReadString(input, stringBlockStart + offset, stringBlockEnd));
+            result.Add(Requested(ReadString(input, stringBlockStart + offset, stringBlockEnd), IsDx11(input, index)));
         }
         return result;
     }
 
+    /// <summary>
+    /// Replaces strings of a material. Textures go by the paths <see cref="ReadTexturePaths"/>
+    /// gives; one asked for by its flag keeps the flag where the new name starts with "--" too.
+    /// </summary>
     public static byte[] RewritePaths(byte[] input, IReadOnlyDictionary<string, string> replacements)
     {
         if (input.Length < HeaderSize) throw new InvalidDataException("MTRL header is truncated.");
@@ -71,10 +84,20 @@ public static class MtrlFile
         using (var writer = new BinaryWriter(stringStream, Encoding.UTF8, leaveOpen: true))
         {
             var offsets = new short[stringCount];
+            var unflagged = new List<int>();
             for (var index = 0; index < strings.Length; index++)
             {
                 offsets[index] = checked((short)stringStream.Position);
-                WriteString(writer, Replace(strings[index], replacements));
+                var dx11 = index < textureCount && IsDx11(input, index);
+                if (!dx11 || !replacements.TryGetValue(Requested(strings[index], dx11), out var replacement))
+                {
+                    WriteString(writer, dx11 ? strings[index] : Replace(strings[index], replacements));
+                    continue;
+                }
+                var name = replacement.LastIndexOf('/') + 1;
+                if (replacement.AsSpan(name).StartsWith("--")) replacement = replacement.Remove(name, 2);
+                else unflagged.Add(index);
+                WriteString(writer, replacement);
             }
             var newShaderNameOffset = checked((ushort)stringStream.Position);
             WriteString(writer, Replace(shaderName, replacements));
@@ -97,9 +120,17 @@ public static class MtrlFile
             BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(10), newShaderNameOffset);
             for (var index = 0; index < offsets.Length; index++)
                 BinaryPrimitives.WriteInt16LittleEndian(output.AsSpan(HeaderSize + index * 4), offsets[index]);
+            foreach (var index in unflagged)
+                BinaryPrimitives.WriteUInt16LittleEndian(output.AsSpan(HeaderSize + index * 4 + 2),
+                    (ushort)(BinaryPrimitives.ReadUInt16LittleEndian(input.AsSpan(HeaderSize + index * 4 + 2)) & ~Dx11Flag));
             return output;
         }
     }
+
+    private static bool IsDx11(byte[] input, int texture)
+        => (BinaryPrimitives.ReadUInt16LittleEndian(input.AsSpan(HeaderSize + texture * 4 + 2)) & Dx11Flag) != 0;
+
+    private static string Requested(string path, bool dx11) => dx11 ? path.Insert(path.LastIndexOf('/') + 1, "--") : path;
 
     private static string ReadString(byte[] input, int start, int end)
     {

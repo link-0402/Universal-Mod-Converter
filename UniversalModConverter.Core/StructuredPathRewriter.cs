@@ -3,6 +3,26 @@ namespace UniversalModConverter.Core;
 /// <summary>Dispatches path edits through a parser for formats whose string tables can move.</summary>
 public static class StructuredPathRewriter
 {
+    /// <summary>
+    /// The paths in a file, as <see cref="Rewrite"/> takes them. A model gives what its material
+    /// list names (not every string it holds, bone and attribute names among them) and a material
+    /// its textures; both may hold characters a path found by its bytes ends at. A file that
+    /// cannot be parsed gives the paths its bytes hold.
+    /// </summary>
+    public static IReadOnlyList<string> Read(string filePath, byte[] input)
+    {
+        var extension = Path.GetExtension(filePath);
+        try
+        {
+            if (extension.Equals(".mdl", StringComparison.OrdinalIgnoreCase))
+                return ResourceReferences.ReadMdlMaterials(input);
+            if (extension.Equals(".mtrl", StringComparison.OrdinalIgnoreCase))
+                return MtrlFile.ReadTexturePaths(input).Distinct(StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException) { }
+        return BinaryPathRewriter.ExtractPaths(input);
+    }
+
     public static byte[] Rewrite(string filePath, byte[] input,
         IReadOnlyDictionary<string, string> replacements)
     {
