@@ -136,6 +136,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 task.PlannedBinaryPatches.Add(planned);
             }
         }
+        FreeNames(task);
 
         var uses = new ModFileUses(mod, root);
         var materialDependencies = PlanMaterialDependencies(task, source, target, resources, keys, mod, uses, out var fallbacks, out var swapCopies);
@@ -158,11 +159,27 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             var paths = moved.MovedFiles.Select(f => f.GamePath).ToHashSet(StringComparer.Ordinal);
             models = [.. models.Select(m => m.GamePaths.Any(paths.Contains) ? m with { Options = [moved.Label!] } : m)];
         }
-        WarnAboutUnloadedMaterials(task, root, targetDescriptor, target, models);
+        WarnAboutUnloadedMaterials(task, root, targetDescriptor, source, target, resources, models);
         task.OutputModels.AddRange(models);
     }
 
     /// <summary>Whether reading or rewriting a file failed because of what is in it.</summary>
+    /// <summary>
+    /// A file whose new name another file has, one that does not move itself, gets a free name. Which
+    /// game paths they load at is what can clash, and is checked on its own (target_conflict).
+    /// </summary>
+    private static void FreeNames(ConversionTask task)
+    {
+        var moving = task.PlannedRenames.Select(r => Path.GetFullPath(r.OldPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var taken = task.PlannedRenames.Select(r => Path.GetFullPath(r.NewPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var rename in task.PlannedRenames.Where(r => File.Exists(r.NewPath) && !moving.Contains(Path.GetFullPath(r.NewPath))))
+        {
+            var name = Path.ChangeExtension(rename.NewPath, null);
+            for (var number = 2; File.Exists(rename.NewPath) || !taken.Add(Path.GetFullPath(rename.NewPath)); number++)
+                rename.NewPath = $"{name}_{number}{Path.GetExtension(rename.OldPath)}";
+        }
+    }
+
     private static bool IsMalformed(Exception ex)
         => ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or OverflowException;
 
@@ -1440,7 +1457,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// must have a file there. A model that loads no material is not drawn at all.
     /// </summary>
     private void WarnAboutUnloadedMaterials(ConversionTask task, string root, CustomizationKindDescriptor descriptor,
-        CustomizationPathEndpoint target, IReadOnlyList<GearOutputModel> models)
+        CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources, IReadOnlyList<GearOutputModel> models)
     {
         // Verified against the game's resolver for hair only; without the game's files a vanilla
         // material cannot be told from a missing one.
@@ -1463,8 +1480,11 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             var file = Path.GetFullPath(Path.Combine(root, model.Local));
             var replacements = MaterialReplacements(task, sourceFile, file);
             // The options with this very model: another may have its own at the same path, and materials to go with it.
-            var needing = uses.Loading(file, key => model.GamePaths.Contains(GamePath.Normalize(key)));
-            if (needing.Count == 0) needing = model.GamePaths.SelectMany(uses.Supplying).Distinct().ToList();
+            // Some mods list files at paths the game never asks for ("Races/Miqote/chara/…"); those load nowhere.
+            var asked = model.GamePaths.Where(p => p.StartsWith("chara/", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (asked.Count == 0) continue;
+            var needing = uses.Loading(file, key => asked.Contains(GamePath.Normalize(key)));
+            if (needing.Count == 0) needing = asked.SelectMany(uses.Supplying).Distinct().ToList();
             foreach (var material in materials)
             {
                 var name = replacements.GetValueOrDefault(material, material);
@@ -1475,6 +1495,17 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 var names = $"{Path.GetFileName(model.Local)} names material '{name}', which {RaceNames.Describe(target.GenderRace)} " +
                             $"{descriptor.DisplayName.ToLowerInvariant()} #{target.ModelId} loads from {paths[0]}. ";
                 var options = paths.SelectMany(uses.Supplying).Select(c => $"'{c.Label}'").Distinct().ToList();
+                if (options.Count == 0 && !CustomizationPaths.MaterialPaths(source, material).Select(Normalize)
+                        .Any(p => files.FileExists(p) || resources.Files.ContainsKey(p) || resources.FileSwaps.ContainsKey(p)))
+                {
+                    // Not the conversion's doing, and said already when it stops the plan.
+                    if (task.Diagnostics.All(d => d.Code != "missing_material_dependency"))
+                        task.Diagnostics.Add(new PlanDiagnostic("material_not_loaded",
+                            $"{Path.GetFileName(sourceFile)} names material '{material}', which neither the mod nor the game has, so the part " +
+                            "with it does not show up in game, converted or not. If another modpack supplies it (a base mod this one " +
+                            "builds on, for example), combine the two with Merge modpacks first.", false));
+                    continue;
+                }
                 task.Diagnostics.Add(new PlanDiagnostic("material_not_loaded", options.Count > 0
                     ? $"{names}The game has no file there, and in the converted mod only {string.Join(", ", options)} " +
                       $"{(options.Count == 1 ? "has" : "have")} one: without it, the converted {descriptor.DisplayName.ToLowerInvariant()} " +

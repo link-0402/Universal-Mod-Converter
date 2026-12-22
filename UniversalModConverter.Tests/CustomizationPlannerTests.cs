@@ -28,6 +28,9 @@ internal static class CustomizationPlannerTests
         ("Planner: two loaded materials taking one name are a conflict", SharedRootNamesClash),
         ("Planner: a model is only checked for materials where it loads", MaterialsOfEachOption),
         ("Planner: a mod folder named after the source is not renamed", FolderNamedAfterSource),
+        ("Planner: a file name that is taken is no conflict", FileNameTaken),
+        ("Planner: only paths the game asks for are checked for materials", MadeUpPaths),
+        ("Planner: a material the original misses too is not blamed on converting", OriginalMissesMaterial),
         ("Planner: a swapped material is the game's, not the mod's own", SwapLoadsGameFile),
         ("Planner: two materials swapped for each other are no cycle", SwapsCrossed),
         ("Planner: a swapped material reaches every folder and clan of the target", SwapVariants),
@@ -299,6 +302,56 @@ internal static class CustomizationPlannerTests
             string.Join(", ", task.PlannedRenames.Select(r => r.NewPath)));
         var result = Apply(mod, game, task);
         Assert.Equal(Model(Tail(801, 3)), Json.GetString(result.Default.Files![Model(Tail(801, 3))])!.Replace('\\', '/'));
+    }
+
+    private static void FileNameTaken()
+    {
+        // The target's file name is in use for something else, and by a file nothing loads.
+        const string other = "chara/human/c0801/obj/tail/t0009/texture/c0801t0009_a_n.tex";
+        foreach (var mode in EveryMode)
+        foreach (var loaded in new[] { false, true })
+        {
+            using var mod = new TempMod();
+            var files = new List<(string, string)> { (Model(Tail(801, 2)), "tail.mdl"), (TailMtrl(2), "a.mtrl"), (TailTex(2), "c0801t0002_n.tex") };
+            if (loaded) files.Add((other, "c0801t0003_n.tex"));
+            mod.Meta(Files([.. files]));
+            mod.File("tail.mdl", TestAssets.CreateMdl(material: "/mt_c0801t0002_a.mtrl"));
+            mod.File("a.mtrl", TestAssets.BuildMtrl(TailTex(2)));
+            mod.File("c0801t0002_n.tex", [1]);
+            mod.File("c0801t0003_n.tex", [2]);
+            var game = new FakeGame();
+
+            var result = Apply(mod, game, Plan(mod, game, Tail(801, 2), Tail(801, 3), mode));
+            Assert.Equal(new byte[] { 1 }, mod.Read(result.Default, TailTex(3)));
+            if (loaded && mode != NewMod) Assert.Equal(new byte[] { 2 }, mod.Read(result.Default, other));
+        }
+    }
+
+    private static void MadeUpPaths()
+    {
+        // Default lists the option's hair again under a path the game never asks for, without its material.
+        var mtrl = $"{HairFolder(801, 5)}/material/v0001/mt_c0801h0005_hir_b.mtrl";
+        foreach (var mode in EveryMode)
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files(("Races/Miqote/" + Model(Hair(801, 5)), "b.mdl")),
+                Group("Races", ("Miqote", Files((Model(Hair(801, 5)), "b.mdl"), (mtrl, "b.mtrl")))));
+            mod.File("b.mdl", TestAssets.CreateMdl(material: "/mt_c0801h0005_hir_b.mtrl"));
+            mod.File("b.mtrl", TestAssets.BuildMtrl(Common));
+            var task = Plan(mod, new FakeGame(), Hair(801, 5), Hair(801, 7), mode);
+            Assert.True(!task.Diagnostics.Any(d => d.Code == "material_not_loaded"), $"{mode}: the option has its material");
+        }
+    }
+
+    private static void OriginalMissesMaterial()
+    {
+        // A name without the hair's own number is not looked for by the planner, only by the game.
+        using var mod = new TempMod();
+        mod.Meta(Files((Model(Hair(801, 5)), "hair.mdl")));
+        mod.File("hair.mdl", TestAssets.CreateMdl(material: "/Hair base.mtrl"));
+        var task = Plan(mod, new FakeGame(), Hair(801, 5), Hair(801, 7));
+        var warning = task.Diagnostics.Single(d => d.Code == "material_not_loaded");
+        Assert.True(warning.Message.Contains("converted or not"), warning.Message);
     }
 
     // ── Metadata ────────────────────────────────────────────────────────────
