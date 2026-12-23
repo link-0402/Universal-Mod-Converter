@@ -27,6 +27,7 @@ public sealed record ResultBanner(
     string? Path = null,
     Guid? RecordId = null,
     string? RetryActivationFolder = null,
+    string? RetryActivationName = null,
     int Problems = 0);
 
 /// <summary>
@@ -1497,15 +1498,15 @@ public sealed partial class ConverterSession
             Log.Add(LogLevel.Warning, $"'{name}' was created but Penumbra did not load it{(added ? " (reload failed)" : string.Empty)}.");
             Result = new ResultBanner(BannerKind.Warning, "Created, but not loaded by Penumbra",
                 $"'{name}' was written but Penumbra did not pick it up. Retry, or use 'Rediscover Mods' in Penumbra." + ProblemSuffix(problems),
-                outputDir, recordId, folder, problems);
+                outputDir, recordId, folder, name, problems);
         }
     }
 
     public void RetryActivation()
     {
-        if (Result is not { RetryActivationFolder: { } folder, Path: { } path } banner || !PenumbraAvailable) return;
-        var record = banner.RecordId is { } id ? History.Find(id) : null;
-        ActivateNewMod(folder, Path.GetFileName(path), path, record?.Id ?? Guid.Empty, banner.Problems);
+        if (Result is not { RetryActivationFolder: { } folder, RetryActivationName: { } name, Path: { } path, RecordId: { } record } banner ||
+            !PenumbraAvailable) return;
+        ActivateNewMod(folder, name, path, record, banner.Problems);
     }
 
     /// <summary>A mod's folder name, as Penumbra names the mod.</summary>
