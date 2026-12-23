@@ -53,6 +53,23 @@ public static class MdlMeshGroups
                 .ToImmutableArray();
     }
 
+    /// <summary>The mesh groups of the model <paramref name="read"/> returns, or none and why they cannot be edited.</summary>
+    public static (IReadOnlyList<MdlMeshGroup> Groups, string? Error) TryDescribe(Func<byte[]> read)
+    {
+        try
+        {
+            return (Describe(read()), null);
+        }
+        catch (UnsupportedMdlVersionException ex) when (ex.Version == MdlFile.Version5)
+        {
+            return ([], "MDL version 5 models cannot be edited. Re-export the model with a current tool.");
+        }
+        catch (Exception ex)
+        {
+            return ([], $"The model cannot be read: {ex.Message}");
+        }
+    }
+
     /// <summary>
     /// The model with the removed mesh groups and parts hidden in place rather than taken out,
     /// so nothing is renumbered: used to show the user their choices on a character wearing the
@@ -60,11 +77,7 @@ public static class MdlMeshGroups
     /// </summary>
     public static byte[] Hide(byte[] data, MeshRemoval removal)
     {
-        var model = MdlFile.Read(data);
-        if (model.Lods[0].MeshCount != removal.ExpectedGroupCount)
-            throw new InvalidDataException(
-                $"The model has {model.Lods[0].MeshCount} mesh group(s), but {removal.ExpectedGroupCount} were previewed.");
-        var submeshes = PartSubmeshes(model, removal.PartsOrEmpty.Where(p => !removal.Groups.Contains(p.Group)));
+        var (model, submeshes) = Open(data, removal);
         foreach (var group in removal.Groups)
             foreach (var mesh in MatchingMeshes(model, group))
             {
@@ -75,6 +88,16 @@ public static class MdlMeshGroups
             }
         model.RemoveSubmeshes(submeshes);
         return model.Write();
+    }
+
+    /// <summary>The model, if it still has the mesh groups that were previewed, and the submeshes of the single parts to drop from it.</summary>
+    private static (MdlFile Model, HashSet<int> Parts) Open(byte[] data, MeshRemoval removal)
+    {
+        var model = MdlFile.Read(data);
+        if (model.Lods[0].MeshCount != removal.ExpectedGroupCount)
+            throw new InvalidDataException(
+                $"The model has {model.Lods[0].MeshCount} mesh group(s), but {removal.ExpectedGroupCount} were previewed.");
+        return (model, PartSubmeshes(model, removal.PartsOrEmpty.Where(p => !removal.Groups.Contains(p.Group))));
     }
 
     /// <summary>The LOD 0 mesh of <paramref name="group"/> and the mesh at its place in lower LODs with the same material.</summary>
@@ -118,30 +141,11 @@ public static class MdlMeshGroups
     /// </summary>
     public static byte[] Remove(byte[] data, MeshRemoval removal)
     {
-        var model = MdlFile.Read(data);
-        var lod0 = model.Lods[0];
-        if (lod0.MeshCount != removal.ExpectedGroupCount)
-            throw new InvalidDataException(
-                $"The model has {lod0.MeshCount} mesh group(s), but {removal.ExpectedGroupCount} were previewed.");
-
+        var (model, parts) = Open(data, removal);
         // Single parts first: they are hidden in place, before any mesh is renumbered.
-        model.RemoveSubmeshes(PartSubmeshes(model, removal.PartsOrEmpty.Where(p => !removal.Groups.Contains(p.Group))));
+        model.RemoveSubmeshes(parts);
 
-        var absolute = new HashSet<int>();
-        foreach (var group in removal.Groups)
-        {
-            if ((uint)group >= lod0.MeshCount)
-                throw new InvalidDataException($"Mesh group {group} does not exist in the model.");
-            var material = model.Meshes[lod0.MeshIndex + group].MaterialIndex;
-            absolute.Add(lod0.MeshIndex + group);
-            for (var l = 1; l < model.Header.LodCount; l++)
-            {
-                var lod = model.Lods[l];
-                if (group < lod.MeshCount && model.Meshes[lod.MeshIndex + group].MaterialIndex == material)
-                    absolute.Add(lod.MeshIndex + group);
-            }
-        }
-
+        var absolute = removal.Groups.SelectMany(group => MatchingMeshes(model, group)).ToHashSet();
         model.RemoveMeshes(absolute);
         // A removed part's material would still be loaded, and for a skin part moved to an
         // accessory it cannot be found at all, which keeps the whole model from showing.
@@ -269,25 +273,11 @@ public static partial class GearOutputModels
         foreach (var (normalized, (keys, options, local)) in targets.OrderBy(t => t.Key, StringComparer.Ordinal))
         {
             var race = RaceRegex().Match(keys[0]) is { Success: true } m ? ushort.Parse(m.Groups["race"].Value) : (ushort?)null;
-            IReadOnlyList<MdlMeshGroup> groups = [];
-            string? error = null;
-            try
-            {
-                var bytes = operations.TryGetValue(normalized, out var operation)
-                    ? operation.Content ?? File.ReadAllBytes(PathSafety.ResolveRelative(modDirectory, operation.Source!))
-                    : File.ReadAllBytes(PathSafety.ResolveRelative(modDirectory, local));
-                groups = MdlMeshGroups.Describe(bytes);
-                if (otherUses.Contains(normalized))
-                    error = "This file is also used for other items in the mod, so it cannot be edited here.";
-            }
-            catch (UnsupportedMdlVersionException ex) when (ex.Version == MdlFile.Version5)
-            {
-                error = "MDL version 5 models cannot be edited. Re-export the model with a current tool.";
-            }
-            catch (Exception ex)
-            {
-                error = $"The model cannot be read: {ex.Message}";
-            }
+            var (groups, error) = MdlMeshGroups.TryDescribe(() => operations.TryGetValue(normalized, out var operation)
+                ? operation.Content ?? File.ReadAllBytes(PathSafety.ResolveRelative(modDirectory, operation.Source!))
+                : File.ReadAllBytes(PathSafety.ResolveRelative(modDirectory, local)));
+            if (error == null && otherUses.Contains(normalized))
+                error = "This file is also used for other items in the mod, so it cannot be edited here.";
             var sourcePaths = keys
                 .SelectMany(k => plan.GamePathMap.Where(p => string.Equals(p.Value, k, StringComparison.Ordinal)).Select(p => p.Key))
                 .Distinct(StringComparer.Ordinal)

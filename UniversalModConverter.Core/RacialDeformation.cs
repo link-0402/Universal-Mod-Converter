@@ -349,68 +349,50 @@ public sealed record RacialDeformationPlan(
     }
 }
 
-public sealed record VertexInfluence(string Bone, float Weight);
+/// <summary>What a deformation moves of a vertex.</summary>
+public readonly record struct DeformableVertex(Vector3 Position, Vector3 Normal, Vector3 Tangent, Vector3 Flow);
 
-public sealed record DeformableVertex(
-    Vector3 Position,
-    Vector3 Normal,
-    Vector3 Tangent,
-    Vector3 Binormal,
-    Vector3 Flow,
-    ImmutableArray<VertexInfluence> Influences);
+/// <summary>How one deformation step moves what hangs on a bone: normals by a matrix of their own, the rest by the bone's.</summary>
+public sealed record BoneDeformation(Matrix4x4 Matrix, Matrix4x4 NormalMatrix);
 
 public static class RacialDeformation
 {
-    public static DeformableVertex Transform(DeformableVertex vertex,
-        IReadOnlyDictionary<string, Matrix4x4> transforms,
-        IReadOnlyDictionary<string, string>? skeletonParents = null)
+    /// <summary>
+    /// How a step with these <paramref name="transforms"/> moves <paramref name="bone"/>: by the bone's own, a hair or
+    /// face physics bone without one by the head's, and any other bone not at all.
+    /// </summary>
+    public static BoneDeformation ForBone(string bone, IReadOnlyDictionary<string, Matrix4x4> transforms)
     {
-        if (vertex.Influences.IsDefaultOrEmpty) return vertex;
+        var matrix = Resolve(bone, transforms);
+        if (!Matrix4x4.Invert(matrix, out var inverse))
+            throw new InvalidDataException($"Deformation matrix for '{bone}' is singular.");
+        return new BoneDeformation(matrix, Matrix4x4.Transpose(inverse));
+    }
+
+    /// <summary>One skinning pass over a vertex that hangs on <paramref name="bones"/> with these <paramref name="weights"/>.</summary>
+    public static DeformableVertex Transform(DeformableVertex vertex, ReadOnlySpan<BoneDeformation> bones, ReadOnlySpan<float> weights)
+    {
         var position = Vector3.Zero;
         var normal = Vector3.Zero;
         var tangent = Vector3.Zero;
-        var binormal = Vector3.Zero;
         var flow = Vector3.Zero;
-        var total = 0f;
-
-        foreach (var influence in vertex.Influences.Where(i => i.Weight > 0))
+        for (var i = 0; i < bones.Length; i++)
         {
-            var matrix = Resolve(influence.Bone, transforms, skeletonParents);
-            if (!Matrix4x4.Invert(matrix, out var inverse))
-                throw new InvalidDataException($"Deformation matrix for '{influence.Bone}' is singular.");
-            var normalMatrix = Matrix4x4.Transpose(inverse);
-            position += Vector3.Transform(vertex.Position, matrix) * influence.Weight;
-            normal += Vector3.TransformNormal(vertex.Normal, normalMatrix) * influence.Weight;
-            tangent += Vector3.TransformNormal(vertex.Tangent, matrix) * influence.Weight;
-            binormal += Vector3.TransformNormal(vertex.Binormal, matrix) * influence.Weight;
-            flow += Vector3.TransformNormal(vertex.Flow, matrix) * influence.Weight;
-            total += influence.Weight;
+            var matrix = bones[i].Matrix;
+            position += Vector3.Transform(vertex.Position, matrix) * weights[i];
+            normal += Vector3.TransformNormal(vertex.Normal, bones[i].NormalMatrix) * weights[i];
+            tangent += Vector3.TransformNormal(vertex.Tangent, matrix) * weights[i];
+            flow += Vector3.TransformNormal(vertex.Flow, matrix) * weights[i];
         }
 
-        if (total <= 0) return vertex;
-        return vertex with
-        {
-            // TexTools applies the byte weights exactly as stored (weight / 255)
-            // and does not renormalize the position after blending.
-            Position = position,
-            Normal = NormalizeOrZero(normal),
-            Tangent = NormalizeOrZero(tangent),
-            Binormal = NormalizeOrZero(binormal),
-            Flow = NormalizeOrZero(flow),
-        };
+        // TexTools applies the byte weights exactly as stored (weight / 255)
+        // and does not renormalize the position after blending.
+        return new DeformableVertex(position, NormalizeOrZero(normal), NormalizeOrZero(tangent), NormalizeOrZero(flow));
     }
 
-    private static Matrix4x4 Resolve(string bone, IReadOnlyDictionary<string, Matrix4x4> transforms,
-        IReadOnlyDictionary<string, string>? parents)
+    private static Matrix4x4 Resolve(string bone, IReadOnlyDictionary<string, Matrix4x4> transforms)
     {
-        var current = bone;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        while (seen.Add(current))
-        {
-            if (transforms.TryGetValue(current, out var matrix)) return matrix;
-            if (parents == null || !parents.TryGetValue(current, out current!)) break;
-        }
-
+        if (transforms.TryGetValue(bone, out var matrix)) return matrix;
         if ((bone.StartsWith("j_ex_h", StringComparison.Ordinal) ||
              bone.StartsWith("j_ex_f", StringComparison.Ordinal)) &&
             transforms.TryGetValue("j_kao", out var face))

@@ -6,12 +6,10 @@ using System.Text;
 namespace UniversalModConverter.Core;
 
 /// <summary>A bone's local transform: translation, rotation and scale, applied scale first.</summary>
-public sealed record BoneTransform(Vector3 Position, Quaternion Rotation, Vector3 Scale)
+/// <remarks>A struct, because a long clip keeps one for every bone and frame until it is rebuilt.</remarks>
+public readonly record struct BoneTransform(Vector3 Position, Quaternion Rotation, Vector3 Scale)
 {
     public static BoneTransform Identity { get; } = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
-
-    public Matrix4x4 ToMatrix()
-        => Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Rotation) * Matrix4x4.CreateTranslation(Position);
 
     public bool IsFinite
         => float.IsFinite(Position.LengthSquared()) && float.IsFinite(Scale.LengthSquared()) &&
@@ -108,6 +106,8 @@ public sealed class SkeletonRetarget
     private readonly bool _convertsRace;
     private readonly RaceFeet? _feet;
     private readonly bool[] _tracked;
+    // The source bone of each target bone, or -1: BoneMap the other way round.
+    private readonly int[] _sourceForTarget;
     private readonly int[] _sourceAncestors;
     private readonly int[] _targetAncestors;
     private readonly BoneTransform[] _sourceRest;
@@ -144,9 +144,12 @@ public sealed class SkeletonRetarget
         // 5-8 cm and tilted them up to 15 degrees, the game's own conversion 1-2 cm (measured in game 2026-11-25).
         _feet = _convertsRace ? RaceFeet.For(source, target, _tracked) : null;
 
-        var targetNames = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < target.Bones.Length; i++) targetNames[target.Bones[i].Name] = i;
+        var targetNames = PoseMath.Index(target);
         BoneMap = source.Bones.Select(b => targetNames.GetValueOrDefault(b.Name, -1)).ToArray();
+        _sourceForTarget = new int[target.Bones.Length];
+        Array.Fill(_sourceForTarget, -1);
+        for (var i = 0; i < BoneMap.Length; i++)
+            if (BoneMap[i] >= 0) _sourceForTarget[BoneMap[i]] = i;
         FloatMap = floatSlots.Select(slot => Unique(target.FloatNames, SourceName(source.FloatNames, slot), "float channel")).ToArray();
         PartitionMap = partitions.Select(p => Unique(target.Partitions.Select(t => t.Name).ToImmutableArray(),
             SourceName(source.Partitions.Select(s => s.Name).ToImmutableArray(), p), "partition")).ToArray();
@@ -230,15 +233,11 @@ public sealed class SkeletonRetarget
                 DroppedBones.Add(_source.Bones[i].Name);
 
         var result = _targetReferences.ToArray();
-        var sourceForTarget = Enumerable.Repeat(-1, _target.Bones.Length).ToArray();
-        for (var i = 0; i < BoneMap.Length; i++)
-            if (BoneMap[i] >= 0) sourceForTarget[BoneMap[i]] = i;
-
         // Target order guarantees that a reparented bone's target parent is final before its
         // global transform is made local.
-        for (var dest = 0; dest < sourceForTarget.Length; dest++)
+        for (var dest = 0; dest < _sourceForTarget.Length; dest++)
         {
-            var i = sourceForTarget[dest];
+            var i = _sourceForTarget[dest];
             if (i < 0) continue;
             var sample = Collapse(_source, values, i, _sourceAncestors[i]);
             if (sample.Near(_sourceRest[i], 1e-6f) && !(_convertsRace && _tracked[i])) continue;

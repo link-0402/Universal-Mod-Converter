@@ -61,10 +61,7 @@ public sealed class RaceFeet
         {
             if (!from.TryGetValue(ankle, out var sourceAnkle) || !to.TryGetValue(ankle, out var targetAnkle))
                 continue;
-            PinChain chain, sourceChain;
-            try { (chain, sourceChain) = (PinChains.Chain(target, to, ankle), PinChains.Chain(source, from, ankle)); }
-            catch (InvalidDataException) { continue; }
-            if (chain.Shape != PinChainShape.Limb || sourceChain.Shape != PinChainShape.Limb)
+            if (PinChains.Leg(target, to, ankle) is not { } chain || PinChains.Leg(source, from, ankle) is not { } sourceChain)
                 continue;
             if (!tracked[sourceChain.Root] && !tracked[sourceChain.Mid] && !tracked[sourceAnkle])
                 continue;

@@ -269,6 +269,12 @@ static void TestSourceFingerprint()
     }
 }
 
+/// <summary>One skinning pass over a vertex that hangs on the named bones.</summary>
+static DeformableVertex Skin(DeformableVertex vertex, IReadOnlyDictionary<string, Matrix4x4> transforms,
+    params (string Bone, float Weight)[] influences)
+    => RacialDeformation.Transform(vertex, [.. influences.Select(i => RacialDeformation.ForBone(i.Bone, transforms))],
+        [.. influences.Select(i => i.Weight)]);
+
 static void TestDeformation()
 {
     var transforms = new Dictionary<string, Matrix4x4>
@@ -276,10 +282,8 @@ static void TestDeformation()
         ["a"] = Matrix4x4.CreateTranslation(2, 0, 0),
         ["b"] = Matrix4x4.CreateTranslation(0, 2, 0),
     };
-    var vertex = new DeformableVertex(new Vector3(1, 1, 1), Vector3.UnitZ, Vector3.UnitX,
-        Vector3.UnitY, Vector3.UnitX,
-        [new VertexInfluence("a", .5f), new VertexInfluence("b", .5f)]);
-    var result = RacialDeformation.Transform(vertex, transforms);
+    var vertex = new DeformableVertex(new Vector3(1, 1, 1), Vector3.UnitZ, Vector3.UnitX, Vector3.UnitX);
+    var result = Skin(vertex, transforms, ("a", .5f), ("b", .5f));
     Near(new Vector3(2, 2, 1), result.Position);
     Near(Vector3.UnitZ, result.Normal);
 }
@@ -291,12 +295,10 @@ static void TestBoneFallback()
         ["parent"] = Matrix4x4.CreateTranslation(3, 0, 0),
         ["j_kao"] = Matrix4x4.CreateTranslation(0, 4, 0),
     };
-    var parents = new Dictionary<string, string> { ["child"] = "parent" };
-    var vertex = new DeformableVertex(Vector3.Zero, Vector3.UnitZ, Vector3.UnitX,
-        Vector3.UnitY, Vector3.UnitX, [new VertexInfluence("child", 1)]);
-    Near(new Vector3(3, 0, 0), RacialDeformation.Transform(vertex, transforms, parents).Position);
-    vertex = vertex with { Influences = [new VertexInfluence("j_ex_h_test", 1)] };
-    Near(new Vector3(0, 4, 0), RacialDeformation.Transform(vertex, transforms).Position);
+    var vertex = new DeformableVertex(Vector3.Zero, Vector3.UnitZ, Vector3.UnitX, Vector3.UnitX);
+    Near(new Vector3(3, 0, 0), Skin(vertex, transforms, ("parent", 1)).Position);
+    Near(new Vector3(0, 4, 0), Skin(vertex, transforms, ("j_ex_h_test", 1)).Position);
+    Near(Vector3.Zero, Skin(vertex, transforms, ("child", 1)).Position);
 }
 
 static void TestMalformedPbd()
@@ -361,9 +363,8 @@ static void TestPbdRoute()
 
 static void TestSequentialSkinning()
 {
-    var vertex = new DeformableVertex(Vector3.UnitX, Vector3.UnitZ, Vector3.UnitX,
-        Vector3.UnitY, Vector3.UnitX,
-        [new VertexInfluence("a", .5f), new VertexInfluence("b", .5f)]);
+    var vertex = new DeformableVertex(Vector3.UnitX, Vector3.UnitZ, Vector3.UnitX, Vector3.UnitX);
+    (string, float)[] influences = [("a", .5f), ("b", .5f)];
     var first = new Dictionary<string, Matrix4x4>
     {
         ["a"] = Matrix4x4.CreateTranslation(2, 0, 0),
@@ -374,13 +375,13 @@ static void TestSequentialSkinning()
         ["a"] = Matrix4x4.Identity,
         ["b"] = Matrix4x4.CreateRotationZ(MathF.PI / 2),
     };
-    var sequential = RacialDeformation.Transform(RacialDeformation.Transform(vertex, first), second);
+    var sequential = Skin(Skin(vertex, first, influences), second, influences);
     var composed = new Dictionary<string, Matrix4x4>
     {
         ["a"] = first["a"] * second["a"],
         ["b"] = first["b"] * second["b"],
     };
-    var onePass = RacialDeformation.Transform(vertex, composed);
+    var onePass = Skin(vertex, composed, influences);
     Near(new Vector3(1, 1, 0), sequential.Position);
     True(Vector3.Distance(sequential.Position, onePass.Position) > .1f);
 }
@@ -526,11 +527,9 @@ static void TestMdlSequentialDeformation()
     var parsed = MdlFile.Read(output);
     var actual = new Vector3(BitConverter.ToSingle(output, parsed.DataOffset),
         BitConverter.ToSingle(output, parsed.DataOffset + 4), BitConverter.ToSingle(output, parsed.DataOffset + 8));
-    var expected = new DeformableVertex(new Vector3(1, 2, 3), Vector3.UnitZ, Vector3.UnitX,
-        Vector3.UnitY, Vector3.UnitX,
-        [new VertexInfluence("a", 128f / 255f), new VertexInfluence("b", 127f / 255f)]);
-    expected = RacialDeformation.Transform(expected, first);
-    expected = RacialDeformation.Transform(expected, second);
+    (string, float)[] influences = [("a", 128f / 255f), ("b", 127f / 255f)];
+    var expected = new DeformableVertex(new Vector3(1, 2, 3), Vector3.UnitZ, Vector3.UnitX, Vector3.UnitX);
+    expected = Skin(Skin(expected, first, influences), second, influences);
     Near(expected.Position, actual);
 }
 

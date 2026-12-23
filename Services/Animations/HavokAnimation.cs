@@ -201,7 +201,7 @@ internal sealed unsafe class HavokAnimation
                 if (_resource == null) throw new InvalidDataException("Havok could not load the resource.");
                 Root = (hkRootLevelContainer*)_resource->GetContentsPointer("hkRootLevelContainer", registry->GetTypeInfoRegistry());
                 if (Root == null) throw new InvalidDataException("The Havok resource has no root container.");
-                // The skeleton reader finds the container by type; VFXEditor finds it by name.
+                // By type first; VFXEditor finds it by name.
                 Container = (hkaAnimationContainer*)Root->findObjectByType("hkaAnimationContainer", null);
                 if (Container == null) Container = (hkaAnimationContainer*)Root->findObjectByName("hkaAnimationContainer", null);
                 if (Container == null) throw new InvalidDataException("The Havok resource has no animation container.");

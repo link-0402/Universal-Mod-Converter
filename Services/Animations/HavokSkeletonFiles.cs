@@ -1,20 +1,22 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using UniversalModConverter.Core;
-using UniversalModConverter.Services.Animations;
 using Dalamud.Plugin.Services;
 
-namespace UniversalModConverter.Services;
+namespace UniversalModConverter.Services.Animations;
 
 /// <summary>
 /// Reads skeleton files and writes a hair skeleton for another race with the game's Havok
 /// runtime. May be called from any thread (planning runs on a background task): the native work
-/// is marshalled onto the framework thread.
+/// is marshalled onto the framework thread, and only managed data comes back.
 /// </summary>
-internal sealed unsafe class HavokHairSkeletons(IFramework framework) : IHairSkeletonFiles
+internal sealed unsafe class HavokSkeletonFiles(IFramework framework) : ISkeletonHierarchyReader, IHairSkeletonFiles
 {
     private const float Tolerance = 1e-5f;
+
+    public BoneHierarchy Read(ReadOnlyMemory<byte> sklbBytes) => Run(() => ReadHierarchy(sklbBytes));
 
     public SkeletonDescription Describe(byte[] sklb) => Run(() => HavokAnimation.DescribeMain(sklb));
 
@@ -24,6 +26,37 @@ internal sealed unsafe class HavokHairSkeletons(IFramework framework) : IHairSke
 
     private T Run<T>(Func<T> action)
         => framework.IsInFrameworkUpdateThread ? action() : framework.RunOnFrameworkThread(action).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// The parents of the main skeleton's bones. <see cref="HavokAnimation.DescribeMain"/> also refuses bones stored
+    /// before their parent and damaged reference poses, which the hierarchy does not depend on.
+    /// </summary>
+    private static BoneHierarchy ReadHierarchy(ReadOnlyMemory<byte> sklbBytes)
+    {
+        using var document = new HavokAnimation.Document(SklbEnvelope.ExtractHavok(sklbBytes.Span));
+        if (document.Container->Skeletons.Length == 0) throw new InvalidDataException("SKLB contains no animation skeleton.");
+        var skeleton = document.Container->Skeletons[0].ptr;
+        if (skeleton == null || skeleton->Bones.Length <= 0 || skeleton->Bones.Length > 16_384 ||
+            skeleton->Bones.Data == null || skeleton->ParentIndices.Data == null ||
+            skeleton->ParentIndices.Length != skeleton->Bones.Length)
+            throw new InvalidDataException("SKLB skeleton bone arrays are invalid.");
+
+        var names = new string[skeleton->Bones.Length];
+        for (var index = 0; index < names.Length; index++)
+            names[index] = skeleton->Bones[index].Name.String
+                ?? throw new InvalidDataException($"SKLB bone {index} has no name.");
+
+        var parents = new Dictionary<string, string?>(names.Length, StringComparer.Ordinal);
+        for (var index = 0; index < names.Length; index++)
+        {
+            var parentIndex = skeleton->ParentIndices[index];
+            if (parentIndex < -1 || parentIndex >= names.Length)
+                throw new InvalidDataException($"SKLB bone '{names[index]}' has invalid parent {parentIndex}.");
+            if (!parents.TryAdd(names[index], parentIndex < 0 ? null : names[parentIndex]))
+                throw new InvalidDataException($"SKLB contains duplicate bone '{names[index]}'.");
+        }
+        return new BoneHierarchy(parents);
+    }
 
     private static byte[] WriteOnFrameworkThread(byte[] source, byte[] template, ImmutableArray<SkeletonBone> bones)
     {

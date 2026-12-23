@@ -1,61 +1,41 @@
-using System.Collections.Immutable;
 using System.Numerics;
 
 namespace UniversalModConverter.Core;
 
 // The two-bone limb solve of XIV Instant Edit (Motion/PinChains.cs, PinSolver.cs, LimbSwing.cs at
-// f0de8cf7), cut down to what planting a foot needs (RaceFeet): a hand's or a foot's limb chain, its
-// rest, the reach and the held turn. Chains that are not limbs, CCD over bones above the limb and the
-// tongue's slide are left out: a foot's default chain starts at its upper leg bone, so none of them run.
-
-/// <summary>How a chain bends the bones above its end: as a two-bone limb, as a chain, or not at all.</summary>
-public enum PinChainShape : byte
-{
-    None,
-    Limb,
-    Chain,
-}
+// f0de8cf7), cut down to what planting a foot needs (RaceFeet): a foot's leg, its rest, the reach and the
+// held turn. Arms, chains that are not limbs, CCD over bones above the limb and the tongue's slide are left
+// out: a foot's default chain starts at its upper leg bone, so none of them run.
 
 /// <summary>
-/// The bones a solve turns to hold <paramref name="End"/>, top first. For a limb, <paramref name="Root"/>
-/// and <paramref name="Mid"/> are its upper and lower bones, the last two of <paramref name="Bones"/>.
-/// Bones between the lower limb bone and the end (the leg's calf link) keep their own motion.
+/// The leg a solve bends to hold the ankle <paramref name="End"/>: its thigh <paramref name="Root"/> and its shin
+/// <paramref name="Mid"/>. Bones between the shin and the ankle (the calf link) keep their own motion.
 /// </summary>
-public sealed record PinChain(int End, PinChainShape Shape, ImmutableArray<int> Bones, int Root, int Mid);
+public sealed record PinChain(int End, int Root, int Mid);
 
-/// <summary>Which limb a chain bends: an arm (a hand's) or a leg (a foot's).</summary>
-public enum LimbKind : byte { Arm, Leg }
-
-/// <summary>What a limb solve needs besides its chain. Frame is the bone the limb is measured against (-1: none, no turn).</summary>
-public readonly record struct LimbRest(Vector3 Normal, LimbKind Kind, bool Right, int Frame, Quaternion FrameRest)
+/// <summary>What a leg solve needs besides its chain. Frame is the bone the leg is measured against.</summary>
+public readonly record struct LimbRest(Vector3 Normal, bool Right, int Frame, Quaternion FrameRest)
 {
-    public static readonly LimbRest None = new(Vector3.Zero, LimbKind.Arm, false, -1, Quaternion.Identity);
-
-    /// <summary>How the frame bone is turned from rest; identity without a frame.</summary>
-    public Quaternion FrameTurn(BoneTransform[] model) =>
-        Frame < 0 ? Quaternion.Identity : Quaternion.Normalize(model[Frame].Rotation * Quaternion.Inverse(FrameRest));
+    /// <summary>How the frame bone is turned from rest.</summary>
+    public Quaternion FrameTurn(BoneTransform[] model) => Quaternion.Normalize(model[Frame].Rotation * Quaternion.Inverse(FrameRest));
 }
 
-/// <summary>Where a limb's elbow or knee naturally points, measured against the limb's frame bone. Pure.</summary>
+/// <summary>Where a leg's knee naturally points, measured against the leg's frame bone. Pure.</summary>
 public static class LimbSwing
 {
-    public const float ArmOutDegrees = 50, FadeShare = .5f, OwnShare = .02f, ArmCutDegrees = 220;
+    public const float FadeShare = .5f, OwnShare = .02f;
     public const float BackwardCos = -.5f, BackwardEndCos = -.8660254f;   // cos 120, cos 150
 
-    /// <summary>The natural direction of the mid joint off the line along <paramref name="n"/> (model space, unit), square to <paramref name="n"/>.</summary>
-    public static Vector3 Natural(Vector3 n, Quaternion frameTurn, LimbKind kind, bool right)
+    /// <summary>The natural direction of the knee off the line along <paramref name="n"/> (model space, unit), square to <paramref name="n"/>.</summary>
+    public static Vector3 Natural(Vector3 n, Quaternion frameTurn, bool right)
     {
         frameTurn = Quaternion.Normalize(frameTurn);
-        // The character's axes as the frame bone carries them: x to the character's left, y up, z forward. A right limb is mirrored onto the left.
+        // The character's axes as the frame bone carries them: x to the character's left, y up, z forward. A right leg is mirrored onto the left.
         var local = Vector3.Normalize(Vector3.Transform(n, Quaternion.Inverse(frameTurn)));
         if (right)
             local.X = -local.X;
-        var (home, reference, outward) = kind == LimbKind.Arm
-            ? (Vector3.Normalize(new Vector3(1, 0, 1)), -Vector3.UnitY, ArmOutDegrees)
-            : (-Vector3.UnitY, Vector3.UnitZ, 0f);
-        // Carried from the home direction by the shortest turn: one bad direction, opposite home.
-        var carried = Vector3.Transform(reference, PinSolver.Between(home, local));
-        var direction = Vector3.Transform(carried, Quaternion.CreateFromAxisAngle(local, outward * MathF.PI / 180));
+        // A leg hanging down bends its knee forward. Carried from there by the shortest turn: one bad direction, straight up.
+        var direction = Vector3.Transform(Vector3.UnitZ, PinSolver.Between(-Vector3.UnitY, local));
         direction -= Vector3.Dot(direction, local) * local;
         if (direction.Length() < 1e-6f)
             direction = Vector3.Cross(local, Vector3.UnitX);
@@ -65,58 +45,21 @@ public static class LimbSwing
     }
 }
 
-/// <summary>Which bones a solve bends to hold a hand or a foot, from the skeleton. Nothing at or above the body (n_hara) ever turns. Pure.</summary>
+/// <summary>Which bones a solve bends to hold a foot, from the skeleton. Nothing at or above the body (n_hara) ever turns. Pure.</summary>
 public static class PinChains
 {
     public const string FootL = "j_asi_d_l", FootR = "j_asi_d_r", Body = "n_hara", Hips = "j_kosi";
 
-    /// <summary>The upper and lower bones of the limb a hand or a foot ends, by the end's name; null for other bones.</summary>
-    private static (string Upper, string Lower)? LimbOf(string bone) => bone switch
+    /// <summary>The leg above <paramref name="ankle"/> (<see cref="FootL"/> or <see cref="FootR"/>); null unless its shin and, further up, its thigh are.</summary>
+    public static PinChain? Leg(SkeletonDescription skeleton, Dictionary<string, int> index, string ankle)
     {
-        "j_te_l" => ("j_ude_a_l", "j_ude_b_l"),
-        "j_te_r" => ("j_ude_a_r", "j_ude_b_r"),
-        FootL => ("j_asi_a_l", "j_asi_b_l"),
-        FootR => ("j_asi_a_r", "j_asi_b_r"),
-        _ => null,
-    };
-
-    /// <summary>The chain that bends to hold <paramref name="bone"/>, up to its default top. Throws <see cref="InvalidDataException"/> for a bone the skeleton lacks.</summary>
-    public static PinChain Chain(SkeletonDescription skeleton, Dictionary<string, int> index, string bone)
-    {
-        var end = Find(index, bone);
-        var ancestors = Ancestors(skeleton, end);
-        var top = DefaultTop(skeleton, index, end);
-        if (top < 0)
-            return new PinChain(end, PinChainShape.None, [], -1, -1);
-        // The path from the top down to the bone's parent, top first.
-        var path = ancestors.TakeWhile(b => b != top).Append(top).Reverse().ToList();
-        if (Limb(skeleton, index, end) is var (root, mid) && path.Contains(root))
-        {
-            // The calf link between the knee and the ankle keeps its own motion.
-            path = path.TakeWhile(b => b != mid).Append(mid).ToList();
-            return new PinChain(end, PinChainShape.Limb, [.. path], root, mid);
-        }
-        return new PinChain(end, PinChainShape.Chain, [.. path], -1, -1);
-    }
-
-    /// <summary>The default top: a limb's upper bone, else two bones up but never the body or above; -1 when nothing can bend.</summary>
-    private static int DefaultTop(SkeletonDescription skeleton, Dictionary<string, int> index, int end)
-    {
-        if (Limb(skeleton, index, end) is var (root, _))
-            return root;
-        var ancestors = Ancestors(skeleton, end);
-        return ancestors.Count == 0 ? -1 : ancestors[Math.Min(1, ancestors.Count - 1)];
-    }
-
-    /// <summary>A hand's or a foot's upper and lower limb bones, when both are above it, the lower one nearer.</summary>
-    private static (int Root, int Mid)? Limb(SkeletonDescription skeleton, Dictionary<string, int> index, int end)
-    {
-        if (LimbOf(skeleton.Bones[end].Name) is not var (upper, lower) ||
-            !index.TryGetValue(upper, out var root) || !index.TryGetValue(lower, out var mid))
+        var side = ankle[^2..];
+        if (!index.TryGetValue("j_asi_a" + side, out var root) || !index.TryGetValue("j_asi_b" + side, out var mid))
             return null;
+        var end = index[ankle];
         var ancestors = Ancestors(skeleton, end);
         var at = ancestors.IndexOf(mid);
-        return at >= 0 && ancestors.IndexOf(root) > at ? (root, mid) : null;
+        return at >= 0 && ancestors.IndexOf(root) > at ? new PinChain(end, root, mid) : null;
     }
 
     /// <summary><paramref name="bone"/>'s ancestors, nearest first, stopping before the body or the root.</summary>
@@ -127,15 +70,12 @@ public static class PinChains
             ancestors.Add(b);
         return ancestors;
     }
-
-    private static int Find(Dictionary<string, int> index, string bone) =>
-        index.TryGetValue(bone, out var b) ? b : throw new InvalidDataException($"The skeleton has no bone {bone}.");
 }
 
 /// <summary>
-/// Bends a limb so its end reaches an aim, and holds the end's turn. Works on a pose's local transforms
+/// Bends a leg so its ankle reaches an aim, and holds the ankle's turn. Works on a pose's local transforms
 /// and their model space side by side (<see cref="PoseMath.ModelSpace"/>): it rewrites chain bones' local
-/// rotations and refreshes model space below them. The knee or elbow points where the limb naturally bends
+/// rotations and refreshes model space below them. The knee points where the leg naturally bends
 /// it for the line to the aim (<see cref="LimbSwing.Natural"/>), near the pose's own spot as the motion has
 /// it, bends only forward, as far as <see cref="MaxBend"/>. Bone lengths never change. Pure.
 /// </summary>
@@ -145,7 +85,7 @@ public static class PinSolver
     public const float SoftZone = 0.02f;
     /// <summary>Under this bend, in degrees, a limb's own hinge is noise: away from its own spot the solve goes by the rest pose's.</summary>
     public const float SettleDegrees = 5;
-    /// <summary>The most a knee or an elbow bends, in degrees from straight.</summary>
+    /// <summary>The most a knee bends, in degrees from straight.</summary>
     public const float MaxBend = 150;
     private const float Tiny = 1e-6f;
     private const float Rad = MathF.PI / 180;
@@ -162,13 +102,11 @@ public static class PinSolver
 
     /// <summary>
     /// What a limb solve needs besides <paramref name="chain"/>: the rest pose's bend normal (in the upper bone's own space; zero when
-    /// the rest limb is straight), arm or leg and which side, and the bone the limb is measured against (the chest for an arm, the hips
-    /// for a leg, else the bone above the limb) with its rest turn. <see cref="LimbRest.None"/> for a chain that is not a limb.
+    /// the rest limb is straight), which side, and the bone the leg is measured against (the hips, else the bone above the leg) with its
+    /// rest turn.
     /// </summary>
     public static LimbRest Rest(SkeletonDescription skeleton, Dictionary<string, int> index, PinChain chain)
     {
-        if (chain.Shape != PinChainShape.Limb)
-            return LimbRest.None;
         var rest = PoseMath.ModelSpace(skeleton, skeleton.Bones.Select(bone => bone.Reference).ToArray());
         var a = rest[chain.Root].Position;
         var cross = Vector3.Cross(rest[chain.Mid].Position - a, rest[chain.End].Position - a);
@@ -176,24 +114,19 @@ public static class PinSolver
         var normal = !(cross.Length() > 1e-4f * scale) || scale < Tiny
             ? Vector3.Zero
             : Vector3.Normalize(Vector3.Transform(cross, Quaternion.Inverse(Quaternion.Normalize(rest[chain.Root].Rotation))));
-        var name = skeleton.Bones[chain.End].Name;
-        var kind = name.StartsWith("j_te_", StringComparison.Ordinal) ? LimbKind.Arm : LimbKind.Leg;
-        var frame = index.TryGetValue(kind == LimbKind.Arm ? "j_sebo_c" : PinChains.Hips, out var found)
-            ? found
-            : skeleton.Bones[chain.Root].Parent;
-        return new LimbRest(normal, kind, name.EndsWith("_r", StringComparison.Ordinal), frame,
-            frame < 0 ? Quaternion.Identity : Quaternion.Normalize(rest[frame].Rotation));
+        var frame = index.TryGetValue(PinChains.Hips, out var found) ? found : skeleton.Bones[chain.Root].Parent;
+        return new LimbRest(normal, skeleton.Bones[chain.End].Name == PinChains.FootR, frame, Quaternion.Normalize(rest[frame].Rotation));
     }
 
     /// <summary>
-    /// Bends the limb <paramref name="chain"/> so its end comes to <paramref name="aim"/> (model space): the knee or elbow where the
-    /// limb naturally bends it for the line to the aim, measured against <paramref name="rest"/>'s frame bone. Near the pose's own spot
+    /// Bends the leg <paramref name="chain"/> so its ankle comes to <paramref name="aim"/> (model space): the knee where the
+    /// leg naturally bends it for the line to the aim, measured against <paramref name="rest"/>'s frame bone. Near the pose's own spot
     /// the motion's own swing off that stays, fading out as the aim moves half the limb's length away. The limb eases short of an aim
-    /// beyond its reach or so near that it would bend past <see cref="MaxBend"/>. Only limbs; any other chain is left as it is.
+    /// beyond its reach or so near that it would bend past <see cref="MaxBend"/>.
     /// </summary>
     public static void Reach(SkeletonDescription skeleton, BoneTransform[] local, BoneTransform[] model, PinChain chain, Vector3 aim, LimbRest rest)
     {
-        if (chain.Shape != PinChainShape.Limb || !float.IsFinite(aim.X) || !float.IsFinite(aim.Y) || !float.IsFinite(aim.Z))
+        if (!float.IsFinite(aim.X) || !float.IsFinite(aim.Y) || !float.IsFinite(aim.Z))
             return;
         var l1 = Vector3.Distance(model[chain.Mid].Position, model[chain.Root].Position);
         var l2 = Vector3.Distance(model[chain.End].Position, model[chain.Mid].Position);
@@ -234,15 +167,9 @@ public static class PinSolver
                 : Vector3.Transform(rolled, Quaternion.CreateFromAxisAngle(n0, trust * theta));
             if (effective.Length() > Tiny)
             {
-                var natural0 = LimbSwing.Natural(n0, rest.FrameTurn(model), rest.Kind, rest.Right);
+                // At most half a turn either way, so the knee comes home the short way.
+                var natural0 = LimbSwing.Natural(n0, rest.FrameTurn(model), rest.Right);
                 offset = MathF.Atan2(Vector3.Dot(Vector3.Cross(natural0, effective), n0), Vector3.Dot(natural0, effective));
-                // An elbow about opposite natural comes home over the outside, never through the body; a knee the short way.
-                var outward = rest.Right ? -1 : 1;
-                var cut = (rest.Kind == LimbKind.Arm ? LimbSwing.ArmCutDegrees : 180) * Rad;
-                if (outward * offset < cut - 2 * MathF.PI)
-                    offset += outward * 2 * MathF.PI;
-                else if (outward * offset > cut)
-                    offset -= outward * 2 * MathF.PI;
             }
         }
 
@@ -261,7 +188,7 @@ public static class PinSolver
                 Turn(skeleton, local, model, chain.Root, from, aim - a);
             return;
         }
-        // The knee or elbow never folds past MaxBend, nor further than the motion folds it already, easing into that as into full reach.
+        // The knee never folds past MaxBend, nor further than the motion folds it already, easing into that as into full reach.
         var now = Vector3.Distance(model[chain.End].Position, a);
         var fold = Math.Min(Folded(l1, l2), now);
         var near = FoldDistance(SoftDistance(d, reach, zone), fold, Math.Min(SoftZone * reach, Math.Max(0, now - fold)));
@@ -271,7 +198,7 @@ public static class PinSolver
         // all of it at the motion's own spot, none from a share of the limb's length away.
         var reached = Vector3.Distance(target, a);
         var keep = 1 - PoseMath.SmoothStep(Math.Clamp(moved / (LimbSwing.FadeShare * reach), 0, 1));
-        var natural = LimbSwing.Natural(direction, rest.FrameTurn(model), rest.Kind, rest.Right);
+        var natural = LimbSwing.Natural(direction, rest.FrameTurn(model), rest.Right);
         var side = Vector3.Transform(natural, Quaternion.CreateFromAxisAngle(direction, keep * offset));
         var cos = Math.Clamp((l1 * l1 + reached * reached - l2 * l2) / (2 * l1 * reached), -1, 1);
         var knee = a + l1 * (cos * direction + MathF.Sqrt(1 - cos * cos) * side);

@@ -363,7 +363,7 @@ internal static partial class AnimationTests
             other && tilted.Contains(b.Name) ? Quaternion.Normalize(Tilt * b.Rotation) : b.Rotation, Vector3.One)).ToArray();
         var description = new SkeletonDescription(other ? "other" : "source",
             [.. bones.Select(b => new SkeletonBone(b.Name, (short)b.Parent, BoneTransform.Identity))], [], [], []);
-        var local = PoseMath.LocalSpace(description, model);
+        var local = model.Select((m, i) => bones[i].Parent < 0 ? m : PoseMath.Relative(model[bones[i].Parent], m)).ToArray();
         return description with { Bones = [.. description.Bones.Select((b, i) => b with { Reference = local[i] })] };
     }
 
@@ -382,7 +382,7 @@ internal static partial class AnimationTests
         foreach (var side in new[] { "l", "r" })
         {
             var foot = "j_asi_d_" + side;
-            var chain = PinChains.Chain(rig, index, foot);
+            var chain = PinChains.Leg(rig, index, foot)!;
             var spot = Vector3.Transform(rest[index[foot]].Position, turn) + (side == "l" ? new Vector3(0, lift, 0) : Vector3.Zero);
             PinSolver.Reach(rig, local, model, chain, spot, PinSolver.Rest(rig, index, chain));
             var tipped = side == "l" ? Quaternion.CreateFromAxisAngle(Vector3.UnitX, tip * MathF.PI / 180) : Quaternion.Identity;

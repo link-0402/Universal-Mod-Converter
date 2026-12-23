@@ -61,6 +61,10 @@ public static class MdlRaceConverter
         var totalVertices = 0;
         // Written once the neck is fitted, which needs every vertex deformed first.
         var deformed = new List<DeformedVertex>();
+        // The bones one vertex hangs on: their places in the mesh's bone table, the weights, and how a step moves each.
+        Span<int> slots = stackalloc int[MaxInfluences];
+        Span<float> weights = stackalloc float[MaxInfluences];
+        var moves = new BoneDeformation[MaxInfluences];
 
         for (var lodIndex = 0; lodIndex < model.Header.LodCount; lodIndex++)
         {
@@ -90,6 +94,12 @@ public static class MdlRaceConverter
                 var flowElement = Optional(declaration, MdlVertexUsage.Flow);
                 var influenceCount = InfluenceCount(weightElement, indexElement, meshIndex);
                 var boneTable = model.BoneTables[mesh.BoneTableIndex].BoneIndices;
+                // A mesh has a few dozen bones and tens of thousands of vertices, so what a vertex needs of a bone is
+                // looked up once, by the first vertex that hangs on it.
+                var bones = new string?[boneTable.Length];
+                var neckBones = new bool[boneTable.Length];
+                var deformations = new BoneDeformation?[boneTable.Length * plan.Steps.Length];
+                deformed.EnsureCapacity(deformed.Count + mesh.VertexCount);
 
                 for (var vertexIndex = 0; vertexIndex < mesh.VertexCount; vertexIndex++)
                 {
@@ -99,34 +109,46 @@ public static class MdlRaceConverter
                         : ReadVector(model, lodIndex, meshIndex, vertexIndex, tangentElement);
                     var flow = flowElement == null ? Vector3.Zero
                         : ReadVector(model, lodIndex, meshIndex, vertexIndex, flowElement);
-                    var influences = ImmutableArray.CreateBuilder<VertexInfluence>(influenceCount);
-                    var totalWeight = 0f;
+                    var count = 0;
+                    // Summed in double and rounded once: a sum in float can differ in the last bit, which moves a fitted neck.
+                    var neckWeight = 0d;
                     for (var influence = 0; influence < influenceCount; influence++)
                     {
-                        var weight = ReadWeight(model, lodIndex, meshIndex, vertexIndex, weightElement, influence);
+                        var weight = ReadByte(model, lodIndex, meshIndex, vertexIndex, weightElement, influence) / 255f;
                         if (weight <= 0) continue;
-                        var tableIndex = ReadIndex(model, lodIndex, meshIndex, vertexIndex, indexElement, influence);
-                        if (tableIndex >= boneTable.Length)
+                        var slot = ReadByte(model, lodIndex, meshIndex, vertexIndex, indexElement, influence);
+                        if (slot >= boneTable.Length)
                             throw new MdlConversionException("malformed_bone_index",
-                                $"Mesh {meshIndex} vertex {vertexIndex} references bone-table index {tableIndex}.");
-                        var globalBoneIndex = boneTable[tableIndex];
-                        if (globalBoneIndex >= model.Bones.Length)
-                            throw new MdlConversionException("malformed_bone_index",
-                                $"Mesh {meshIndex} references global bone index {globalBoneIndex}.");
-                        var bone = model.Bones[globalBoneIndex];
-                        influences.Add(new VertexInfluence(bone, weight));
-                        totalWeight += weight;
-                        usedBones.Add(bone);
+                                $"Mesh {meshIndex} vertex {vertexIndex} references bone-table index {slot}.");
+                        if (bones[slot] == null)
+                        {
+                            var globalBoneIndex = boneTable[slot];
+                            if (globalBoneIndex >= model.Bones.Length)
+                                throw new MdlConversionException("malformed_bone_index",
+                                    $"Mesh {meshIndex} references global bone index {globalBoneIndex}.");
+                            var bone = model.Bones[globalBoneIndex];
+                            bones[slot] = bone;
+                            neckBones[slot] = IsNeckBone(bone);
+                            usedBones.Add(bone);
+                        }
+                        if (neckBones[slot]) neckWeight += weight;
+                        slots[count] = slot;
+                        weights[count++] = weight;
                     }
-                    if (totalWeight <= 0)
+                    if (count == 0)
                         throw new MdlConversionException("unweighted_vertex",
                             $"Mesh {meshIndex} vertex {vertexIndex} has no positive blend weight.");
 
-                    var original = new DeformableVertex(position, normal, tangent, tangent, flow,
-                        influences.ToImmutable());
-                    var converted = Deform(original, plan);
+                    var converted = new DeformableVertex(position, normal, tangent, flow);
+                    for (var step = 0; step < plan.Steps.Length; step++)
+                    {
+                        for (var i = 0; i < count; i++)
+                            moves[i] = deformations[slots[i] * plan.Steps.Length + step] ??=
+                                RacialDeformation.ForBone(bones[slots[i]]!, plan.Steps[step].BoneMatrices);
+                        converted = RacialDeformation.Transform(converted, moves.AsSpan(0, count), weights[..count]);
+                    }
                     deformed.Add(new DeformedVertex(lodIndex, meshIndex, vertexIndex, positionElement, normalElement,
-                        tangentElement, flowElement, position, converted));
+                        tangentElement, flowElement, position, (float)neckWeight, converted));
                 }
             }
         }
@@ -183,18 +205,12 @@ public static class MdlRaceConverter
             yield return ReadVector(model, lod, mesh, vertex, element);
     }
 
+    /// <param name="NeckWeight">How much of the vertex hangs on the neck bones.</param>
     private sealed record DeformedVertex(int Lod, int Mesh, int Index, MdlVertexElement PositionElement,
         MdlVertexElement NormalElement, MdlVertexElement? TangentElement, MdlVertexElement? FlowElement,
-        Vector3 OriginalPosition, DeformableVertex Converted)
+        Vector3 OriginalPosition, float NeckWeight, DeformableVertex Converted)
     {
         public DeformableVertex Converted { get; set; } = Converted;
-    }
-
-    private static DeformableVertex Deform(DeformableVertex vertex, RacialDeformationPlan plan)
-    {
-        foreach (var step in plan.Steps)
-            vertex = RacialDeformation.Transform(vertex, step.BoneMatrices);
-        return vertex;
     }
 
     /// <summary>Copies of one seam vertex (split by normals or UVs) share its position to this distance (metres).</summary>
@@ -237,8 +253,7 @@ public static class MdlRaceConverter
 
         foreach (var vertex in vertices)
         {
-            var neckWeight = NeckWeight(vertex);
-            if (neckWeight <= 0) continue;
+            if (vertex.NeckWeight <= 0) continue;
             var snapped = Array.FindIndex(seamOriginals, p => Vector3.Distance(p, vertex.OriginalPosition) < SeamTolerance);
             if (snapped >= 0)
             {
@@ -261,7 +276,7 @@ public static class MdlRaceConverter
             var fade = 1 - distance / reach;
             fade = fade * fade * (3 - 2 * fade);
             vertex.Converted = vertex.Converted with
-                { Position = position + blend / total * (fade * MathF.Min(1, neckWeight)) };
+                { Position = position + blend / total * (fade * MathF.Min(1, vertex.NeckWeight)) };
         }
 
         if (ownMatches)
@@ -290,7 +305,7 @@ public static class MdlRaceConverter
     private static int[] Locate(ImmutableArray<NeckSeamPoint> seam, List<DeformedVertex> vertices)
     {
         if (seam.IsDefaultOrEmpty) return [];
-        var neck = Enumerable.Range(0, vertices.Count).Where(i => NeckWeight(vertices[i]) > 0).ToArray();
+        var neck = Enumerable.Range(0, vertices.Count).Where(i => vertices[i].NeckWeight > 0).ToArray();
         return seam.Select(point =>
         {
             var best = -1;
@@ -306,9 +321,6 @@ public static class MdlRaceConverter
 
     /// <summary>Whether at least half of a seam was found among the vertices.</summary>
     private static bool Matches(int[] found) => found.Length > 0 && found.Count(i => i >= 0) * 2 >= found.Length;
-
-    private static float NeckWeight(DeformedVertex vertex)
-        => vertex.Converted.Influences.Where(i => IsNeckBone(i.Bone)).Sum(i => i.Weight);
 
     private static bool IsNeckBone(string bone) => bone == "j_kubi" || bone.StartsWith("j_sebo_", StringComparison.Ordinal);
 
@@ -376,6 +388,9 @@ public static class MdlRaceConverter
         return matches.SingleOrDefault();
     }
 
+    /// <summary>The most bones a vertex can hang on (see <see cref="InfluenceCount"/>).</summary>
+    private const int MaxInfluences = 8;
+
     private static int InfluenceCount(MdlVertexElement weights, MdlVertexElement indices, int mesh)
     {
         static int Count(MdlVertexElement element) => element.Type switch
@@ -396,19 +411,8 @@ public static class MdlRaceConverter
         return weightCount;
     }
 
-    private static float ReadWeight(MdlFile model, int lod, int mesh, int vertex,
-        MdlVertexElement element, int influence)
-    {
-        var offset = model.VertexOffset(lod, mesh, element.Stream, vertex) + element.Offset + influence;
-        return model.MutableBytes[offset] / 255f;
-    }
-
-    private static int ReadIndex(MdlFile model, int lod, int mesh, int vertex,
-        MdlVertexElement element, int influence)
-    {
-        var offset = model.VertexOffset(lod, mesh, element.Stream, vertex) + element.Offset + influence;
-        return model.MutableBytes[offset];
-    }
+    private static byte ReadByte(MdlFile model, int lod, int mesh, int vertex, MdlVertexElement element, int index)
+        => model.MutableBytes[model.VertexOffset(lod, mesh, element.Stream, vertex) + element.Offset + index];
 
     private static Vector3 ReadVector(MdlFile model, int lod, int mesh, int vertex, MdlVertexElement element)
     {

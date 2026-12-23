@@ -432,7 +432,14 @@ public sealed class MdlFile
     private int RadiusOffset { get; init; }
     private int FaceDataOffset { get; init; }
 
-    public byte[] Write() => RequiresRebuild ? WriteRebuilt() : _bytes.ToArray();
+    /// <summary>The file as it stands now, read back once to make sure it is still a valid model.</summary>
+    public byte[] Write()
+    {
+        if (RequiresRebuild) return WriteRebuilt(); // Reads its result back itself.
+        var result = _bytes.ToArray();
+        _ = Read(result);
+        return result;
+    }
 
     /// <summary>Applies path edits; any change makes the next write rebuild the metadata (see <see cref="SetString"/>).</summary>
     public void ReplacePaths(IReadOnlyDictionary<string, string> replacements)
