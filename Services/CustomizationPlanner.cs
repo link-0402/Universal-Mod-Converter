@@ -56,11 +56,12 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             raceRoute, folder);
         // The index keeps one file per game path, the last option's; every option's file is converted.
         var optionFiles = new List<(string GamePath, string Local)>();
+        var refused = new List<(string GamePath, string Reason)>();
         foreach (var container in mod.Containers)
         foreach (var (key, local) in container.FileEntries())
         {
             try { optionFiles.Add((Normalize(key), folder.Resolve(GamePath.ToLocal(local)))); }
-            catch (InvalidDataException) { /* a path outside the mod folder is no file of the mod's */ }
+            catch (InvalidDataException ex) { refused.Add((Normalize(key), ex.Message)); }   // no file of the mod's
         }
         var keys = new KeyRules(source, target, resources,
             path => gameData is { } files && files.FileExists(path), skeletonCopies.Keys, skeletonCopies.Built,
@@ -76,10 +77,10 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 $"The mod redirects a game path under this root to '{Path.GetRelativePath(root, file)}', which does not exist; it is skipped.",
                 false));
         if (assets.Count == 0)
-            throw new InvalidDataException(resources.FileSwaps.Keys.Any(Moves)
+            throw new InvalidDataException(refused.Find(r => Moves(r.GamePath)).Reason ?? (resources.FileSwaps.Keys.Any(Moves)
                 ? $"This {descriptor.DisplayName.ToLowerInvariant()} root only holds file swaps, which cannot be converted. " +
                   "Convert the mod it swaps to instead."
-                : $"No {descriptor.DisplayName.ToLowerInvariant()} root matched c{sourceRace:D4}/{descriptor.Token(oldId)}.");
+                : $"No {descriptor.DisplayName.ToLowerInvariant()} root matched c{sourceRace:D4}/{descriptor.Token(oldId)}."));
 
         task.AllAssetFiles.Clear();
         task.AllAssetFiles.AddRange(assets);
@@ -313,7 +314,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         {
             if (!keys.IsShared(key) && !keys.IsSkipped(key)) continue;
             try { result.Add(folder.Resolve(GamePath.ToLocal(local))); }
-            catch (InvalidDataException) { /* reported by path validation */ }
+            catch (InvalidDataException) { /* a path outside the mod folder is no file of the mod's */ }
         }
         return result;
     }

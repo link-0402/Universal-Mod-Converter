@@ -613,6 +613,12 @@ internal static partial class AnimationTests
         Assert.Equal(0, Keys(converted).Length);
         Assert.Equal(2, converted.Diagnostics.Count(d => d.Code == "no_race_file" &&
             d.Message.EndsWith("; this mod's emote_sp/sp49_loop for it is removed from the mod with the rest.")));
+
+        // With a file at one of the dances the animation stays in the mod, in that one's option.
+        game.Files[Pap(1101, Dance).GamePath] = BuildPap([("cbem_dance16_1lp", 0)], model: 1101);
+        converted = Planner(game).Plan(mod.Path, CheerGroups(ConversionOutputMode.InPlace));
+        Assert.True(converted.Diagnostics.Single(d => d.Code == "no_race_file").Message.EndsWith("for it is left out there."), "only one dance lacks it");
+        Assert.Equal(2, converted.Result.Groups.Count);
     }
 
     private static void LeftOutPartWithoutItsFolder()
@@ -940,13 +946,8 @@ internal static partial class AnimationTests
     private static void RetargetReparentedBone()
     {
         var source = Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_hand", 1, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)));
-        // Without a twist the hand is at rest on its own parent, whose turn it still takes along.
-        foreach (var angle in new[] { .3f, 0 }) RetargetReparentedHand(source, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle));
-    }
-
-    private static void RetargetReparentedHand(SkeletonDescription source, Quaternion twist)
-    {
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
+        var twist = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .3f);
         var pose = Rest(source);
         pose[1] = pose[1] with { Rotation = turn };
         pose[2] = pose[2] with { Rotation = twist };
@@ -966,6 +967,11 @@ internal static partial class AnimationTests
             Assert.True(Vector3.Distance(hand.Position, rest + move) < 1e-5f, $"{how}: the hand is at {hand.Position}, not {rest + move}");
             Assert.True(Degrees(hand.Rotation, turn * twist) < .1f, $"{how}: the hand is turned {hand.Rotation}");
         }
+
+        // At rest on its own parent it stays at rest on the target's.
+        pose[2] = Rest(source)[2];
+        var beside = Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)), ("j_hand", 2, new(1, 0, 0)));
+        Assert.Equal(beside.Bones[3].Reference, new SkeletonRetarget(source, beside, [], []).Map(pose)[3]);
     }
 
     private static void RetargetAddedBone()

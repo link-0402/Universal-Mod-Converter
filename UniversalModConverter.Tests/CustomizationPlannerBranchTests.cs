@@ -145,6 +145,11 @@ internal static partial class CustomizationPlannerTests
         mod.Meta(Files((Model(Tail(801, 9)), "tail.mdl")) + Swaps((Model(Tail(801, 2)), Model(Tail(801, 5)))));
         Assert.Equal("This tail root only holds file swaps, which cannot be converted. Convert the mod it swaps to instead.",
             Assert.Throws<InvalidDataException>(() => Plan(mod, new FakeGame(), Tail(801, 2), Tail(801, 3))).Message);
+
+        // Its only file lies outside the mod folder: the reason, not that there is none.
+        mod.Meta(Files((Model(Tail(801, 2)), "../elsewhere/tail.mdl")));
+        Assert.True(Assert.Throws<InvalidDataException>(() => Plan(mod, new FakeGame(), Tail(801, 2), Tail(801, 3))).Message
+            .StartsWith("Path escapes the authorized root: "), "the path is named");
     }
 
     private static void MissingFileSkipped()

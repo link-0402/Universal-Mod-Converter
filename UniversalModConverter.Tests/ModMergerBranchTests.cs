@@ -13,7 +13,7 @@ internal static partial class ModMergerTests
         ("Merging combining groups: different options or combinations keep the top pack's group apart", CombiningGroupsStayApart),
         ("Merging metadata: an entry both packs set by default is the top pack's", DefaultEntriesOverlap),
         ("Merging metadata: the top pack's default entry is taken out of the lower pack's options", DefaultEntryLeavesOptions),
-        ("Merging modpacks: what a lower option sets as the top pack's default does stays, and is no conflict", SameAsTheTopDefault),
+        ("Merging modpacks: what a lower option sets as the top pack's default does is no conflict", SameAsTheTopDefault),
         ("Merging metadata: an entry both packs set in a merged option is the top pack's", OptionEntriesOverlap),
         ("Merging groups: more than 32 multi-select options stay two groups", TooManyOptions),
         ("Merging groups: a lower group without options takes the top pack's", GroupWithoutOptions),
@@ -136,8 +136,9 @@ internal static partial class ModMergerTests
             "DefaultData":{{{Swaps("chara/top.mtrl")}}{{Entries(Eqp(100, 5), Eqp(200, 3))[1..]}}
             """);
         var red = plan.Result.Groups.Single().Containers.Single();
-        Assert.Equal(new[] { $"{Texture} > chara/same.tex" }, red.SwapEntries().Select(e => $"{e.Key} > {e.Target}").ToArray());
-        Assert.Equal(new[] { Eqp(100, 5) }, EntriesOf(red));
+        // Left to the default as well: in the option it would count as the lower pack's own and move its group up.
+        Assert.Equal(0, red.SwapEntries().Count());
+        Assert.Equal(0, EntriesOf(red).Length);
         Assert.Equal(new[]
         {
             new MergeConflict(Material, "Colour / Red (Base)", "Top"),

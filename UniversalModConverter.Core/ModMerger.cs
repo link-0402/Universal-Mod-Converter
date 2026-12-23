@@ -368,7 +368,7 @@ public static partial class ModMerger
             MergeContainer(_result.Default, incoming);
 
             // Every group outranks the default, so a lower-pack option that sets what the top pack sets by
-            // default, and to something else, would still win in game. The top pack is meant to win.
+            // default would still win in game. The top pack is meant to win; the same entry in both is no conflict.
             var paths = new Dictionary<string, Redirection>(StringComparer.Ordinal);
             foreach (var redirection in Redirections(incoming)) paths[redirection.Path] = redirection;
             var metadata = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -380,9 +380,9 @@ public static partial class ModMerger
             {
                 foreach (var redirection in Redirections(container.Node).ToList())
                 {
-                    if (!paths.TryGetValue(redirection.Path, out var kept) ||
-                        kept.Property == redirection.Property && JsonNode.DeepEquals(kept.Value, redirection.Value)) continue;
+                    if (!paths.TryGetValue(redirection.Path, out var kept)) continue;
                     RemoveRedirection(container.Node, redirection.Path);
+                    if (kept.Property == redirection.Property && JsonNode.DeepEquals(kept.Value, redirection.Value)) continue;
                     _conflicts.Add(new MergeConflict(redirection.Key, $"{container.Label} ({BaseName})", OverlayName));
                 }
 
@@ -390,9 +390,9 @@ public static partial class ModMerger
                 for (var i = manipulations.Count - 1; i >= 0; i--)
                 {
                     if (manipulations[i] is not JsonObject manipulation ||
-                        !metadata.TryGetValue(GearManipulations.Identity(manipulation), out var kept) ||
-                        JsonNode.DeepEquals(kept, manipulation)) continue;
+                        !metadata.TryGetValue(GearManipulations.Identity(manipulation), out var kept)) continue;
                     manipulations.RemoveAt(i);
+                    if (JsonNode.DeepEquals(kept, manipulation)) continue;
                     _conflicts.Add(new MergeConflict(GearManipulations.Describe(manipulation),
                         $"{container.Label} ({BaseName})", OverlayName));
                 }

@@ -157,7 +157,7 @@ public sealed partial class AnimationConversionPlanner
                 if (FromLocation(race, location) is not { } asked) continue;
                 var destination = Loaded(asked);
                 if (destination.Race == race ? !own : !borrowed) continue;
-                var leavesMod = _request.Mode.EditsSourceMod() && !Keeps && !GroupsOwnSlot && !_request.EveryVersion;
+                var leavesMod = _request.Mode.EditsSourceMod() && !Keeps && !GroupsOwnSlot && !_request.EveryVersion && !GoesSomewhere(provider);
                 if (!GameHas(destination, variant.Label, provider,
                         leavesMod ? "is removed from the mod with the rest." : "is left out there.")) continue;
                 if (IsMoved(asked, destination)) continue;
@@ -173,6 +173,12 @@ public sealed partial class AnimationConversionPlanner
                 Place(provider, fill, destination, follower: false);
             }
         }
+
+        /// <summary>Whether the game has a file for <paramref name="provider"/>'s race at any destination of the swap.</summary>
+        private bool GoesSomewhere(Provider provider)
+            => Variants.SelectMany(v => v.Destinations(provider.Path.Location)).Any(location =>
+                FromLocation(provider.Path.Race, location) is { } asked && Loaded(asked) is var path &&
+                (path.IsFacial || Game(path.GamePath) != null));
 
         /// <summary>
         /// The race whose placement covers <paramref name="destination"/>, a file of another race that

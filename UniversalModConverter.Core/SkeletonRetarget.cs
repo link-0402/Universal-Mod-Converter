@@ -239,11 +239,14 @@ public sealed class SkeletonRetarget
         {
             var i = _sourceForTarget[dest];
             if (i < 0) continue;
+            var sample = Collapse(_source, values, i, _sourceAncestors[i]);
+            if (sample.Near(_sourceRest[i], 1e-6f) && !(_convertsRace && _tracked[i])) continue;
+
             var mappedAncestor = _sourceAncestors[i] < 0 ? -1 : BoneMap[_sourceAncestors[i]];
             if (mappedAncestor != _targetAncestors[i])
             {
-                // The bone hangs off a different ancestor on the target: transfer in model space, at rest
-                // as well, since its own ancestor may move it.
+                // The bone hangs off a different ancestor on the target: transfer in model space. At rest it follows its
+                // target parent instead: the move is in the source's metres, which on a smaller body lead off it.
                 var sourceGlobal = Collapse(_source, values, i, -1);
                 var sourceGlobalRest = Collapse(_source, _sourceReferences, i, -1);
                 var targetGlobalRest = Collapse(_target, _targetReferences, dest, -1);
@@ -252,9 +255,6 @@ public sealed class SkeletonRetarget
                 result[dest] = parent < 0 ? targetGlobal : PoseMath.Relative(Collapse(_target, result, parent, -1), targetGlobal);
                 continue;
             }
-
-            var sample = Collapse(_source, values, i, _sourceAncestors[i]);
-            if (sample.Near(_sourceRest[i], 1e-6f) && !(_convertsRace && _tracked[i])) continue;
 
             var retargeted = _convertsRace
                 ? Convert(sample, _sourceRest[i], _targetRest[i])
