@@ -124,11 +124,11 @@ public sealed partial class AnimationConversionPlanner
             var motions = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 0; i < from.Count; i++)
             {
-                if (from[i].Entry.Name == to[i].Entry.Name) continue;
-                entries[from[i].Index] = to[i].Entry.Name;
+                // Timelines name what they play, so two animations of one name can only go to one name, their own included.
                 if (motions.TryGetValue(from[i].Entry.Name, out var previous) && previous != to[i].Entry.Name)
                     throw new InvalidDataException($"The animation name '{from[i].Entry.Name}' is used twice with different destinations.");
                 motions[from[i].Entry.Name] = to[i].Entry.Name;
+                if (from[i].Entry.Name != to[i].Entry.Name) entries[from[i].Index] = to[i].Entry.Name;
             }
             if (entries.Count == 0) return (bytes, SourceHash(bytes));
             var names = pap.Entries.Select((e, i) => entries.GetValueOrDefault(i, e.Name)).ToList();
@@ -141,7 +141,7 @@ public sealed partial class AnimationConversionPlanner
             var renamed = pap.WithEntryNames(entries);
             // Timelines that do not reference their own animation are left as they are.
             var referenced = PapTimeline.ReadStrings(renamed).Where(s => s.IsMotion).Select(s => s.Value).ToHashSet(StringComparer.Ordinal);
-            var applicable = motions.Where(m => referenced.Contains(m.Key)).ToDictionary(m => m.Key, m => m.Value, StringComparer.Ordinal);
+            var applicable = motions.Where(m => m.Key != m.Value && referenced.Contains(m.Key)).ToDictionary(m => m.Key, m => m.Value, StringComparer.Ordinal);
             if (applicable.Count > 0) renamed = PapTimeline.RenameMotions(renamed, applicable);
             return _renamed[key] = (renamed, AnimationConversionPlan.Hash(renamed));
         }

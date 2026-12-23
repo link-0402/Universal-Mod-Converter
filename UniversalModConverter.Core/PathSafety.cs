@@ -2,6 +2,10 @@ namespace UniversalModConverter.Core;
 
 public static class PathSafety
 {
+    /// <summary>
+    /// The full path of <paramref name="candidate"/>, refused outside <paramref name="root"/> or behind a link in it. The root
+    /// itself may be one: a mod folder the user keeps on another drive. A mod's files cannot make it so.
+    /// </summary>
     public static string EnsureContained(string root, string candidate, bool requireExisting = false)
     {
         var (canonicalRoot, canonical) = Locate(root, candidate);
@@ -112,7 +116,6 @@ public static class PathSafety
     {
         var relative = Path.GetRelativePath(root, candidate);
         var current = root;
-        RejectLink(current);
         foreach (var segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
                      StringSplitOptions.RemoveEmptyEntries))
         {
@@ -129,4 +132,14 @@ public static class PathSafety
         if ((File.Exists(path) || Directory.Exists(path)) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException($"Reparse points are not allowed in mod paths: {path}");
     }
+
+    /// <summary>
+    /// Why the mod in <paramref name="directory"/> cannot be changed itself, or null when it can: publishing a changed mod puts
+    /// a new folder in the old one's place, which would replace a link and leave what it leads to behind.
+    /// </summary>
+    public static string? LinkedFolder(string directory)
+        => new DirectoryInfo(FullPath(directory)).LinkTarget != null
+            ? $"This mod's folder is a link to {Resolved(directory)}, and changing the mod would put a real folder in the link's place. " +
+              "Choose \"Create a new mod\", which leaves it as it is."
+            : null;
 }

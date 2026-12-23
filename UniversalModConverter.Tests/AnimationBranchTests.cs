@@ -447,6 +447,15 @@ internal static partial class AnimationTests
         Assert.Equal(new[] { TwoAnimations, $"block swap_failed: {Start3}: The animation name 'cbem_a' is used twice with different destinations." },
             Said(plan).Take(2));
         Assert.Equal(0, plan.Files.Count);
+
+        // Nor when one of them would keep the name: both timelines would play the other.
+        foreach (var game in new[] { new[] { "cbem_a", "cbem_b" }, ["cbem_b", "cbem_a"] })
+        {
+            var kept = PlanStart(["cbem_a", "cbem_a"], game);
+            Assert.Equal(new[] { TwoAnimations, $"block swap_failed: {Start3}: The animation name 'cbem_a' is used twice with different destinations." },
+                Said(kept).Take(2));
+            Assert.Equal(0, kept.Files.Count);
+        }
     }
 
     private static void RenameOntoATakenName()

@@ -71,6 +71,13 @@ internal sealed partial class CustomizationPlanner
                     "only one of them would be left. Remove one from the mod, or give each its own option.", true));
         }
 
+        /// <summary>The full path of a redirect's file, or null when it leads out of the mod folder and is no file of the mod's.</summary>
+        private string? Inside(string local)
+        {
+            try { return folder.Resolve(GamePath.ToLocal(local)); }
+            catch (InvalidDataException) { return null; }
+        }
+
         private bool SameContent(bool files, string? a, string? b)
         {
             if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
@@ -134,7 +141,7 @@ internal sealed partial class CustomizationPlanner
                             // A hair skeleton rebuilt for the target race: its key loads the new file, beside the source's.
                             if (newKey != null && key == "Files" && dictValue is JsonValue sourceValue &&
                                 sourceValue.TryGetValue<string>(out var sourceLocal) && !Path.IsPathRooted(sourceLocal) &&
-                                keys.BuiltFor(dictKey, folder.Resolve(GamePath.ToLocal(sourceLocal))) is { } built)
+                                Inside(sourceLocal) is { } sourceFile && keys.BuiltFor(dictKey, sourceFile) is { } built)
                             {
                                 produced.Add(Normalize(newKey));
                                 task.CustomizationOutputKeys.Add(Normalize(newKey));
@@ -217,8 +224,7 @@ internal sealed partial class CustomizationPlanner
             foreach (var (modelKey, value) in own)
             {
                 if (!keys.LoadsTarget(modelKey) || value is not JsonValue v || !v.TryGetValue<string>(out var local)) continue;
-                var full = folder.Resolve(local.Replace('/', Path.DirectorySeparatorChar));
-                if (!materialDependencies.TryGetValue(full, out var dependencies)) continue;
+                if (Inside(local) is not { } full || !materialDependencies.TryGetValue(full, out var dependencies)) continue;
                 foreach (var (gamePath, destination) in dependencies) additions[gamePath] = destination;
             }
             var copies = (container["FileSwaps"] as JsonObject ?? [])

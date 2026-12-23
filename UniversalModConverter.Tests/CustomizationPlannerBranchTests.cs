@@ -84,6 +84,8 @@ internal static partial class CustomizationPlannerTests
         ("Executor: a source path in a list, and a redirect with brackets in its path, are changed as planned", ListsAndBrackets),
         ("Executor: a plan is not written over a mod that changed since", ModChangedSince),
         ("Executor: whatever is left of the source is listed", LeftoversListed),
+        ("Executor: a material others load too is no leftover", SharedMaterialIsNoLeftover),
+        ("Executor: an option whose file is outside the mod folder does not stop a new mod", OptionOutsideLeftOut),
     ];
 
     /// <summary>A material name every race's own skin answers to, so a model needs no other.</summary>
@@ -1252,6 +1254,54 @@ internal static partial class CustomizationPlannerTests
         }, CustomizationExecutor.VerifyConverted(task, task, []).Select(h => $"{h.HitType} {h.Detail}").Order(StringComparer.Ordinal).ToArray());
         Apply(mod, new FakeGame(), task);
         Assert.Equal(0, CustomizationExecutor.VerifyConverted(task, task, []).Count);
+    }
+
+    /// <summary>The Midlander root of hairs 101-200 and the first Hrothgar tail's hold materials for others, which stay.</summary>
+    private static void SharedMaterialIsNoLeftover()
+    {
+        foreach (var (source, target, material) in new[]
+                 {
+                     (Hair(201, 120), Hair(201, 130), $"{HairFolder(201, 120)}/material/v0001/mt_c0201h0120_hir_a.mtrl"),
+                     (Tail(1501, 1), Tail(701, 2), "chara/human/c1501/obj/tail/t0001/material/v0001/mt_c1501t0001_a.mtrl"),
+                 })
+        foreach (var local in new[] { "a.mtrl", material })
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files((Model(source), "model.mdl"), (material, local)));
+            mod.File("model.mdl", TestAssets.CreateMdl(material: "/" + Path.GetFileName(material)));
+            mod.File(local, TestAssets.BuildMtrl(Common));
+            var game = new FakeGame { ["chara/xls/boneDeformer/human.pbd"] = Pbd(701, 1501) };
+            // Apply checks that nothing is reported.
+            var result = Apply(mod, game, Plan(mod, game, source, target));
+            Assert.True(result.Default.FileEntries().Any(e => GamePath.Normalize(e.Key) == material), "the shared path stays");
+            Assert.True(result.Default.FileEntries().All(e => GamePath.Normalize(e.Key) != Model(source)), "the model moved");
+        }
+    }
+
+    private static void OptionOutsideLeftOut()
+    {
+        foreach (var mode in new[] { NewMod, InPlace })
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files((Model(Tail(801, 2)), "tail.mdl"), (TailMtrl(2), "a.mtrl")),
+                Group("Colour", ("In", Files((TailTex(2), "in.tex"))), ("Out", Files((TailTex(2), "../out.tex")))));
+            mod.File("tail.mdl", TestAssets.CreateMdl(material: "/mt_c0801t0002_a.mtrl"));
+            mod.File("a.mtrl", TestAssets.BuildMtrl(TailTex(2)));
+            mod.File("in.tex", [1]);
+            var game = new FakeGame();
+            var task = Plan(mod, game, Tail(801, 2), Tail(801, 3), mode);
+            if (mode == NewMod)
+            {
+                var options = Apply(mod, game, task).Groups.Single().Containers;
+                Assert.Equal(new[] { $"{TailTex(3)} = in.tex" }, Entries(options[0]));
+                Assert.Equal(0, Entries(options[1]).Length);
+                continue;
+            }
+            Assert.True(!task.HasBlockers, task.ErrorMessage ?? "blocked");
+            CustomizationExecutor.Apply(task, _ => { });
+            Assert.Equal(new[] { $"Colour / Out: {TailTex(3)} loads ../out.tex, which is outside the mod folder." },
+                CustomizationExecutor.VerifyConverted(task, task, []).Select(h => h.Detail).ToArray());
+        }
     }
 
     /// <summary>What a run's conversions share is what they read, and none of what an earlier one planned.</summary>

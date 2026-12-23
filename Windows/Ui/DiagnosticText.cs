@@ -152,6 +152,7 @@ internal static class DiagnosticText
         ["destination_collision"]  = "Two files want the same path",
         ["unsafe_path"]            = "Unsafe game path",
         ["unsafe_local_path"]      = "Unsafe file path",
+        ["linked_mod_folder"]      = "Mod folder is a link",
     };
 
     /// <summary>The title to show for a code, falling back to its own words.</summary>

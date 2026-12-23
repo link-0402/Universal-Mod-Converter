@@ -134,13 +134,18 @@ internal static partial class CustomizationExecutor
     /// </summary>
     private static Func<string, bool>? MovedCustomizationPaths(ConversionTask task)
     {
-        if (task.SourceGenderRace is not { } race || !ushort.TryParse(task.OldIdPadded, out var modelId) ||
+        if (Source(task) is not { } source ||
             task.TargetGenderRace is not { } targetRace || !ushort.TryParse(task.NewIdPadded, out var targetId))
             return null;
-        var source = new CustomizationPathEndpoint(task.Kind, race, modelId);
         var target = new CustomizationPathEndpoint(task.TargetCustomizationKind ?? task.Kind, targetRace, targetId);
         return value => CustomizationPaths.Moves(value, source, target);
     }
+
+    /// <summary>The customization a task converts, or null when it does not name one.</summary>
+    private static CustomizationPathEndpoint? Source(ConversionTask task)
+        => task.SourceGenderRace is { } race && ushort.TryParse(task.OldIdPadded, out var modelId)
+            ? new CustomizationPathEndpoint(task.Kind, race, modelId)
+            : null;
 
     private static string RelativePath(string basePath, string fullPath) => Path.GetRelativePath(basePath, fullPath).Replace('\\', '/');
 }

@@ -101,10 +101,9 @@ public static class ConvertedOption
         private readonly HashSet<string> _reused = new(StringComparer.Ordinal);
 
         /// <summary>
-        /// Metadata it added, and what it changed in Default (a race given a model of its own, say).
-        /// Penumbra applies Default after every option, so a changed entry goes into the option and
-        /// Default gets the mod's own back, which is what applies with the option off. An option's own
-        /// entry stays changed: put back, it could win over the converted item's option beside it.
+        /// Metadata it added, and what it changed (a race given a model of its own, say). A changed entry
+        /// goes into the option, and where it was gets the mod's own back, which is what applies with the
+        /// option off. It stays changed where the mod's own would win over the option's (see <see cref="Outranks"/>).
         /// </summary>
         private readonly List<(ModContainer Container, JsonObject Manipulation, string Identity, JsonObject? Original)> _manipulations = [];
 
@@ -187,8 +186,7 @@ public static class ConvertedOption
                     if (after.Groups.Any(g => g.IsImc && !_copies.Contains(g) && GearManipulations.ImcGroupCovers(g.Node, manipulation))) continue;
                     var identity = GearManipulations.Identity(manipulation);
                     if (!entries.Contains(identity)) _manipulations.Add((container, manipulation, identity, null));
-                    else if (container.Address.IsDefault &&
-                             entries[identity].All(e => e.ToJsonString() != manipulation.ToJsonString()))
+                    else if (entries[identity].All(e => e.ToJsonString() != manipulation.ToJsonString()))
                         _manipulations.Add((container, manipulation, identity, entries[identity].First()));
                 }
             }
@@ -265,11 +263,18 @@ public static class ConvertedOption
             var beside = after.Containers.Where(_withModel.Contains).SelectMany(c => c.FileEntries())
                 .Where(e => OnlyBesideTheModel(GamePath.Normalize(e.Key))).ToList();
             foreach (var (container, key, _) in moved) container.Files!.Remove(key);
+            var goesInto = _home ?? ReusableGroup(after);
+            var optionPriority = 0;
             foreach (var (container, manipulation, identity, original) in _manipulations)
             {
                 if (!_chosen.ContainsKey(identity) || _copied.Contains(identity)) continue;
                 if (original == null) container.Manipulations!.Remove(manipulation);
-                else container.Manipulations![container.Manipulations.IndexOf(manipulation)] = original.DeepClone();
+                else if (Outranks(goesInto, container))
+                {
+                    container.Manipulations![container.Manipulations.IndexOf(manipulation)] = original.DeepClone();
+                    if (container.Group is { } group && group == goesInto)
+                        optionPriority = Math.Max(optionPriority, Json.GetInt(container.Node["Priority"], 0) + 1);
+                }
             }
 
             var optionFiles = new JsonObject();
@@ -280,9 +285,10 @@ public static class ConvertedOption
             var optionManipulations = (JsonArray)option["Manipulations"]!;
             foreach (var manipulation in _chosen.Values) optionManipulations.Add(manipulation.DeepClone());
 
-            var (label, address, placement) = _home is { } group
-                ? AddBeside(after, group, option, name)
-                : AddToConvertedGroup(after, option, name);
+            option["Priority"] = optionPriority;
+            var (label, address, placement) = _home is { } home
+                ? AddBeside(after, home, option, name)
+                : AddToConvertedGroup(after, goesInto, option, name);
             if (!_modelStays)
             {
                 var from = moved.Where(f => IsModel(GamePath.Normalize(f.Key))).Select(f => f.Container).DistinctBy(c => c.Address).ToList();
@@ -335,6 +341,15 @@ public static class ConvertedOption
     }
 
     private static int Priority(ModGroup group) => Json.GetInt(group.Node["Priority"], 0);
+
+    /// <summary>
+    /// Whether an entry of the converted item's option can win over one in <paramref name="container"/>. Default comes last, and
+    /// a new group (<paramref name="goesInto"/> is null) goes above all others. Of equal priorities the later group wins. In one
+    /// group it is the option with the higher priority, so the converted item's gets one above the option's.
+    /// </summary>
+    private static bool Outranks(ModGroup? goesInto, ModContainer container)
+        => container.Group is not { } group || goesInto == null || group == goesInto ||
+           Priority(goesInto) > Priority(group) || Priority(goesInto) == Priority(group) && goesInto.Index > group.Index;
 
     /// <summary>
     /// Makes the converted item's IMC groups work only while <paramref name="option"/> is on, on top of any condition they
@@ -417,21 +432,23 @@ public static class ConvertedOption
             foreach (var existing in group.Options)
                 if (existing["Priority"] == null) existing["Priority"] = 0;
         }
-        option["Priority"] = 0;
         var (label, address) = Append(mod, group.Index, option, name);
         return (label, address, new ConvertedOptionPlacement(group.Name, Json.GetString(option["Name"])!, turned, false));
     }
 
-    /// <summary>Adds the option to the group an earlier conversion made, or to a new one, switched on.</summary>
+    /// <summary>The group an earlier conversion made, while it has room for another option.</summary>
+    private static ModGroup? ReusableGroup(PenumbraMod mod)
+        => mod.Groups.Find(g => g.Name.Equals(GroupName, StringComparison.OrdinalIgnoreCase) && g.IsMulti &&
+                                g.Node["Options"] is JsonArray options && options.Count < MaxMultiOptions);
+
+    /// <summary>Adds the option to <paramref name="existing"/>, the group an earlier conversion made, or to a new one, switched on.</summary>
     private static (string Label, ContainerAddress Address, ConvertedOptionPlacement Placement) AddToConvertedGroup(
-        PenumbraMod mod, JsonObject option, string name)
+        PenumbraMod mod, ModGroup? existing, JsonObject option, string name)
     {
-        var index = mod.Groups.FindIndex(g => g.Name.Equals(GroupName, StringComparison.OrdinalIgnoreCase) && g.IsMulti &&
-                                              g.Node["Options"] is JsonArray options && options.Count < MaxMultiOptions);
-        if (index >= 0)
+        if (existing != null)
         {
-            var (label, address) = Append(mod, index, option, name);
-            return (label, address, new ConvertedOptionPlacement(mod.Groups[index].Name, Json.GetString(option["Name"])!, false, false));
+            var (label, address) = Append(mod, existing.Index, option, name);
+            return (label, address, new ConvertedOptionPlacement(existing.Name, Json.GetString(option["Name"])!, false, false));
         }
 
         var groupName = ModGroupBuilder.UniqueName(mod, GroupName);

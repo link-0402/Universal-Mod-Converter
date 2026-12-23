@@ -33,6 +33,13 @@ public sealed partial class ModConverterService
 
         try
         {
+            if (task.OutputMode.EditsSourceMod() && PathSafety.LinkedFolder(task.ModDirectory) is { } linked)
+            {
+                task.ErrorMessage = linked;
+                task.Diagnostics.Add(new PlanDiagnostic("linked_mod_folder", linked, true));
+                return;
+            }
+
             if (task.IsQueue)
             {
                 PlanQueue(task);

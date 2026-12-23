@@ -17,6 +17,7 @@ internal static partial class GearConversionTests
         ("Race conversion: the model keeps the material names it gives, a left ring's _rir and a hat's _top", RaceConversionKeepsMaterialNames),
         ("Race conversion: a new mod of only what's converted keeps the item's IMC groups", RaceConversionNewModKeepsImcGroups),
         ("Race conversion: an entry the mod had and the conversion changed goes into the own option", RaceConversionOwnOptionTakesChangedEntries),
+        ("Race conversion: an option's changed entry goes into the own option, which wins over it", RaceConversionOwnOptionOutranksChangedEntries),
         ("Race conversion: an extra skeleton the mod ships for the target race comes along", RaceConversionShippedTargetSkeleton),
         ("Race conversion: a new mod keeps the materials of the item's other variants", RaceConversionOtherVariantMaterials),
         ("Race conversion: an IMC group that only sets attributes stays as it is", RaceConversionLeavesImcGroup),
@@ -294,6 +295,47 @@ internal static partial class GearConversionTests
         Assert.True(defaults.Contains("AuRa|Female|0") && defaults.Contains("Midlander|Male|3") && defaults.Contains("Midlander|Female|3") &&
                     defaults.Any(e => e.StartsWith("Imc|", StringComparison.Ordinal)) && defaults.Length == 4,
             $"Default is as it was: {string.Join(", ", defaults)}");
+    }
+
+    /// <summary>
+    /// The same with the hat in an option: its entry for Au Ra women is the mod's again, and the converted race's option,
+    /// in the same group or in a "Converted" one, has the higher priority, so that its entry counts while it is on.
+    /// </summary>
+    private static void RaceConversionOwnOptionOutranksChangedEntries()
+    {
+        const string entry = """{"Type":"Eqdp","Manipulation":{"Entry":0,"Gender":"Female","Race":"AuRa","SetId":350,"Slot":"Head"}}""";
+        static string Hat(int priority) => $$$"""
+            {"Name":"Hat","Priority":{{{priority}}},"Files":{"{{{HatRoot}}}/model/c0101e0350_met.mdl":"hat.mdl"},"Manipulations":[{{{entry}}}]}
+            """;
+        static int Shown(ModContainer container) => Json.GetInt(container.ManipulationEntries()
+            .Single(m => GearManipulations.IsEqdpFor(m, new GearItem(GearSlot.Head, 350, 1), 1401))["Manipulation"]!["Entry"], -1);
+        foreach (var (groups, home, priority) in new[]
+                 {
+                     ($$"""{"Type":"Multi","Name":"Items","Options":[{{Hat(4)}}]}""", "Items", 5),
+                     // Two groups hold it, so the option goes into a group of its own, above both.
+                     ($$"""{"Type":"Multi","Name":"Items","Priority":3,"Options":[{{Hat(4)}}]},{"Type":"Multi","Name":"More","Options":[{{Hat(0)}}]}""",
+                         ConvertedOption.GroupName, 0),
+                 })
+        {
+            using var mod = new TempDir();
+            mod.Json("meta.json", $$"""{"FileVersion":4,"Name":"Hat","Groups":[{{groups}}]}""");
+            mod.File("hat.mdl", HatModel());
+            var game = HatGame();
+            game.Files[$"{HatRoot}/material/v0001/mt_c0101e0350_met_a.mtrl"] = Mtrl("chara/common/texture/white.tex");
+            var plan = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
+                new GearItem(GearSlot.Head, 350, 1), new GearItem(GearSlot.Head, 350, 1), ConversionOutputMode.AddToMod)
+                {
+                    Race = new GearRaceChange(101, 1401),
+                    ConvertedOption = new ConvertedOptionRequest("Au Ra Female", "Converted."),
+                });
+            Assert.Unblocked(plan);
+            var group = plan.Result.Groups.Single(g => g.Name == home);
+            var option = group.Containers.Single(c => c.Label.EndsWith("Au Ra Female", StringComparison.Ordinal));
+            Assert.Equal((2, priority), (Shown(option), Json.GetInt(option.Node["Priority"], -1)));
+            foreach (var original in plan.Result.Containers.Where(c => c.Label.EndsWith("Hat", StringComparison.Ordinal)))
+                Assert.Equal(0, Shown(original));
+            Assert.True(home == "Items" || Json.GetInt(group.Node["Priority"], 0) > 3, "the new group goes above the others");
+        }
     }
 
     /// <summary>

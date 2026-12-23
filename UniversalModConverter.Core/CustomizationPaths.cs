@@ -545,6 +545,11 @@ public static partial class CustomizationPaths
             _ => false,
         };
 
+    /// <summary>Whether a path is a material <paramref name="source"/> loads from a root it shares (see <see cref="IsSharedMaterialRoot"/>).</summary>
+    public static bool IsSharedMaterial(string path, CustomizationPathEndpoint source)
+        => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) &&
+           FindEndpoints(path).Any(e => IsSharedMaterialRoot(e) && (e == source || e == GetMaterialEndpoint(source)));
+
     /// <summary>
     /// Updates TexTools-style skin material references after a race conversion.
     /// Roegadyn female uses Highlander-female skin; races without their own skin

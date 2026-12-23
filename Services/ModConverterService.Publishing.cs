@@ -71,7 +71,7 @@ public sealed partial class ModConverterService
                 ApplyConversionCore(task.InFolder(stageDir), Log);
             // Gear and customization models can lose parts; anything else has no removals.
             GearOutputModels.ApplyRemovals(stageDir, task.MeshRemovals, Log);
-            ValidateModDefinition(stageDir);
+            ModDefinitionCheck.Validate(stageDir, sourceDir);
 
             // Files just written may still be open (a virus scanner): wait until the stage can move
             // before the original is touched, so the mod is never gone for long.
@@ -125,18 +125,6 @@ public sealed partial class ModConverterService
     /// <summary>Applies a customization plan (hair, face, tail, ear) to a staged directory.</summary>
     private void ApplyConversionCore(ConversionTask task, Action<string> log)
         => CustomizationExecutor.Apply(task, log, (ex, message) => _log.Warning(ex, "[UMC] {0}", message));
-
-    /// <summary>A published mod must load: readable definition files and a non-empty name.</summary>
-    private static void ValidateModDefinition(string directory)
-    {
-        var mod = PenumbraMod.Load(directory);
-        if (string.IsNullOrWhiteSpace(mod.Name))
-            throw new InvalidDataException("The mod definition has no name; Penumbra would reject it.");
-        var folder = new ModFolder(directory);
-        foreach (var container in mod.Containers)
-        foreach (var (_, local) in container.FileEntries())
-            _ = folder.Resolve(GamePath.ToLocal(local));
-    }
 
     /// <param name="reloaded">Whether Penumbra reloaded the mod; a folder it does not manage has nothing to confirm.</param>
     public void ConfirmInPlace(ConversionTask task, Action<string>? onLog = null, bool reloaded = true)
@@ -214,7 +202,7 @@ public sealed partial class ModConverterService
         {
             EnsurePlanIsCurrent(task, newMod: true);
 
-            var finalDir = PublishStaged(newModDir, Fill, Log);
+            var finalDir = PublishStaged(newModDir, Fill, Log, task.ModDirectory);
             task.PublishedPath = finalDir;
             task.ResultStatus = ConversionResultStatus.PublishedButNotActivated;
             task.IsApplied = true;
@@ -273,8 +261,9 @@ public sealed partial class ModConverterService
     /// Makes a new mod at <paramref name="newModDir"/>, which must not exist yet. <paramref name="fill"/> writes it to a
     /// staging folder beside its final place, and it is moved there whole, so a failure never leaves half a mod.
     /// </summary>
+    /// <param name="sourceDir">The mod it is made from, if it is one (see <see cref="ModDefinitionCheck"/>).</param>
     /// <returns>The new mod's folder.</returns>
-    private static string PublishStaged(string newModDir, Action<string> fill, Action<string> log)
+    private static string PublishStaged(string newModDir, Action<string> fill, Action<string> log, string? sourceDir = null)
     {
         var finalDir = PathSafety.FullPath(newModDir);
         if (Directory.Exists(finalDir) || File.Exists(finalDir))
@@ -284,7 +273,7 @@ public sealed partial class ModConverterService
         try
         {
             fill(stageDir);
-            ValidateModDefinition(stageDir);
+            ModDefinitionCheck.Validate(stageDir, sourceDir);
             FolderMove.Move(stageDir, finalDir, log);
             return finalDir;
         }

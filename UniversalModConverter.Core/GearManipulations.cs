@@ -251,13 +251,16 @@ public static class GearManipulations
 
     /// <summary>
     /// The identity Penumbra deduplicates manipulations by: the type plus every identifier
-    /// field (everything except the entry).
+    /// field (everything except the entry). An IMC entry of gear may leave out the two fields gear
+    /// has no use for, which Penumbra then reads as 0 and "Unknown".
     /// </summary>
     public static string Identity(JsonObject manipulation)
     {
         var type = (Json.GetString(manipulation["Type"]) ?? string.Empty).ToLowerInvariant();
         if (manipulation["Manipulation"] is not JsonObject m) return type;
-        var parts = m.Where(p => p.Key != "Entry")
+        var parts = m.Where(p => p.Key != "Entry" &&
+                                 !(p.Key == "SecondaryId" && Json.TryGetInt(p.Value, out var secondary) && secondary == 0) &&
+                                 !(p.Key == "BodySlot" && Json.StringEquals(p.Value, "Unknown")))
             .OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
             .Select(p => p.Key.ToLowerInvariant() + "=" + Canonical(p.Value));
         return type + "|" + string.Join("|", parts);

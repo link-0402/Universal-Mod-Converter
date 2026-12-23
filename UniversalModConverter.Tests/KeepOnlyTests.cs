@@ -13,6 +13,7 @@ internal static class KeepOnlyTests
         ("A new mod of a hair leaves out a material outside the mod folder and keeps the one inside", KeepOnlyMaterialOutside),
         ("A new mod of a hair keeps its own material alone where another item's lies outside", KeepOnlyOtherMaterialOutside),
         ("A kept material outside the mod folder does not stand for the one inside", KeepOnlyOwnMaterialOutside),
+        ("A published mod may lead out of its folder only where its source did", PublishedDefinition),
     ];
 
     /// <summary>
@@ -127,13 +128,34 @@ internal static class KeepOnlyTests
     }
 
     /// <summary>
-    /// The model's own material is kept because the conversion names it, but no file is there: the other hair's of that name
-    /// may still be the one the model loads, so it stays. The mod itself is refused, for the redirect that leaves its folder.
+    /// The conversion names the model's own material, but no file of the mod's is there: that redirect is left out, and the
+    /// other hair's of that name, which may still be the one the model loads, stays.
     /// </summary>
     private static void KeepOnlyOwnMaterialOutside()
     {
         var kept = KeptOf([(HairModel, "hair.mdl"), (HairMaterial, @"..\outside"), (OtherMaterial, "a.mtrl")], [HairModel, HairMaterial]);
-        Assert.Equal(new[] { $"{HairModel} > hair.mdl", $@"{HairMaterial} > ..\outside", $"{OtherMaterial} > a.mtrl" }, kept.Redirects);
-        Assert.True(kept.Thrown?.Message.StartsWith("Path escapes the authorized root: ") == true, $"refused: {kept.Thrown?.Message}");
+        Assert.Equal(null, kept.Thrown);
+        Assert.Equal(new[] { $"{HairModel} > hair.mdl", $"{OtherMaterial} > a.mtrl" }, kept.Redirects);
+        Assert.Equal(new[] { "a.mtrl", "hair.mdl", "meta.json" }, kept.Files);
+    }
+
+    private static void PublishedDefinition()
+    {
+        using var directory = new TempDir();
+        void Define(string mod, string name, params (string Key, string Local)[] files) => directory.Json($"{mod}/meta.json", new JsonObject
+        {
+            ["FileVersion"] = 4, ["Name"] = name, ["DefaultData"] = new JsonObject { ["Files"] = FileMap(files) },
+        }.ToJsonString());
+        string At(string mod) => Path.Combine(directory.Path, mod);
+
+        Define("source", "Mod", ("a.tex", @"..\outside.tex"));
+        Define("same", "Mod", ("a.tex", "../outside.tex"), ("b.tex", "b.tex"));
+        ModDefinitionCheck.Validate(At("same"), At("source"));
+        Define("added", "Mod", ("a.tex", @"..\outside.tex"), ("b.tex", @"..\other.tex"));
+        Assert.True(Assert.Throws<InvalidDataException>(() => ModDefinitionCheck.Validate(At("added"), At("source"))).Message.EndsWith(@"..\other.tex"),
+            "a path the conversion made is refused");
+        Assert.Throws<InvalidDataException>(() => ModDefinitionCheck.Validate(At("same")));
+        Define("nameless", " ");
+        Assert.Throws<InvalidDataException>(() => ModDefinitionCheck.Validate(At("nameless"), At("source")));
     }
 }

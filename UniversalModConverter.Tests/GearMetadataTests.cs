@@ -65,6 +65,8 @@ internal static partial class GearConversionTests
         ("Paths: a junction inside a mod folder is refused", JunctionIsRefused),
         ("Paths: an empty path and a required one that is missing are refused", EmptyAndMissingPaths),
         ("Paths: a mod folder is found through a junction to Penumbra's folder", JunctionToRootIsFollowed),
+        ("Paths: a mod whose own folder is a junction is read, but not changed", JunctionAsModFolder),
+        ("Metadata: an IMC entry without the fields gear does not use is not doubled", ShortImcEntryIsNotDoubled),
         ("Paths: the planner reports redirects that leave the mod folder, per container", UnsafeLocalPaths),
     ];
 
@@ -329,6 +331,11 @@ internal static partial class GearConversionTests
         var empty = (JsonObject)JsonNode.Parse("""{"Type":"Eqp"}""")!;
         Assert.Equal("eqp", GearManipulations.Identity(empty));
         Assert.Equal("Eqp", GearManipulations.Describe(empty));
+        // Fields gear has no use for may be missing from an IMC entry, which is then the same one.
+        static string ImcIdentity(string fields) => GearManipulations.Identity((JsonObject)JsonNode.Parse(
+            $$"""{"Type":"Imc","Manipulation":{"ObjectType":"Equipment","PrimaryId":100,"Variant":1,"EquipSlot":"Body"{{fields}} } }""")!);
+        Assert.Equal(ImcIdentity(""","SecondaryId":0,"BodySlot":"Unknown" """), ImcIdentity(""));
+        Assert.True(ImcIdentity(""","SecondaryId":3""") != ImcIdentity("") && ImcIdentity(""","BodySlot":"Hair" """) != ImcIdentity(""), "a set one counts");
         Assert.Equal(null, GearManipulations.EqdpAbout((JsonObject)JsonNode.Parse(
             """{"Type":"Eqdp","Manipulation":{"Entry":2,"Gender":"Unknown","Race":"Midlander","SetId":100,"Slot":"Head"}}""")!));
 
@@ -1038,6 +1045,42 @@ internal static partial class GearConversionTests
             Assert.True(PathSafety.IsDirectChild(link, Path.Combine(root.Path, "Foo")), "Penumbra's folder set to the junction");
             Assert.True(!PathSafety.IsDirectChild(elsewhere.Path, Path.Combine(link, "Foo")), "the folder holding the junction is not it");
         });
+    }
+
+    private static void JunctionAsModFolder()
+    {
+        using var real = new TempDir();
+        using var mods = new TempDir();
+        Define(real, Holding([TopModel, "top.mdl"]));
+        real.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201b0001_a.mtrl"));
+        var link = Path.Combine(mods.Path, "mod");
+        WithJunction(link, real.Path, () =>
+        {
+            Assert.Equal(Path.Combine(link, "top.mdl"), PathSafety.ResolveRelative(link, "top.mdl"));
+            Assert.Throws<InvalidDataException>(() => PathSafety.ResolveRelative(link, @"..\top.mdl"));
+            var plan = new GearConversionPlanner(StandardGame()).Plan(link, new GearConversionRequest(Top, OtherTop, ConversionOutputMode.NewMod));
+            Assert.Unblocked(plan);
+            Assert.Equal(new[] { "chara/equipment/e0300/model/c0201e0300_top.mdl" }, Keys(plan.Result.Default).ToArray());
+            Assert.True(PathSafety.LinkedFolder(link)?.Contains(real.Path) == true, "says where it leads");
+            Assert.True(PathSafety.LinkedFolder(link + Path.DirectorySeparatorChar) != null, "also when spelled with a separator");
+        });
+        Assert.Equal(null, PathSafety.LinkedFolder(real.Path));
+    }
+
+    private static void ShortImcEntryIsNotDoubled()
+    {
+        using var mod = new TempDir();
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Top","DefaultData":{"Files":{"{{{TopModel}}}":"top.mdl"},"Manipulations":[
+              {"Type":"Imc","Manipulation":{"ObjectType":"Equipment","PrimaryId":100,"Variant":1,"EquipSlot":"Body",
+               "Entry":{"MaterialId":1,"DecalId":0,"VfxId":0,"MaterialAnimationId":0,"AttributeMask":1023,"SoundId":7} } }]} }
+            """);
+        mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201b0001_a.mtrl"));
+        var plan = PlanItem(mod, StandardGame(), Top, OtherTop, ConversionOutputMode.NewMod);
+        Assert.Unblocked(plan);
+        var entries = plan.Result.Default.ManipulationEntries().Where(m => Json.StringEquals(m["Type"], "Imc")).Select(m => m["Manipulation"]!).ToList();
+        Assert.True(entries.Count > 0 && entries.All(m => Json.GetInt(m["Entry"]!["SoundId"], 0) == 7), "the mod's entry is the one that counts");
+        Assert.Equal(entries.Count, entries.Select(m => Json.GetInt(m["Variant"], -1)).Distinct().Count());
     }
 
     /// <summary>

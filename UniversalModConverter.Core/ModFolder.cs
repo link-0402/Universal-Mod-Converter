@@ -41,8 +41,11 @@ public sealed class ModFolder(string root)
         // The folder itself has its parent as "current", and nothing above the mod folder is the mod's.
         if (current == null || current.Length < folder.Length) current = folder;
         if (_checkedFolders.Contains(current)) return;
-        if (current.Length > folder.Length) CheckFolder(folder, Path.GetDirectoryName(current));
-        PathSafety.RejectLink(current);
+        if (current.Length > folder.Length)
+        {
+            CheckFolder(folder, Path.GetDirectoryName(current));
+            PathSafety.RejectLink(current);
+        }
         _checkedFolders.Add(current);
     }
 }

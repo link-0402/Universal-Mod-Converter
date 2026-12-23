@@ -22,7 +22,18 @@ internal static partial class CustomizationExecutor
         {
             if (!task.CustomizationOutputKeys.Contains(GamePath.Normalize(key)) ||
                 task.MissingLocalFiles.Contains(GamePath.NormalizeLocal(local))) continue;
-            var file = PathSafety.ResolveRelative(modDirectory, GamePath.ToLocal(local));
+            string file;
+            try { file = PathSafety.ResolveRelative(modDirectory, GamePath.ToLocal(local)); }
+            catch (InvalidDataException)
+            {
+                hits.Add(new LeftoverHit
+                {
+                    FilePath = modDirectory,
+                    HitType = "missing",
+                    Detail = $"{container.Label}: {key} loads {local}, which is outside the mod folder.",
+                });
+                continue;
+            }
             if (File.Exists(file)) continue;
             hits.Add(new LeftoverHit
             {
@@ -49,7 +60,10 @@ internal static partial class CustomizationExecutor
         // A file another item loads stays as it is, whatever it is called; the converted one has a copy.
         var target = Target(task);
         var materials = CustomizationPaths.GetMaterialEndpoint(target);
-        bool OfOthers(string key) => !Moved(key) && !CustomizationPaths.Owns(key, target) && !CustomizationPaths.Owns(key, materials);
+        // So does a material under a root others load too: the converted one has a path of its own beside it.
+        var source = Source(task);
+        bool Shared(string key) => source is { } from && CustomizationPaths.IsSharedMaterial(key, from);
+        bool OfOthers(string key) => Shared(key) || !Moved(key) && !CustomizationPaths.Owns(key, target) && !CustomizationPaths.Owns(key, materials);
         var mod = PenumbraMod.Load(task.ModDirectory);
         VerifyFiles(mod, task.ModDirectory, planned, hits);
         var uses = new ModFileUses(mod, new ModFolder(task.ModDirectory));
@@ -71,13 +85,17 @@ internal static partial class CustomizationExecutor
             });
         }
 
-        // Left out of what is read: the names of such files, and what swaps name, which is the game's own.
+        // Left out of what is read: shared paths, the names of such files, and what swaps name, which is the game's own.
         foreach (var container in mod.Containers)
         {
             foreach (var (key, local) in container.FileEntries().ToList())
-                if (uses.Loading(Path.Combine(task.ModDirectory, GamePath.ToLocal(local)), OfOthers).Count > 0)
+                if (Shared(key))
+                    container.Files!.Remove(key);
+                else if (uses.Loading(Path.Combine(task.ModDirectory, GamePath.ToLocal(local)), OfOthers).Count > 0)
                     container.Files![key] = string.Empty;
-            foreach (var (key, _) in container.SwapEntries().ToList()) container.FileSwaps![key] = string.Empty;
+            foreach (var (key, _) in container.SwapEntries().ToList())
+                if (Shared(key)) container.FileSwaps!.Remove(key);
+                else container.FileSwaps![key] = string.Empty;
         }
         foreach (var jsonFile in PenumbraMod.DefinitionFiles(task.ModDirectory).Where(File.Exists))
         {

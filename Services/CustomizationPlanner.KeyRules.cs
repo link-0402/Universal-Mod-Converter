@@ -111,10 +111,7 @@ internal sealed partial class CustomizationPlanner
         /// customizations also load, and a copied hair skeleton's (other hairs may name it too).
         /// </summary>
         public bool IsShared(string key)
-            => _skeletonKeys.ContainsKey(Normalize(key)) ||
-               key.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) &&
-               CustomizationPaths.FindEndpoints(key).Any(e => CustomizationPaths.IsSharedMaterialRoot(e) &&
-                   (e == _source || e == CustomizationPaths.GetMaterialEndpoint(_source)));
+            => _skeletonKeys.ContainsKey(Normalize(key)) || CustomizationPaths.IsSharedMaterial(key, _source);
 
         public bool IsSharedMaterialFile(string localPath) => IsShared(localPath);
 

@@ -13,17 +13,25 @@ public static class CustomizationOutput
     /// the redirects of <paramref name="keys"/> (the game paths the conversion wrote) and of what
     /// their files load in turn, the metadata about <paramref name="target"/> itself, the groups
     /// and options still holding any of it, and the files those redirects load. Everything else
-    /// is removed. <paramref name="game"/> reads the game's files, which swaps load.
+    /// is removed, a redirect that leads out of the mod folder included.
+    /// <paramref name="game"/> reads the game's files, which swaps load.
     /// </summary>
     public static void KeepOnly(string directory, IReadOnlyCollection<string> keys, CustomizationPathEndpoint target,
         Action<string>? log = null, Func<string, byte[]?>? game = null)
     {
         var mod = PenumbraMod.Load(directory);
         var before = mod.Clone();
-        var kept = WithDependencies(new FileReferences(directory, game), mod, keys.Concat(ExtraSkeletonKeys(mod, target)).ToList());
+        var loads = new FileReferences(directory, game);
+        var kept = WithDependencies(loads, mod, keys.Concat(ExtraSkeletonKeys(mod, target)).ToList());
         var removed = 0;
         foreach (var container in mod.Containers)
         {
+            foreach (var (key, local) in container.FileEntries().ToList())
+                if (kept.Contains(GamePath.Normalize(key)) && loads.Find(local) == null)
+                {
+                    container.Files!.Remove(key);
+                    log?.Invoke($"Left out {key} of {container.Label}: its file, {local}, is outside the mod folder.");
+                }
             removed += Filter(container.Files, kept);
             removed += Filter(container.FileSwaps, kept);
             if (container.Manipulations is { } manipulations)
