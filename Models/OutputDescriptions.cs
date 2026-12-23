@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UniversalModConverter.Core;
-using UniversalModConverter.Session;
 
 namespace UniversalModConverter.Models;
 

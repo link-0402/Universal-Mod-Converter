@@ -79,7 +79,7 @@ public static class PathSafety
     /// <summary><paramref name="path"/> with every junction and symbolic link on the way resolved.</summary>
     public static string Resolved(string path)
     {
-        var full = Path.GetFullPath(path).TrimEnd('\\', '/');
+        var full = FullPath(path);
         for (var depth = 0; depth < 16; depth++)
         {
             string? resolved = null;
@@ -92,7 +92,7 @@ public static class PathSafety
                 break;
             }
             if (resolved == null) return full;
-            full = Path.GetFullPath(resolved).TrimEnd('\\', '/');
+            full = FullPath(resolved);
         }
         return full;
     }

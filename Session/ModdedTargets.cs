@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using UniversalModConverter.Services;
 
 namespace UniversalModConverter.Session;

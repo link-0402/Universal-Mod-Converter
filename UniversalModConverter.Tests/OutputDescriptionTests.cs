@@ -1,6 +1,5 @@
 using UniversalModConverter.Core;
 using UniversalModConverter.Models;
-using UniversalModConverter.Session;
 
 /// <summary>What the tooltip of the output options says, for every combination of what a plan can hold.</summary>
 internal static class OutputDescriptionTests

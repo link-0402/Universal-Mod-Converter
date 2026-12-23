@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -1309,22 +1308,16 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     GenderRaces.TryParse(Json.GetString(m["Race"]), Json.GetString(m["Gender"]), out var own) && own == race.Source &&
                     Json.TryGetInt(m["Entry"], out var skeleton))
                     skeletons.Add(skeleton);
-            if (Game(estFile) is { } est) AddOthers(est);
+            if (Game(estFile) is { } est)
+                try
+                {
+                    skeletons.UnionWith(ExtraSkeletonTable.Entries(est)
+                        .Where(e => e.Race == race.Source && e.SetId != _src.SetId).Select(e => (int)e.Skeleton));
+                }
+                catch (InvalidDataException) { /* PlanRaceSkeletons reports it. */ }
             foreach (var folder in skeletons.Select(s => GearSlots.ExtraSkeletonFolder(_src.Slot, race.Source, s)!))
                 files.UnionWith(_map.Keys.Where(p => p.StartsWith(folder, StringComparison.Ordinal)));
             return files;
-
-            // The table holds its count, then the set and race of each entry, then their skeletons.
-            void AddOthers(byte[] table)
-            {
-                try { ExtraSkeletonTable.Skeletons(table, race.Source); }
-                catch (InvalidDataException) { return; } // PlanRaceSkeletons reports it.
-                var count = (int)BinaryPrimitives.ReadUInt32LittleEndian(table);
-                for (var i = 0; i < count; i++)
-                    if (BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(4 + i * 4 + 2)) == race.Source &&
-                        BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(4 + i * 4)) != _src.SetId)
-                        skeletons.Add(BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(4 + count * 4 + i * 2)));
-            }
         }
 
         /// <summary>
@@ -1893,7 +1886,6 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 var model = MdlFile.Read(data);
                 var report = MdlRaceConverter.Convert(model, _route!.Materialize(model.Bones));
                 var output = model.Write();
-                _ = MdlFile.Read(output);
                 _plan.Changes.Add(new GearPlanChange("Model", origin, RaceNames.Name(from),
                     $"reshaped for {RaceNames.Name(to)} ({report.VertexCount} vertices)"));
                 var unresolved = report.BoneResolutions.Where(r => r.Strategy == BoneResolutionStrategy.Identity)

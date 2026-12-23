@@ -357,24 +357,12 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         foreach (var (full, (gamePaths, sourcePaths, options)) in targets.OrderBy(t => t.Key, StringComparer.OrdinalIgnoreCase))
         {
             var replacements = MaterialReplacements(task, full, renames.GetValueOrDefault(full, full));
-            IReadOnlyList<MdlMeshGroup> groups = [];
-            string? error = null;
-            try
-            {
-                groups = MdlMeshGroups.Describe(File.ReadAllBytes(full))
-                    .Select(g => replacements.TryGetValue(g.Material, out var material)
-                        ? g with { Material = material, IsSkin = ResourceReferences.IsSkinMaterial(material) }
-                        : g)
-                    .ToList();
-            }
-            catch (UnsupportedMdlVersionException ex) when (ex.Version == MdlFile.Version5)
-            {
-                error = "MDL version 5 models cannot be edited. Re-export the model with a current tool.";
-            }
-            catch (Exception ex)
-            {
-                error = $"The model cannot be read: {ex.Message}";
-            }
+            var (groups, error) = MdlMeshGroups.TryDescribe(() => File.ReadAllBytes(full));
+            groups = groups
+                .Select(g => replacements.TryGetValue(g.Material, out var material)
+                    ? g with { Material = material, IsSkin = ResourceReferences.IsSkinMaterial(material) }
+                    : g)
+                .ToList();
             var local = Path.GetRelativePath(folder.Root, renames.GetValueOrDefault(full, full));
             result.Add(new GearOutputModel(local, [.. gamePaths.Distinct(StringComparer.Ordinal)], [.. options], null, groups,
                 error, full, [.. sourcePaths.Distinct(StringComparer.Ordinal)]));
@@ -1778,7 +1766,6 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 var deformationPlan = route.Materialize(model.Bones, hierarchy.StepSkeletons, hierarchy.SourceSkeleton);
                 var report = MdlRaceConverter.Convert(model, deformationPlan, neck);
                 var output = model.Write();
-                _ = MdlFile.Read(output);
                 if (report.NeckProblem != null)
                     task.Diagnostics.Add(new PlanDiagnostic("neck_not_fitted",
                         $"{Path.GetFileName(filePath)}: the neck is not fitted to {RaceNames.Describe(targetRace)} bodies " +

@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Ui;
 using Dalamud.Bindings.ImGui;

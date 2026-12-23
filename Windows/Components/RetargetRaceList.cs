@@ -117,7 +117,7 @@ internal sealed class RetargetRaceList(ConverterSession session)
             ConversionOutputMode.InPlace when session.AnimationSlotGroups
                                           => $"{RaceNames.Describe(race)}, the race it is retargeted from. In slot groups it keeps " +
                                              "its animation, in a group of its own like the ticked races'.",
-            ConversionOutputMode.AddToMod =>$"{RaceNames.Describe(race)}, the race it is retargeted from. Adding to this mod always " +
+            ConversionOutputMode.AddToMod => $"{RaceNames.Describe(race)}, the race it is retargeted from. Adding to this mod always " +
                                              "keeps its animation.",
             ConversionOutputMode.InPlace when session.NewModKeepsWholeMod
                                           => $"{RaceNames.Describe(race)}, the race it is retargeted from. A new mod copying the " +

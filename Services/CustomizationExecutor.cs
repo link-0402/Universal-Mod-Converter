@@ -348,7 +348,6 @@ internal static class CustomizationExecutor
         var outputHash = MdlRaceConverter.Hash(output);
         if (!string.Equals(outputHash, change.OutputHash, StringComparison.Ordinal))
             throw new InvalidDataException($"MDL conversion output changed since preview: {change.FilePath}");
-        _ = MdlFile.Read(output);
         File.WriteAllBytes(change.FilePath, output);
         log($"Deformed MDL geometry: {Path.GetFileName(change.FilePath)} " +
             $"({report.VertexCount} vertices, {report.ShapeVertexCount} shape vertices)");

@@ -9,12 +9,8 @@ using Lumina.Excel.Sheets;
 namespace UniversalModConverter.Services;
 
 /// <summary>
-/// Provides two capabilities:
-/// <list type="bullet">
-/// <item>Scan a Penumbra mod directory and detect which game items (slot + model ID) it
-///       already replaces, resolved to human-readable names from game data.</item>
-/// <item>List the game's items of a slot to let the user pick a target item.</item>
-/// </list>
+/// What the game's data holds: the items of each slot, the hair, faces, tails and ears of each race, and the files
+/// the planners read; and with their names, what a mod changes (<see cref="ScanModForItems"/>).
 /// </summary>
 public sealed partial class GameDataService : IGameFileProvider
 {

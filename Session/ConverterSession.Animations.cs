@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using UniversalModConverter.Services;
 
 namespace UniversalModConverter.Session;

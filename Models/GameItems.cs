@@ -1,6 +1,4 @@
-using UniversalModConverter.Models;
-
-namespace UniversalModConverter.Services;
+namespace UniversalModConverter.Models;
 
 /// <summary>A face, hair, tail or ear ID a player can choose.</summary>
 /// <param name="Label">Display name, e.g. "Face 101 (Keeper of the Moon)".</param>

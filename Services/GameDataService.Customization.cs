@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using Lumina.Excel.Sheets;
 
 namespace UniversalModConverter.Services;

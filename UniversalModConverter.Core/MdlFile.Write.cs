@@ -21,7 +21,6 @@ public sealed partial class MdlFile
 
         var stringOffsets = WriteStrings(w, stream);
 
-        var radiusPosition = stream.Position;
         WriteModelHeader(w, ModelHeader with
         {
             MeshCount = checked((ushort)Meshes.Length),
