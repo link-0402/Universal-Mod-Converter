@@ -90,6 +90,8 @@ public sealed record SkeletonDescription(string Name, ImmutableArray<SkeletonBon
 /// borrowed from another race (<see cref="Convert"/>): local rotations copied, translations mapped by
 /// the rests' lengths, then the feet planted on the floor (<see cref="RaceFeet"/>). Not an additive clip: it holds moves off the
 /// reference, and copied rotations would add what the two rests differ to every frame.</item>
+/// <item>A bone the other race hangs from another bone follows its parent there and keeps its own move (<see cref="Rehang"/>,
+/// Instant Edit's 21fd74f2), in additive clips too.</item>
 /// <item>Otherwise rotation and scale are transferred relative to each skeleton's reference pose
 /// (<see cref="Transfer"/>), so a bone at rest stays at the target's rest.</item>
 /// <item>Bones the target does not have are dropped; their motion is folded into their children,
@@ -116,6 +118,8 @@ public sealed class SkeletonRetarget
     // How far each bone's move from rest is stretched by Transfer: the bones that place the body (the hips under n_root) by the
     // ratio of the two rests' heights, every other bone 1 (IE: a lying pose of a taller race sank 7.8 cm otherwise).
     private readonly float[] _placementScales;
+    // Set for the bones another race hangs from another bone, additive clips included.
+    private readonly Rehang?[] _rehangs;
     private readonly BoneTransform[] _sourceReferences;
     private readonly BoneTransform[] _targetReferences;
 
@@ -161,6 +165,7 @@ public sealed class SkeletonRetarget
         _targetRest = new BoneTransform[count];
         _targetHelpers = new BoneTransform[count];
         _placementScales = new float[count];
+        _rehangs = new Rehang?[count];
         _sourceReferences = source.Bones.Select(b => b.Reference).ToArray();
         _targetReferences = target.Bones.Select(b => b.Reference).ToArray();
 
@@ -177,6 +182,7 @@ public sealed class SkeletonRetarget
             _sourceRest[i] = Collapse(source, _sourceReferences, i, a);
             _targetRest[i] = Collapse(target, _targetReferences, BoneMap[i], b);
             _placementScales[i] = PlacementScale(a < 0 || source.Bones[a].Parent < 0, _sourceRest[i], _targetRest[i]);
+            if (convertsRace && (a < 0 ? -1 : BoneMap[a]) != b) _rehangs[i] = Rehang.Between(source, i, a, target, BoneMap[i], b);
 
             // Target bones between this bone and its shared ancestor stay at rest, so their
             // combined reference transform is divided out of the retargeted result.
@@ -243,7 +249,7 @@ public sealed class SkeletonRetarget
             if (sample.Near(_sourceRest[i], 1e-6f) && !(_convertsRace && _tracked[i])) continue;
 
             var mappedAncestor = _sourceAncestors[i] < 0 ? -1 : BoneMap[_sourceAncestors[i]];
-            if (mappedAncestor != _targetAncestors[i])
+            if (_rehangs[i] == null && mappedAncestor != _targetAncestors[i])
             {
                 // The bone hangs off a different ancestor on the target: transfer in model space. At rest it follows its
                 // target parent instead: the move is in the source's metres, which on a smaller body lead off it.
@@ -256,13 +262,46 @@ public sealed class SkeletonRetarget
                 continue;
             }
 
-            var retargeted = _convertsRace
-                ? Convert(sample, _sourceRest[i], _targetRest[i])
+            var retargeted = _rehangs[i] is { } hung ? hung.Lay(sample, _sourceRest[i], _targetRest[i])
+                : _convertsRace ? Convert(sample, _sourceRest[i], _targetRest[i])
                 : Transfer(sample, _sourceRest[i], _targetRest[i], _placementScales[i]);
             result[dest] = PoseMath.Relative(_targetHelpers[i], retargeted);
         }
         _feet?.Plant(values, result);
         return result;
+    }
+
+    /// <summary>
+    /// How the move of a bone off its rest goes onto a race that hangs it from another bone (the IVCS pec bones: j_sebo_b on some
+    /// races, j_sebo_c on the others). The bone follows its parent there and keeps its own move in the body's axes:
+    /// <paramref name="Turn"/> is from its parent's axes at rest to the other's, <paramref name="Scale"/> the ratio of the heights it
+    /// rests at. Copied, its rotation would be off by what the two rests differ (83 degrees); moved in model space, it left a body
+    /// of another size.
+    /// </summary>
+    private readonly record struct Rehang(Quaternion Turn, float Scale)
+    {
+        /// <summary>
+        /// For <paramref name="bone"/> under <paramref name="parent"/> (-1: none) and <paramref name="targetBone"/> under
+        /// <paramref name="targetParent"/>, the bones the moves are relative to.
+        /// </summary>
+        public static Rehang Between(SkeletonDescription source, int bone, int parent, SkeletonDescription target, int targetBone, int targetParent)
+        {
+            var from = PoseMath.ModelSpace(source, source.Bones.Select(b => b.Reference).ToArray());
+            var to = PoseMath.ModelSpace(target, target.Bones.Select(b => b.Reference).ToArray());
+            var turn = Quaternion.Inverse(targetParent < 0 ? Quaternion.Identity : to[targetParent].Rotation) *
+                (parent < 0 ? Quaternion.Identity : from[parent].Rotation);
+            return new(Quaternion.Normalize(turn), PlacementScale(true, from[bone], to[targetBone]));
+        }
+
+        /// <summary><paramref name="value"/>'s move off <paramref name="sourceRest"/>, laid on <paramref name="targetRest"/>.</summary>
+        public BoneTransform Lay(BoneTransform value, BoneTransform sourceRest, BoneTransform targetRest)
+        {
+            if (Math.Abs(sourceRest.Scale.X * sourceRest.Scale.Y * sourceRest.Scale.Z) < 1e-12f)
+                throw new InvalidDataException("Cannot retarget from a reference pose with zero scale.");
+            return new(targetRest.Position + Vector3.Transform(value.Position - sourceRest.Position, Turn) * Scale,
+                Quaternion.Normalize(Turn * value.Rotation * Quaternion.Inverse(sourceRest.Rotation) * Quaternion.Inverse(Turn) * targetRest.Rotation),
+                targetRest.Scale * (value.Scale / sourceRest.Scale));
+        }
     }
 
     /// <summary>

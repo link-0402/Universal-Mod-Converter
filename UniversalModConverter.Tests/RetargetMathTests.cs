@@ -17,6 +17,7 @@ internal static class RetargetMathTests
         ("Deprecated-additive tracks encode as the game applies them", RetargetDeprecatedAdditive),
         ("A retarget with partitions refuses a bone outside the target's partition", RetargetPartitions),
         ("A bone that hangs elsewhere on the target keeps its move in model space", RetargetReparentedBone),
+        ("A race rebuild keeps a bone the other race hangs from another one on the body", RetargetRaceOtherParent),
         ("A bone the target adds in between stays at rest", RetargetAddedBone),
     ];
 
@@ -313,6 +314,54 @@ internal static class RetargetMathTests
         pose[2] = Rest(source)[2];
         var beside = Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)), ("j_hand", 2, new(1, 0, 0)));
         Assert.Equal(beside.Bones[3].Reference, new SkeletonRetarget(source, beside, [], []).Map(pose)[3]);
+    }
+
+    /// <summary>
+    /// The IVCS pec bones hang from j_sebo_b on some races and j_sebo_c on the others, resting about 83 degrees apart. A tracked one
+    /// took the whole body's travel turned by that: 50 cm off the chest with the hips 40 cm down (measured offline 2026-12-23).
+    /// </summary>
+    private static void RetargetRaceOtherParent()
+    {
+        static SkeletonDescription Chest(bool other)
+        {
+            (string Name, int Parent, Vector3 Position, Quaternion Rotation)[] bones =
+            [
+                ("n_root", -1, Vector3.Zero, Quaternion.Identity),
+                ("n_hara", 0, new(0, 1, 0), Quaternion.Identity),
+                ("j_sebo_b", 1, new(0, 1.2f, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2)),
+                ("j_sebo_c", 2, new(0, 1.35f, -.02f), Quaternion.CreateFromYawPitchRoll(0, .3f, MathF.PI / 2)),
+                ("iv_kyokin_phys_l", other ? 3 : 2, new(.08f, 1.33f, .1f), other ? Quaternion.CreateFromYawPitchRoll(1.4f, .2f, .3f) : Quaternion.Identity),
+            ];
+            var model = bones.Select(b => new BoneTransform(other ? b.Position * Ratio : b.Position, b.Rotation, Vector3.One)).ToArray();
+            return new(other ? "other" : "source", [.. bones.Select((b, i) => new SkeletonBone(b.Name, (short)b.Parent,
+                b.Parent < 0 ? model[i] : PoseMath.Relative(model[b.Parent], model[i])))], [], [], []);
+        }
+        const int hips = 1, upper = 3, pec = 4;
+        var swing = Quaternion.CreateFromAxisAngle(Vector3.Normalize(new(1, .5f, 0)), .25f);
+        var shift = new Vector3(.01f, -.02f, .015f);
+        foreach (var reverse in new[] { false, true })
+        {
+            var (source, other) = (Chest(reverse), Chest(!reverse));
+            var (rest, otherRest) = (PoseMath.ModelSpace(source, Rest(source)), PoseMath.ModelSpace(other, Rest(other)));
+            var size = reverse ? 1 / Ratio : Ratio;
+            foreach (sbyte hint in new sbyte[] { 0, 1 })
+            {
+                var retarget = new SkeletonRetarget(source, other, [], [], null, convertsRace: true, hint);
+                var how = $"Hint {hint}, from {source.Bones[source.Bones[pec].Parent].Name} to {other.Bones[other.Bones[pec].Parent].Name}";
+                var pose = Rest(source);
+                pose[hips] = pose[hips] with { Position = pose[hips].Position - new Vector3(0, .4f, 0) };
+                pose[upper] = pose[upper] with { Rotation = Quaternion.Normalize(pose[upper].Rotation * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .35f)) };
+                var still = retarget.Map(pose)[pec];
+                Assert.True(still.Near(other.Bones[pec].Reference, 1e-4f), $"{how}: at rest with the hips down and the spine bent, it is at {still}.");
+
+                // Its own move, in the body's axes, seen with the rest of the body at rest.
+                var moved = new BoneTransform(rest[pec].Position + shift, Quaternion.Normalize(swing * rest[pec].Rotation), Vector3.One);
+                pose[pec] = PoseMath.Relative(rest[source.Bones[pec].Parent], moved);
+                var got = PoseMath.Compose(otherRest[other.Bones[pec].Parent], retarget.Map(pose)[pec]);
+                Assert.True(Vector3.Distance(got.Position, otherRest[pec].Position + shift * size) < 1e-4f &&
+                            Degrees(got.Rotation, swing * otherRest[pec].Rotation) < .05f, $"{how}: its own move ends at {got}.");
+            }
+        }
     }
 
     private static void RetargetAddedBone()
