@@ -32,7 +32,8 @@ public sealed class MainWindow : LinkUi.ToolWindow
     private readonly ModBrowserPanel  _browser;
     private readonly ConversionCards  _cards;
     private readonly QueuePanel       _queue;
-    private readonly ActionPanels     _actions;
+    private readonly OutputPanel      _output;
+    private readonly ApplyPanel       _apply;
     private readonly ResultView       _result;
     private readonly PlanView         _plan;
     private readonly LogView          _log;
@@ -49,7 +50,8 @@ public sealed class MainWindow : LinkUi.ToolWindow
         _browser = new ModBrowserPanel(_session);
         _cards   = new ConversionCards(_session);
         _queue   = new QueuePanel(_session, plugin.PartsWindow);
-        _actions = new ActionPanels(_session, plugin.Configuration, _confirm);
+        _output  = new OutputPanel(_session);
+        _apply   = new ApplyPanel(_session, plugin.Configuration, _confirm);
         _result  = new ResultView(_session, _confirm);
         _plan    = new PlanView(_session);
         _log     = new LogView(_session.Log);
@@ -200,8 +202,8 @@ public sealed class MainWindow : LinkUi.ToolWindow
         Widgets.BeginAutoCard("##OutputCard");
         try
         {
-            _actions.DrawOutput();
-            _actions.DrawActions();
+            _output.DrawOutput();
+            _apply.DrawActions();
         }
         finally { Widgets.EndAutoCard(); }
         _result.Draw();
