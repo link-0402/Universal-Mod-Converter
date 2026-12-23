@@ -61,9 +61,9 @@ internal sealed class SkeletonHierarchyService(
     {
         try
         {
-            var resolvedPath = FollowFileSwaps(Normalize(gamePath), resources.FileSwaps);
+            var (loadedPath, localPath) = Loaded(gamePath, resources);
             byte[]? bytes;
-            if (resources.Files.TryGetValue(resolvedPath, out var localPath))
+            if (localPath != null)
             {
                 if (!File.Exists(localPath))
                     throw new FileNotFoundException("Mapped SKLB file does not exist.", localPath);
@@ -71,13 +71,13 @@ internal sealed class SkeletonHierarchyService(
             }
             else
             {
-                if (_gameCache.TryGetValue(resolvedPath, out var cached)) return cached;
-                bytes = gameData.ReadFile(resolvedPath);
-                if (bytes == null) throw new FileNotFoundException("Game SKLB file was not found.", resolvedPath);
+                if (_gameCache.TryGetValue(loadedPath, out var cached)) return cached;
+                bytes = gameData.ReadFile(loadedPath);
+                if (bytes == null) throw new FileNotFoundException("Game SKLB file was not found.", loadedPath);
             }
 
             var hierarchy = hierarchyReader.Read(bytes);
-            if (!resources.Files.ContainsKey(resolvedPath)) _gameCache[resolvedPath] = hierarchy;
+            if (localPath == null) _gameCache[loadedPath] = hierarchy;
             return hierarchy;
         }
         catch (Exception ex)
@@ -102,10 +102,8 @@ internal sealed class SkeletonHierarchyService(
         byte[]? estBytes = null;
         try
         {
-            var resolvedEstPath = FollowFileSwaps(estPath, resources.FileSwaps);
-            estBytes = resources.Files.TryGetValue(resolvedEstPath, out var localPath)
-                ? File.ReadAllBytes(localPath)
-                : gameData.ReadFile(resolvedEstPath);
+            var (loadedPath, localPath) = Loaded(estPath, resources);
+            estBytes = localPath != null ? File.ReadAllBytes(localPath) : gameData.ReadFile(loadedPath);
         }
         catch (Exception ex)
         {
@@ -134,26 +132,25 @@ internal sealed class SkeletonHierarchyService(
             {
                 // An entry naming a skeleton nobody has (entry 1, mostly) means none.
                 var path = extra.Skeleton(current, skeletonId);
-                string resolved;
-                try { resolved = FollowFileSwaps(path, resources.FileSwaps); }
-                catch (InvalidDataException) { return path; } // TryLoad reports the cycle.
-                return resources.Files.ContainsKey(resolved) || gameData.FileExists(resolved) ? path : null;
+                var (loadedPath, localPath) = Loaded(path, resources);
+                return localPath != null || gameData.FileExists(loadedPath) ? path : null;
             }
             race = pbd.GetParentRace(current);
         }
         return null;
     }
 
-    private static string FollowFileSwaps(string path, IReadOnlyDictionary<string, string> swaps)
+    /// <summary>
+    /// What the game loads at <paramref name="gamePath"/>: the mod's file there (<c>Local</c>), or the game's own at
+    /// <c>Path</c>. Penumbra looks a path up once, so a swap loads the game's file, whatever the mod has at that path. Where
+    /// one option has a file and another a swap, the swap counts.
+    /// </summary>
+    private static (string Path, string? Local) Loaded(string gamePath, ModResourceIndex resources)
     {
-        var current = Normalize(path);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (swaps.TryGetValue(current, out var next))
-        {
-            if (!seen.Add(current)) throw new InvalidDataException($"File-swap cycle includes '{current}'.");
-            current = Normalize(next);
-        }
-        return current;
+        var path = Normalize(gamePath);
+        return resources.FileSwaps.TryGetValue(path, out var swapped)
+            ? (Normalize(swapped), null)
+            : (path, resources.Files.GetValueOrDefault(path));
     }
 
     internal static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');

@@ -25,6 +25,7 @@ internal static class SkeletonHierarchyServiceTests
         ("Skeletons: a tail has no extra skeleton", TailHasNone),
         ("Skeletons: a swap to a file only the game has is followed", SwapToGameFile),
         ("Skeletons: a swapped EST table is the game's file at the swap", SwappedTable),
+        ("Skeletons: a swap is followed once, and never to a file of the mod's", SwapNeverLoadsModFile),
         ("Skeletons: the mod's own skeleton and table are read before the game's", ModFilesFirst),
         ("Skeletons: a mod's skeleton that is missing or unreadable is a warning", BrokenModSkeleton),
         ("Skeletons: a table that cannot be read or is cut off is a warning", BrokenTable),
@@ -199,6 +200,32 @@ internal static class SkeletonHierarchyServiceTests
         game[HairSkeleton(801, 51)] = Sklb("swapped:a");
         Assert.Equal("a:cat swapped:a", Bones(Resolve(game, new(AssetKind.Hair, 801, 5), 101, Mod(swaps: [(HairTable, other)])).SourceSkeleton));
     }
+
+    private static void SwapNeverLoadsModFile() => WithFolder(folder =>
+    {
+        const string other = "chara/xls/charadb/other.est";
+        var game = BaseGame();
+        game[Base(1401)] = Sklb("a:raen");
+        game[HairTable] = TestAssets.CreateEst((5, 801, 50));
+        game[other] = TestAssets.CreateEst((5, 801, 51));
+        game[HairSkeleton(801, 51)] = Sklb("own:a");
+        game[HairSkeleton(1401, 70)] = Sklb("swapped:a");
+        // The mod has files of its own where its swaps lead, for what loads those paths itself.
+        var mod = Mod(files:
+        [
+            (Base(1401), folder("base.sklb", Sklb("a:mod"))),
+            (other, folder("other.est", TestAssets.CreateEst((5, 801, 52)))),
+            (HairSkeleton(1401, 70), folder("hair.sklb", Sklb("mod:a"))),
+        ], swaps: [(Base(801), Base(1401)), (HairTable, other), (HairSkeleton(801, 51), HairSkeleton(1401, 70))]);
+        var result = Resolve(game, new(AssetKind.Hair, 801, 5), 101, mod);
+        Assert.Equal("a:raen swapped:a", Bones(result.SourceSkeleton));
+        Assert.Equal(0, result.Warnings.Count);
+
+        // Two skeletons swapped for each other are no cycle.
+        result = Resolve(game, new(AssetKind.Tail, 801, 2), 101, Mod(swaps: [(Base(801), Base(1401)), (Base(1401), Base(801))]));
+        Assert.Equal("a:raen", Bones(result.SourceSkeleton));
+        Assert.Equal(0, result.Warnings.Count);
+    });
 
     private static void ModFilesFirst() => WithFolder(folder =>
     {

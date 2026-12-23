@@ -81,6 +81,7 @@ internal static partial class CustomizationPlannerTests
         ("Planner: tail bones on Viera ears are reported", TailBonesOnEars),
         ("Planner: a model that is old or unreadable is converted within its race, without its parts", ModelsWithoutParts),
 
+        ("Executor: a source path in a list, and a redirect with brackets in its path, are changed as planned", ListsAndBrackets),
         ("Executor: a plan is not written over a mod that changed since", ModChangedSince),
         ("Executor: whatever is left of the source is listed", LeftoversListed),
     ];
@@ -226,9 +227,10 @@ internal static partial class CustomizationPlannerTests
 
     private static void EntriesWithoutFile()
     {
-        // A path outside the mod folder and a number, both for another tail.
+        // Two paths outside the mod folder and a number, all for another tail.
         using var mod = new TempMod();
-        mod.Meta(Files((Model(Tail(801, 2)), "tail.mdl"), (Model(Tail(801, 9)), "C:/elsewhere/tail.mdl"), (TailTex(9), "5")).Replace("\"5\"", "5"));
+        mod.Meta(Files((Model(Tail(801, 2)), "tail.mdl"), (Model(Tail(801, 9)), "C:/elsewhere/tail.mdl"), (TailMtrl(9), "../elsewhere/tail.mtrl"),
+            (TailTex(9), "5")).Replace("\"5\"", "5"));
         mod.File("tail.mdl", TestAssets.CreateMdl(material: Skin));
         var game = new FakeGame();
         var task = Plan(mod, game, Tail(801, 2), Tail(801, 3));
@@ -238,6 +240,7 @@ internal static partial class CustomizationPlannerTests
         var files = PenumbraMod.Load(mod.Path).Default.Files!;
         Assert.Equal("tail.mdl", Json.GetString(files[Model(Tail(801, 3))]));
         Assert.Equal("C:/elsewhere/tail.mdl", Json.GetString(files[Model(Tail(801, 9))]));
+        Assert.Equal("../elsewhere/tail.mtrl", Json.GetString(files[TailMtrl(9)]));
         Assert.Equal(5, Json.GetInt(files[TailTex(9)], 0));
     }
 
@@ -1176,6 +1179,21 @@ internal static partial class CustomizationPlannerTests
     }
 
     // ── Writing and checking ────────────────────────────────────────────────
+
+    private static void ListsAndBrackets()
+    {
+        using var mod = new TempMod();
+        static string Odd(ushort id) => "Old [v1].x/" + Model(Tail(801, id));
+        mod.File(PenumbraMod.MetaFileName, Encoding.UTF8.GetBytes($$"""
+            {"FileVersion":4,"Name":"Mod","ModTags":["tail","replaces c0801/obj/tail/t0002"],
+             "DefaultData":{ {{Files((Odd(2), Model(Tail(801, 2))), (Model(Tail(801, 2)), Model(Tail(801, 2))))}} } }
+            """));
+        mod.File(Model(Tail(801, 2)), TestAssets.CreateMdl(material: Skin));
+        var game = new FakeGame();
+        var result = Apply(mod, game, Plan(mod, game, Tail(801, 2), Tail(801, 3)));
+        Assert.Equal(new[] { "tail", "replaces c0801/obj/tail/t0003" }, result.Meta["ModTags"]!.AsArray().Select(t => Json.GetString(t)!).ToArray());
+        Assert.Equal(new[] { $"{Odd(3)} = {Model(Tail(801, 3))}", $"{Model(Tail(801, 3))} = {Model(Tail(801, 3))}" }, Entries(result.Default));
+    }
 
     private static void ModChangedSince()
     {

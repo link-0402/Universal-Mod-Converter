@@ -208,15 +208,24 @@ internal static class CustomizationExecutor
             }
 
             var last = segments[^1];
+            // A text in a list, such as one of the mod's tags.
+            if (last.Kind == PathSegKind.Index)
+            {
+                if (current is not JsonArray list || Replaced(list[last.Index]!, change) is not { } text) return false;
+                list[last.Index] = text;
+                return true;
+            }
             if (current is not JsonObject parent) return false;
             if (isKeyChange) return parent[last.Name] is JsonObject redirects && ChangeKey(redirects, change);
-            if (last.Kind == PathSegKind.Index || parent[last.Name] is not { } value) return false;
-            return change.ChangeType switch
+            if (parent[last.Name] is not { } value) return false;
+            switch (change.ChangeType)
             {
-                JsonChangeTypes.NumericId when last.Kind == PathSegKind.Property       => ReplaceId(parent, last.Name, value, change),
-                JsonChangeTypes.NumericIdString when last.Kind == PathSegKind.Property => ReplaceIdText(parent, last.Name, value, change),
-                _                                                                      => ReplaceText(parent, last.Name, value, change),
-            };
+                case JsonChangeTypes.NumericId when last.Kind == PathSegKind.Property:       return ReplaceId(parent, last.Name, value, change);
+                case JsonChangeTypes.NumericIdString when last.Kind == PathSegKind.Property: return ReplaceIdText(parent, last.Name, value, change);
+            }
+            if (Replaced(value, change) is not { } replaced) return false;
+            parent[last.Name] = replaced;
+            return true;
         }
         catch { return false; }
     }
@@ -279,13 +288,12 @@ internal static class CustomizationExecutor
         return true;
     }
 
-    private static bool ReplaceText(JsonObject parent, string name, JsonNode value, JsonFieldChange change)
+    /// <summary>A text with the change made, or null when it does not hold what the change replaces.</summary>
+    private static string? Replaced(JsonNode value, JsonFieldChange change)
     {
         var text = value.GetValue<string>();
         var replaced = text.Replace(change.OldValue, change.NewValue, StringComparison.OrdinalIgnoreCase);
-        if (replaced == text) return false;
-        parent[name] = replaced;
-        return true;
+        return replaced == text ? null : replaced;
     }
 
     /// <summary>
@@ -368,10 +376,13 @@ internal static class CustomizationExecutor
             {
                 i++;
                 int start = i;
-                while (i < path.Length && path[i] != ']') i++;
+                // A redirect's game path comes last, and may hold any sign, brackets too.
+                var isGamePath = segs is [.., { Kind: PathSegKind.Property, Name: "Files" or "FileSwaps" }];
+                i = isGamePath ? path.LastIndexOf(']') : path.IndexOf(']', i);
+                if (i < start) i = path.Length;
                 var inner = path[start..i];
                 i++; // skip ']'
-                if (int.TryParse(inner, out int idx))
+                if (!isGamePath && int.TryParse(inner, out int idx))
                     segs.Add(new PathSeg(PathSegKind.Index, string.Empty, idx));
                 else
                     segs.Add(new PathSeg(PathSegKind.Key, inner, 0));

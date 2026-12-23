@@ -683,8 +683,11 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             {
                 if (obj["Files"] is JsonObject filesObject)
                     foreach (var (gamePath, value) in filesObject)
-                        if (value is JsonValue v && v.TryGetValue<string>(out var local) && !Path.IsPathRooted(local))
-                            files[Normalize(gamePath)] = folder.Resolve(local.Replace('/', Path.DirectorySeparatorChar));
+                    {
+                        if (value is not JsonValue v || !v.TryGetValue<string>(out var local) || Path.IsPathRooted(local)) continue;
+                        try { files[Normalize(gamePath)] = folder.Resolve(local.Replace('/', Path.DirectorySeparatorChar)); }
+                        catch (InvalidDataException) { /* a path outside the mod folder is no file of the mod's */ }
+                    }
                 if (obj["FileSwaps"] is JsonObject fileSwaps)
                     foreach (var (gamePath, value) in fileSwaps)
                         if (value is JsonValue v && v.TryGetValue<string>(out var target))
