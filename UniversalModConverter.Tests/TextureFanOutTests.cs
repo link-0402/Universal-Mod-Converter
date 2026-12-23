@@ -38,7 +38,7 @@ internal static class TextureFanOutTests
         mod.File("skin.mtrl", [1]);
         var plan = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(Skin(201), TextureFanOutLayout.AddPathsToOptions, false, Skin(1601)));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(Enumerable.Range(1, 5).Select(v => $"chara/human/c1601/obj/body/b0001/material/v{v:D4}/mt_c1601b0001_a.mtrl").ToArray(),
             plan.Result.Default.Files!.Select(p => GamePath.Normalize(p.Key)).Where(k => k.Contains("c1601")).Order(StringComparer.Ordinal).ToArray());
 
@@ -49,7 +49,7 @@ internal static class TextureFanOutTests
         foreach (var v in Enumerable.Range(1, 5)) hrothgar.File($"v{v}.mtrl", [(byte)v]);
         var back = new TextureFanOutPlanner(new FakeGame()).Plan(hrothgar.Path,
             Request(Skin(1601), TextureFanOutLayout.AddPathsToOptions, false, Skin(201)));
-        Assert.True(!back.HasBlockers, string.Join("; ", back.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(back);
         var added = back.Result.Default.Files!.Where(p => GamePath.Normalize(p.Key).Contains("c0201")).ToList();
         Assert.Equal(new[] { SkinMtrl }, added.Select(p => GamePath.Normalize(p.Key)).ToArray());
         Assert.Equal("v1.mtrl", added.Single().Value!.GetValue<string>());
@@ -69,12 +69,12 @@ internal static class TextureFanOutTests
         var dead = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(source, TextureFanOutLayout.AddPathsToOptions, false, Skin(201) with { ModelId = 101 }));
         Assert.True(dead.Diagnostics.Any(d => d.Code == "invalid_target" && d.IsBlocker && d.Message.Contains("0101")),
-            string.Join("; ", dead.Diagnostics.Select(d => d.Message)));
+            dead.Diagnostics.Messages());
         Assert.True(dead.Result.Default.Files!.Count == 1, "no path for a body the race does not have is written");
 
         var plan = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(source, TextureFanOutLayout.AddPathsToOptions, false, Skin(201)));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Result.Default.Files!.Select(p => GamePath.Normalize(p.Key))
                 .Contains("chara/human/c0201/obj/body/b0001/texture/c0201b0001_base.tex"),
             string.Join(", ", plan.Result.Default.Files!.Select(p => p.Key)));
@@ -87,7 +87,7 @@ internal static class TextureFanOutTests
         raen.File("skin.tex", [1]);
         var toXaela = new TextureFanOutPlanner(new FakeGame()).Plan(raen.Path,
             Request(Skin(201), TextureFanOutLayout.AddPathsToOptions, false, source));
-        Assert.True(!toXaela.HasBlockers, string.Join("; ", toXaela.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(toXaela);
         Assert.True(toXaela.Result.Default.Files!.Select(p => GamePath.Normalize(p.Key)).Contains(xaela),
             string.Join(", ", toXaela.Result.Default.Files!.Select(p => p.Key)));
     }
@@ -118,7 +118,7 @@ internal static class TextureFanOutTests
         // Another ID loads from its own shared root: the paths go there, once for both races that share it.
         var other = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(source, TextureFanOutLayout.AddPathsToOptions, false, Hair(1401, 116), Hair(801, 116)));
-        Assert.True(!other.HasBlockers, string.Join("; ", other.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(other);
         var keys = other.Result.Default.Files!.Select(p => GamePath.Normalize(p.Key)).Order().ToArray();
         Assert.Equal(new[] { texture, texture.Replace("h0115", "h0116").Replace("c0201h0116", "c0201h0116") }.Order().ToArray(), keys);
         Assert.True(other.Diagnostics.Count(d => d.Code == "shared_paths") == 1, "the second race sharing the root is told");
@@ -203,7 +203,7 @@ internal static class TextureFanOutTests
 
         var plan = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(Skin(201), TextureFanOutLayout.AddPathsToOptions, true, Skin(1401), Skin(1801), Skin(201)));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(0, plan.Files.Count);
         Assert.Equal(1, plan.Result.Groups.Count);
 
@@ -245,7 +245,7 @@ internal static class TextureFanOutTests
         foreach (var layout in new[] { TextureFanOutLayout.AddPathsToOptions, TextureFanOutLayout.NewGroups })
         {
             var plan = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path, Request(Skin(201), layout, false, Skin(1401), Skin(1801)));
-            Assert.True(!plan.HasBlockers, $"{layout}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{layout}");
 
             foreach (var container in plan.Result.Containers)
             foreach (var (key, local) in container.FileEntries())
@@ -258,7 +258,7 @@ internal static class TextureFanOutTests
             Assert.True(plan.Result.Groups.All(g => !g.Name.Contains("Au Ra", StringComparison.Ordinal)),
                 $"{layout}: a race with nothing left to add gets no group");
             Assert.True(plan.Diagnostics.Any(d => d.Code == "path_exists" && d.Message.Contains("2 of Au Ra Female's paths")),
-                $"{layout}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+                $"{layout}: " + plan.Diagnostics.Messages());
         }
     }
 
@@ -281,7 +281,7 @@ internal static class TextureFanOutTests
 
         var plan = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(Face(1401, 1), TextureFanOutLayout.NewGroups, true, Face(1401, 3), Face(1401, 2), Face(801, 1)));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         // Each race's copies outrank one another as the originals do: Makeup (5) over Extras (2),
         // and every group over Default's toggle.
@@ -353,7 +353,7 @@ internal static class TextureFanOutTests
 
         var plan = new TextureFanOutPlanner(game).Plan(mod.Path,
             Request(Skin(201), TextureFanOutLayout.AddPathsToOptions, true, Skin(1401), Skin(1801)));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(2, plan.Files.Count);
 
         var auRaKey = SkinMtrl.Replace("c0201", "c1401");
@@ -379,7 +379,7 @@ internal static class TextureFanOutTests
         using var mod = SkinWithMaterial();
         var plan = new TextureFanOutPlanner(new FakeGame()).Plan(mod.Path,
             Request(Skin(201), TextureFanOutLayout.AddPathsToOptions, false, Skin(1401)));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(0, plan.Files.Count);
         Assert.Equal("m/skin.mtrl", Json.GetString(plan.Result.Default.Files![SkinMtrl.Replace("c0201", "c1401")]));
     }
@@ -394,7 +394,7 @@ internal static class TextureFanOutTests
         var inPlace = Request(Skin(201), TextureFanOutLayout.NewGroups, true, Skin(1401));
         var planner = new TextureFanOutPlanner(new FakeGame());
         var plan = planner.Plan(mod.Path, inPlace with { Mode = ConversionOutputMode.NewMod });
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(2, plan.Result.Default.Files!.Count);
         Assert.Equal("Au Ra Female", plan.Result.Groups.Single().Name);
         Assert.Equal(1, plan.Files.Count);
@@ -466,36 +466,5 @@ internal static class TextureFanOutTests
         mod.File("m/skin.mtrl", TestAssets.BuildMtrl(SkinBase, SkinNorm, "chara/common/texture/skin_m.tex"));
         mod.File("m/base.tex", [1]);
         return mod;
-    }
-
-    private sealed class FakeGame : IGameFileProvider
-    {
-        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public byte[]? ReadFile(string gamePath) => Files.GetValueOrDefault(GamePath.Normalize(gamePath));
-    }
-
-    private sealed class TempDir : IDisposable
-    {
-        public TempDir()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-fanout-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Json(string relative, string text) => File(relative, Encoding.UTF8.GetBytes(text));
-
-        public void File(string relative, byte[] bytes)
-        {
-            var full = System.IO.Path.Combine(Path, relative.Replace('/', System.IO.Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
-            System.IO.File.WriteAllBytes(full, bytes);
-        }
-
-        public void Dispose()
-        {
-            try { if (Directory.Exists(Path)) Directory.Delete(Path, true); } catch (IOException) { }
-        }
     }
 }

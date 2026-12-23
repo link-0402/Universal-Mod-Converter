@@ -22,7 +22,7 @@ internal static class RecoveryJournalTests
 
     private static void RoundTrip()
     {
-        using var root = new Folder();
+        using var root = new TempDir();
         var source = Path.Combine(root.Path, "Mod [v1.2] ü & 'more'");
         var backup = Path.Combine(root.Path, ".umc-backups", BackupRetention.FolderName("Mod", DateTime.UtcNow, Id));
         var journal = RecoveryJournal.PathFor(root.Path, "Mod", Id);
@@ -54,7 +54,7 @@ internal static class RecoveryJournalTests
               "CreatedUtc": "2026-12-01T10:11:12.1234567Z"
             }
             """;
-        using var root = new Folder();
+        using var root = new TempDir();
         var journal = Path.Combine(root.Path, $".Foo.umc-recovery-{Id}.json");
         File.WriteAllText(journal, written, Encoding.UTF8);
         Assert.True(RecoveryJournal.TryRead(journal, out var source, out var backup), "the journal is read");
@@ -71,7 +71,7 @@ internal static class RecoveryJournalTests
 
     private static void Unreadable()
     {
-        using var root = new Folder();
+        using var root = new TempDir();
         var journal = RecoveryJournal.PathFor(root.Path, "Foo", Id);
         (bool Read, string? Source, string? Backup) Read(string text)
         {
@@ -91,7 +91,7 @@ internal static class RecoveryJournalTests
 
     private static void NamesMatchTheirPatterns()
     {
-        using var root = new Folder();
+        using var root = new TempDir();
         string[] mods = ["Foo", "Mod.With.Dots", "Mod [v1.2] (new)", ".hidden", "ü"];
         var stages = new List<string>();
         var failed = new List<string>();
@@ -123,7 +123,7 @@ internal static class RecoveryJournalTests
 
     private static void BackupRoot()
     {
-        using var root = new Folder();
+        using var root = new TempDir();
         var expected = Path.Combine(root.Path, ".umc-backups");
         Assert.Equal(expected, BackupFolders.Root(root.Path, create: false));
         Assert.True(!Directory.Exists(expected), "only resolved, nothing is made");
@@ -140,20 +140,11 @@ internal static class RecoveryJournalTests
 
     private static void OtherDrive()
     {
-        using var root = new Folder();
+        using var root = new TempDir();
         Assert.True(BackupFolders.SameVolume(root.Path, Path.Combine(root.Path.ToUpperInvariant(), "not", "there")), "one drive");
         Assert.True(!BackupFolders.SameVolume(@"C:\Mods", @"Q:\Backups"), "two drives");
         Assert.True(!BackupFolders.SameVolume(root.Path, "a\0b"), "not a path at all");
         Assert.Equal(@"The backup folder 'Q:\Backups' is on a different drive than the mods, so nothing can be moved into it. " +
                      "Choose a folder on the same drive in Settings, or clear it to use the default.", BackupFolders.OnOtherDrive(@"Q:\Backups"));
-    }
-
-    private sealed class Folder : IDisposable
-    {
-        public Folder() => Directory.CreateDirectory(Path);
-
-        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-recovery-" + Guid.NewGuid().ToString("N"));
-
-        public void Dispose() => Directory.Delete(Path, true);
     }
 }

@@ -41,7 +41,7 @@ internal static partial class GearConversionTests
         game.Files["chara/human/c0101/skeleton/met/m0007/phy_c0101m0007.phyb"] = [6];
 
         var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var files = plan.Result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         Assert.True(files.ContainsKey($"{HatRoot}/model/c1401e0350_met.mdl"), $"the model is the race's: {string.Join(", ", files.Keys)}");
@@ -85,7 +85,7 @@ internal static partial class GearConversionTests
         game.Files["chara/human/c1401/skeleton/met/m0007/skl_c1401m0007.sklb"] = [7];
 
         var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(!plan.Result.Default.Manipulations!.OfType<JsonObject>().Any(m => Json.StringEquals(m["Type"], "Est")),
             "the race's own entry already names the skeleton");
         Assert.True(!plan.Result.Default.FileEntries().Any(e => e.Key.Contains("/skeleton/")), "nothing is copied");
@@ -113,7 +113,7 @@ internal static partial class GearConversionTests
         mod.File("skel.sklb", [8]);
 
         var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.AddToMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var files = plan.Result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         Assert.Equal("skel.sklb", files.GetValueOrDefault("chara/human/c1401/skeleton/met/m0900/skl_c1401m0900.sklb"));
@@ -135,7 +135,7 @@ internal static partial class GearConversionTests
     {
         using var mod = EarringMod();
         var plan = PlanRace(mod.Path, EarringGame(), GearSlot.Ears, 120, 101, 1401, ConversionOutputMode.InPlace);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var option = plan.Result.Groups.Single().Containers.Single();
         var keys = option.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToList();
@@ -157,7 +157,7 @@ internal static partial class GearConversionTests
     {
         using var mod = EarringMod(withEntry: false);
         var plan = PlanRace(mod.Path, EarringGame(), GearSlot.Ears, 120, 101, 1401, ConversionOutputMode.AddToMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var option = plan.Result.Groups.Single().Containers.Single();
         var keys = option.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToList();
@@ -212,7 +212,7 @@ internal static partial class GearConversionTests
             game.Files["chara/accessory/a0001/a0001.imc"] = Imc(1, 5, (_, _) => new ImcEntry(1, 0, 0x3FF, 0, 0, 0));
 
             var plan = PlanRace(mod.Path, game, slot, set, 101, 1401, ConversionOutputMode.NewMod);
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var written = plan.Files.Single(f => f.Destination.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase));
             Assert.Equal(material, MdlFile.Read(written.Content!).Strings.First(s => s.EndsWith(".mtrl", StringComparison.Ordinal)));
             Assert.True(plan.Changes.All(c => c.Category != "Reference"),
@@ -229,7 +229,7 @@ internal static partial class GearConversionTests
     {
         using var mod = HatMod(groups: $""","Groups":[{HatImcGroup("Parts", 350)},{HatImcGroup("Other", 351)}]""");
         var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var source = PenumbraMod.Load(mod.Path);
         var kept = plan.Result.Groups.Single();
@@ -257,7 +257,7 @@ internal static partial class GearConversionTests
         GearConversionRequest Race(GearSlot slot, ushort set) => new(new GearItem(slot, set, 1), new GearItem(slot, set, 1),
             ConversionOutputMode.NewMod) { Race = new GearRaceChange(101, 1401) };
         var earring = merger.Add("earring", ["shared"], ctx => planner.Plan(ctx, Race(GearSlot.Ears, 120)));
-        Assert.True(!earring.Rejected, string.Join("; ", earring.Diagnostics.Select(d => d.Message)));
+        Assert.True(!earring.Rejected, earring.Diagnostics.Messages());
         Assert.True(merger.Add("hat", ["shared"], ctx => planner.Plan(ctx, Race(GearSlot.Head, 350))).Rejected,
             "the hat is refused beside the earring");
         context.RunFinalizers();
@@ -279,8 +279,8 @@ internal static partial class GearConversionTests
                 Race = new GearRaceChange(101, 1401),
                 ConvertedOption = new ConvertedOptionRequest("Au Ra Female", "Converted."),
             });
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
-        Assert.True(plan.ConvertedPlacement != null, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
+        Assert.True(plan.ConvertedPlacement != null, plan.Diagnostics.Messages());
 
         static string[] Entries(ModContainer container) => (container.Manipulations?.OfType<JsonObject>() ?? [])
             .Select(m => m["Manipulation"]!)
@@ -326,7 +326,7 @@ internal static partial class GearConversionTests
         foreach (var name in new[] { "skel.sklb", "skel.skp", "aura.sklb", "aura.phyb", "other.sklb" }) mod.File(name, [8]);
 
         var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(900, Json.GetInt(plan.Result.Default.Manipulations!.OfType<JsonObject>()
             .Single(m => Json.StringEquals(m["Type"], "Est"))["Manipulation"]!["Entry"], 0));
         var keys = plan.Result.Default.FileEntries().Concat(plan.Result.Default.SwapEntries())
@@ -353,7 +353,7 @@ internal static partial class GearConversionTests
         foreach (var name in new[] { "glow.avfx", "other.avfx", "decal.tex" }) mod.File(name, [1]);
 
         var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
         Assert.True(keys.Contains($"{HatRoot}/vfx/eff/ve0003.avfx") && keys.Contains(decal), $"effect and decal come along: {string.Join(", ", keys)}");
         Assert.True(!keys.Contains($"{HatRoot}/vfx/eff/ve0009.avfx"), "an effect no entry names is left out");
@@ -382,7 +382,7 @@ internal static partial class GearConversionTests
             game.Files["chara/human/c1401/skeleton/met/m0007/skl_c1401m0007.sklb"] = [7];
 
             var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var skeletons = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Where(k => k.Contains("/skeleton/")).ToArray();
             Assert.Equal(new[] { withEntry ? own : physics }, skeletons);
             Assert.Equal(withEntry ? "AuRa|900" : "", string.Join(";", plan.Result.Default.Manipulations!.OfType<JsonObject>()
@@ -407,7 +407,7 @@ internal static partial class GearConversionTests
             if (user == "the game") game.Files["chara/xls/charadb/extra_met.est"] = TestAssets.CreateEst((350, 101, 900), (351, 101, 900));
 
             var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.InPlace);
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
             Assert.True(keys.Contains(target), $"shared with {user}: Au Ra women have the skeleton: {string.Join(", ", keys)}");
             Assert.Equal(stays, keys.Contains(source));
@@ -431,7 +431,7 @@ internal static partial class GearConversionTests
         game.Files[$"{HatRoot}/e0350.imc"] = Imc(2, 5, (v, _) => new ImcEntry((byte)v, 0, 0x3FF, 0, 0, 0));
 
         var plan = PlanRace(mod.Path, game, GearSlot.Head, 350, 101, 1401, ConversionOutputMode.NewMod);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
         Assert.True(keys.Contains($"{HatRoot}/material/v0002/mt_c0101e0350_met_a.mtrl"),
             $"the second variant's material comes along: {string.Join(", ", keys)}");
@@ -450,7 +450,7 @@ internal static partial class GearConversionTests
             var toggles = HatImcGroup("Parts", 350).Replace("\"Name\":\"Parts\"", "\"Name\":\"Parts\",\"OnlyAttributes\":true");
             using var mod = HatMod(groups: $",\"Groups\":[{toggles}]");
             var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, mode);
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var group = plan.Result.Groups.Single().Node;
             Assert.True(Json.TryGetBool(group["OnlyAttributes"], out var only) && only, $"{mode}: the group still only sets attributes");
             Assert.Equal(PenumbraMod.Serialize(PenumbraMod.Load(mod.Path).Groups.Single().Node), PenumbraMod.Serialize(group));

@@ -44,8 +44,8 @@ internal static class HairRaceConversionTests
         var before = HairSkeletonRace.Frames(source);
         var after = HairSkeletonRace.Frames(source with { Bones = bones });
         // Each bone rests where its own matrix puts it, wherever its parent went, and keeps its turn.
-        Near(before[1].Position, after[1].Position);
-        Near(Vector3.Transform(before[2].Position, Deform), after[2].Position);
+        Assert.Near(before[1].Position, after[1].Position, 1e-5f);
+        Assert.Near(Vector3.Transform(before[2].Position, Deform), after[2].Position, 1e-5f);
         for (var i = 1; i < 3; i++)
             Assert.True(Math.Abs(Quaternion.Dot(before[i].Rotation, after[i].Rotation)) > 0.99999f, $"bone {i} turned");
         // Copied as it is, the head bone stays the Miqo'te's: 6 cm under the Viera's.
@@ -140,9 +140,9 @@ internal static class HairRaceConversionTests
         // Each place is where the hair took it, measured from where its bone now rests.
         Vector3 Expected(string bone, Vector3 place)
             => target[bone].ToLocal(Vector3.Transform(source[bone].ToModel(place), Deform));
-        Near(Expected("j_ex_hair_01_b", Tip), PlaceAt(output, Chain + 24));
-        Near(Expected("j_sebo_b", Anchor), PlaceAt(output, Attracts + 32));
-        Near(Expected("j_ex_hair_01_a", Pin), PlaceAt(output, Pins + 32));
+        Assert.Near(Expected("j_ex_hair_01_b", Tip), PlaceAt(output, Chain + 24), 1e-5f);
+        Assert.Near(Expected("j_sebo_b", Anchor), PlaceAt(output, Attracts + 32), 1e-5f);
+        Assert.Near(Expected("j_ex_hair_01_a", Pin), PlaceAt(output, Pins + 32), 1e-5f);
         // The spine rests 3.8 cm higher on the target and the hair 6 cm, so the anchor moved along it.
         Assert.True(Vector3.Distance(Anchor, PlaceAt(output, Attracts + 32)) > 0.01f, "the anchor stayed");
         // Nothing but the three places changed.
@@ -189,7 +189,4 @@ internal static class HairRaceConversionTests
         Assert.Equal(new ushort[] { 7, 42 }, ExtraSkeletonTable.Skeletons(bytes, 1801).ToArray());
         Assert.Equal(0, ExtraSkeletonTable.Skeletons(bytes, 101).Count);
     }
-
-    private static void Near(Vector3 expected, Vector3 actual)
-        => Assert.True(Vector3.Distance(expected, actual) < 1e-5f, $"Expected {expected}, got {actual}.");
 }

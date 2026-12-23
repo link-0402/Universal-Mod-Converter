@@ -12,22 +12,16 @@ internal static class ModFolderTests
 
     private static void SameAsPathCheck()
     {
-        var root = Path.Combine(Path.GetTempPath(), "umc-folder-" + Guid.NewGuid().ToString("N"));
+        using var temp = new TempDir();
+        var root = temp.Path;
         Directory.CreateDirectory(Path.Combine(root, "a", "b"));
-        try
-        {
-            File.WriteAllBytes(Path.Combine(root, "a", "b", "x.tex"), [1]);
-            Compare(root,
-            [
-                @"a\b\x.tex", "a/b/x.tex", @"A\B\X.TEX", @"a\b\missing.tex", @"none\of\this.tex", @"a\.\b\x.tex", @"a\b\..\b\x.tex",
-                "a", @"a\b\", "", ".", "x.tex", @"..\outside.tex", @"a\..\..\outside.tex", @"a\b\x.tex\below.tex",
-                @"C:\absolute.tex", @"\rooted.tex", "a\0b.tex", "a<b>.tex", " ",
-            ]);
-        }
-        finally
-        {
-            Directory.Delete(root, true);
-        }
+        File.WriteAllBytes(Path.Combine(root, "a", "b", "x.tex"), [1]);
+        Compare(root,
+        [
+            @"a\b\x.tex", "a/b/x.tex", @"A\B\X.TEX", @"a\b\missing.tex", @"none\of\this.tex", @"a\.\b\x.tex", @"a\b\..\b\x.tex",
+            "a", @"a\b\", "", ".", "x.tex", @"..\outside.tex", @"a\..\..\outside.tex", @"a\b\x.tex\below.tex",
+            @"C:\absolute.tex", @"\rooted.tex", "a\0b.tex", "a<b>.tex", " ",
+        ]);
     }
 
     private static void LinksAreRefused()

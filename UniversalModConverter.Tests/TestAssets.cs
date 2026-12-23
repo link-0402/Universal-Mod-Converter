@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Buffers.Binary;
 using System.Text;
 using UniversalModConverter.Core;
@@ -287,81 +288,50 @@ internal static class TestAssets
         }
     }
 
-    public static byte[] BuildMtrl(string texture, string map, string colorSet, string shader, byte[] tail)
+    /// <summary>Where a model's header starts: behind the vertex declarations and the strings.</summary>
+    public static int ModelHeader(byte[] mdl)
     {
-        using var stringStream = new MemoryStream();
-        using var stringWriter = new BinaryWriter(stringStream, Encoding.UTF8, leaveOpen: true);
-        var strings = new[] { texture, map, colorSet };
-        var offsets = new short[strings.Length];
-        for (var index = 0; index < strings.Length; index++)
-        {
-            offsets[index] = checked((short)stringStream.Position);
-            stringWriter.Write(Encoding.UTF8.GetBytes(strings[index]));
-            stringWriter.Write((byte)0);
-        }
-        var shaderOffset = checked((ushort)stringStream.Position);
-        stringWriter.Write(Encoding.UTF8.GetBytes(shader));
-        stringWriter.Write((byte)0);
-        while ((stringStream.Length & 3) != 0) stringWriter.Write((byte)0);
-
-        using var output = new MemoryStream();
-        using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
-        writer.Write(0x01030000);
-        writer.Write((ushort)0);
-        writer.Write((ushort)0);
-        writer.Write(checked((ushort)stringStream.Length));
-        writer.Write(shaderOffset);
-        writer.Write((byte)1);
-        writer.Write((byte)1);
-        writer.Write((byte)1);
-        writer.Write((byte)0);
-        foreach (var offset in offsets)
-        {
-            writer.Write(offset);
-            writer.Write((ushort)7);
-        }
-        writer.Write(stringStream.GetBuffer(), 0, checked((int)stringStream.Length));
-        writer.Write(tail);
-        var bytes = output.ToArray();
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(4), checked((ushort)bytes.Length));
-        return bytes;
+        var table = 0x44 + (int)BitConverter.ToUInt32(mdl, 4);
+        return table + 8 + (int)BitConverter.ToUInt32(mdl, table + 4);
     }
 
+    public static Vector3 ReadVector(byte[] bytes, int offset)
+        => new(BitConverter.ToSingle(bytes, offset), BitConverter.ToSingle(bytes, offset + 4), BitConverter.ToSingle(bytes, offset + 8));
+
     /// <summary>A material that loads <paramref name="textures"/> and nothing else.</summary>
-    public static byte[] BuildMtrl(params string[] textures)
+    public static byte[] BuildMtrl(params string[] textures) => BuildMtrl(textures, [], "skin.shpk", [0xaa, 0xbb]);
+
+    /// <param name="sets">The names of its UV set and its colour set, or none for a material without them.</param>
+    /// <param name="flags">What stands behind the offset of each texture and set.</param>
+    public static byte[] BuildMtrl(string[] textures, string[] sets, string shader, byte[] tail, ushort flags = 0)
     {
-        using var stringStream = new MemoryStream();
-        using var stringWriter = new BinaryWriter(stringStream, Encoding.UTF8, leaveOpen: true);
-        var offsets = new short[textures.Length];
-        for (var index = 0; index < textures.Length; index++)
+        using var strings = new MemoryStream();
+        var offsets = new List<ushort>();
+        foreach (var value in (string[])[.. textures, .. sets, shader])
         {
-            offsets[index] = checked((short)stringStream.Position);
-            stringWriter.Write(Encoding.UTF8.GetBytes(textures[index]));
-            stringWriter.Write((byte)0);
+            offsets.Add(checked((ushort)strings.Position));
+            strings.Write(Encoding.UTF8.GetBytes(value + "\0"));
         }
-        var shaderOffset = checked((ushort)stringStream.Position);
-        stringWriter.Write(Encoding.UTF8.GetBytes("skin.shpk"));
-        stringWriter.Write((byte)0);
-        while ((stringStream.Length & 3) != 0) stringWriter.Write((byte)0);
+        while (strings.Length % 4 != 0) strings.WriteByte(0);
 
         using var output = new MemoryStream();
-        using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
+        using var writer = new BinaryWriter(output);
         writer.Write(0x01030000);
         writer.Write((ushort)0);
         writer.Write((ushort)0);
-        writer.Write(checked((ushort)stringStream.Length));
-        writer.Write(shaderOffset);
+        writer.Write(checked((ushort)strings.Length));
+        writer.Write(offsets[^1]);
         writer.Write(checked((byte)textures.Length));
+        writer.Write((byte)(sets.Length > 0 ? 1 : 0));
+        writer.Write((byte)(sets.Length > 0 ? 1 : 0));
         writer.Write((byte)0);
-        writer.Write((byte)0);
-        writer.Write((byte)0);
-        foreach (var offset in offsets)
+        foreach (var offset in offsets.SkipLast(1))
         {
             writer.Write(offset);
-            writer.Write((ushort)0);
+            writer.Write(flags);
         }
-        writer.Write(stringStream.GetBuffer(), 0, checked((int)stringStream.Length));
-        writer.Write(new byte[] { 0xaa, 0xbb });
+        writer.Write(strings.ToArray());
+        writer.Write(tail);
         var bytes = output.ToArray();
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(4), checked((ushort)bytes.Length));
         return bytes;
@@ -371,7 +341,7 @@ internal static class TestAssets
     /// A human.pbd with Midlander men at the root and <paramref name="child"/> below them, whose
     /// deformer moves <paramref name="bone"/> by <paramref name="matrix"/>.
     /// </summary>
-    public static byte[] CreatePbd(ushort child, string bone, System.Numerics.Matrix4x4 matrix)
+    public static byte[] CreatePbd(ushort child, string bone, Matrix4x4 matrix)
     {
         const int tree = 28, data = 48;
         var bytes = new byte[data + 56 + Encoding.UTF8.GetByteCount(bone) + 1];

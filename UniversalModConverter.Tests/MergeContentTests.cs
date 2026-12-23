@@ -19,14 +19,14 @@ internal static class MergeContentTests
     {
         var random = new Random(20261223);
         var conflicts = 0;
-        using var root = new Folder();
+        using var root = new TempDir();
         for (var round = 0; round < 300; round++)
         {
             var kinds = random.Next(1, 7);
             var lower = Entries(random, kinds, random.Next(0, 14));
             var top = Entries(random, kinds, random.Next(1, 14));
-            root.Meta("lower", "Lower", lower);
-            root.Meta("top", "Top", top);
+            Meta(root, "lower", "Lower", lower);
+            Meta(root, "top", "Top", top);
             var plan = ModMerger.Plan(Path.Combine(root.Path, "lower"), Path.Combine(root.Path, "top"), "Merged");
 
             var expected = ((JsonArray)lower.DeepClone()).ToList();
@@ -78,7 +78,7 @@ internal static class MergeContentTests
 
     private static void LargeFiles()
     {
-        using var root = new Folder();
+        using var root = new TempDir();
         var bytes = new byte[(1 << 21) + 12345];
         new Random(1).NextBytes(bytes);
         var late = bytes.ToArray();
@@ -107,21 +107,7 @@ internal static class MergeContentTests
         Assert.Equal(files.Count(f => !f.Shared), plan.RenamedFiles);
     }
 
-    private sealed class Folder : IDisposable
-    {
-        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-merge-" + Guid.NewGuid().ToString("N"));
-
-        public void Meta(string pack, string name, JsonArray manipulations)
-            => File($"{pack}/meta.json", Encoding.UTF8.GetBytes(
-                $$"""{"FileVersion":4,"Name":"{{name}}","DefaultData":{"Manipulations":{{manipulations.ToJsonString()}} } }"""));
-
-        public void File(string relative, byte[] bytes)
-        {
-            var full = System.IO.Path.Combine(Path, relative);
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
-            System.IO.File.WriteAllBytes(full, bytes);
-        }
-
-        public void Dispose() => Directory.Delete(Path, true);
-    }
+    private static void Meta(TempDir root, string pack, string name, JsonArray manipulations)
+        => root.Json($"{pack}/meta.json",
+            $$"""{"FileVersion":4,"Name":"{{name}}","DefaultData":{"Manipulations":{{manipulations.ToJsonString()}} } }""");
 }

@@ -27,7 +27,7 @@ internal static class StagedTaskTests
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         foreach (var slashes in new[] { false, true })
         {
-            using var folder = new Folder();
+            using var folder = new TempDir();
             var mod = MakeMod(folder.Path);
             var stage = Path.Combine(folder.Path, ".Mod.umc-stage-1");
             Copy(mod, stage);
@@ -48,7 +48,7 @@ internal static class StagedTaskTests
 
     private static void NothingIsLost()
     {
-        using var folder = new Folder();
+        using var folder = new TempDir();
         var mod = MakeMod(folder.Path);
         var stage = Path.Combine(folder.Path, "Stage");
         var task = Plan(mod, ConversionOutputMode.AddToMod);
@@ -66,7 +66,7 @@ internal static class StagedTaskTests
 
     private static void OutsideIsRefused()
     {
-        using var folder = new Folder();
+        using var folder = new TempDir();
         var mod = MakeMod(folder.Path);
         foreach (var path in new[] { mod + "-2\\a.mtrl", Path.Combine(mod, "..", "a.mtrl"), folder.Path })
         {
@@ -171,14 +171,5 @@ internal static class StagedTaskTests
         };
 
         public byte[]? ReadFile(string gamePath) => Files.GetValueOrDefault(GamePath.Normalize(gamePath));
-    }
-
-    private sealed class Folder : IDisposable
-    {
-        public Folder() => Directory.CreateDirectory(Path);
-
-        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-staged-" + Guid.NewGuid().ToString("N"));
-
-        public void Dispose() => Directory.Delete(Path, true);
     }
 }

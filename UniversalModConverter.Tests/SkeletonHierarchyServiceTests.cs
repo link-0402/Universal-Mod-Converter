@@ -42,7 +42,7 @@ internal static class SkeletonHierarchyServiceTests
 
     private static void MidlanderFillsGaps()
     {
-        var game = new Game { [Base(101)] = Sklb("a:mid b:mid"), [Base(801)] = Sklb("a:cat") };
+        var game = new FakeGame { [Base(101)] = Sklb("a:mid b:mid"), [Base(801)] = Sklb("a:cat") };
         var result = Resolve(game, new(AssetKind.Tail, 101, 2), 801);
         Assert.Equal("a:cat b:mid", Bones(result.StepSkeletons[801]));
         Assert.Equal("a:mid b:mid", Bones(result.SourceSkeleton));
@@ -57,7 +57,7 @@ internal static class SkeletonHierarchyServiceTests
     private static void MidlanderStep()
     {
         // Midlander men are the root of the game's tree, so no route of it has them as a step.
-        var result = Service(new Game { [Base(101)] = Sklb("a:mid") }).Resolve(Pbd(801), new RacialDeformationPlan(
+        var result = Service(new FakeGame { [Base(101)] = Sklb("a:mid") }).Resolve(Pbd(801), new RacialDeformationPlan(
             [new RacialDeformationStep(101, false, ImmutableDictionary<string, Matrix4x4>.Empty), new RacialDeformationStep(101, true, ImmutableDictionary<string, Matrix4x4>.Empty)], []), new(AssetKind.Tail, 801, 2), Mod());
         Assert.Equal("a:mid", Bones(result.StepSkeletons.Single().Value));
     }
@@ -65,7 +65,7 @@ internal static class SkeletonHierarchyServiceTests
     private static void RaceWithoutSkeleton()
     {
         var told = new List<(string Type, string Message)>();
-        var game = new Game { [Base(101)] = Sklb("a:mid") };
+        var game = new FakeGame { [Base(101)] = Sklb("a:mid") };
         var result = new SkeletonHierarchyService(game, new TextSkeletons(), (ex, message) => told.Add((ex.GetType().Name, message)))
             .Resolve(Pbd(801), Route(801, 101), new(AssetKind.Tail, 801, 2), Mod());
         Assert.Equal("a:mid", Bones(result.StepSkeletons[801]));
@@ -78,7 +78,7 @@ internal static class SkeletonHierarchyServiceTests
 
     private static void NoSkeletons()
     {
-        var result = Resolve(new Game(), new(AssetKind.Tail, 801, 2), 101);
+        var result = Resolve(new FakeGame(), new(AssetKind.Tail, 801, 2), 101);
         Assert.Equal("", Bones(result.StepSkeletons[801]));
         Assert.Equal("", Bones(result.SourceSkeleton));
         Assert.Equal(new[] { 101, 801 }.Select(race =>
@@ -139,7 +139,7 @@ internal static class SkeletonHierarchyServiceTests
 
     private static void EarsAskForFaceOne()
     {
-        var game = new Game
+        var game = new FakeGame
         {
             [Base(101)] = Sklb("a:mid"), [Base(1801)] = Sklb("a:viera"),
             [FaceTable] = TestAssets.CreateEst((1, 1801, 2), (4, 1801, 3)),
@@ -294,15 +294,15 @@ internal static class SkeletonHierarchyServiceTests
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     /// <summary>A game with the base skeletons of Midlander men and Miqo'te women.</summary>
-    private static Game BaseGame() => new() { [Base(101)] = Sklb("a:mid"), [Base(801)] = Sklb("a:cat") };
+    private static FakeGame BaseGame() => new() { [Base(101)] = Sklb("a:mid"), [Base(801)] = Sklb("a:cat") };
 
     private static HumanPbd Pbd(ushort child) => new(TestAssets.CreatePbd(child, "a", Matrix4x4.Identity));
 
     private static RacialDeformationPlan Route(ushort from, ushort to) => RacialDeformationPlan.Create(Pbd(from == 101 ? to : from), from, to);
 
-    private static SkeletonHierarchyService Service(Game game) => new(game, new TextSkeletons());
+    private static SkeletonHierarchyService Service(FakeGame game) => new(game, new TextSkeletons());
 
-    private static SkeletonResolution Resolve(Game game, CustomizationPathEndpoint source, ushort target, ModResourceIndex? mod = null)
+    private static SkeletonResolution Resolve(FakeGame game, CustomizationPathEndpoint source, ushort target, ModResourceIndex? mod = null)
         => Service(game).Resolve(Pbd(source.GenderRace == 101 ? target : source.GenderRace), Route(source.GenderRace, target), source, mod ?? Mod());
 
     private static ModResourceIndex Mod((string Path, string Local)[]? files = null, (string Path, string Target)[]? swaps = null,
@@ -345,12 +345,5 @@ internal static class SkeletonHierarchyServiceTests
             if (text == "!") throw new InvalidDataException("Not a skeleton.");
             return new BoneHierarchy(text.Split(' ').Select(pair => pair.Split(':')).ToDictionary(p => p[0], p => (string?)p[1]));
         }
-    }
-
-    private sealed class Game : IGameFileProvider
-    {
-        private readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);
-        public byte[] this[string path] { set => _files[path] = value; }
-        public byte[]? ReadFile(string gamePath) => _files.GetValueOrDefault(gamePath);
     }
 }

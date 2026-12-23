@@ -686,29 +686,4 @@ internal static partial class ModMergerTests
         var condition = groups.Single(g => g.Name == "Child").Options.Single()["Condition"]!;
         Assert.Equal(id, Json.GetString(condition["Group"]));
     }
-
-    private sealed class TempDir : IDisposable
-    {
-        public TempDir(bool create = true)
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-merge-" + Guid.NewGuid().ToString("N"));
-            if (create) Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Json(string relative, string text) => File(relative, Encoding.UTF8.GetBytes(text));
-
-        public void File(string relative, byte[] bytes)
-        {
-            var full = System.IO.Path.Combine(Path, relative.Replace('/', System.IO.Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
-            System.IO.File.WriteAllBytes(full, bytes);
-        }
-
-        public void Dispose()
-        {
-            try { if (Directory.Exists(Path)) Directory.Delete(Path, true); } catch (IOException) { }
-        }
-    }
 }

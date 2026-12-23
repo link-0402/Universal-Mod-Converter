@@ -480,7 +480,7 @@ internal static partial class CustomizationPlannerTests
 
         var task = Plan(mod, game, Tail(801, 2), Tail(801, 3));
         Assert.True(task.Diagnostics.Any(d => d is { Code: "malformed_mtrl", IsBlocker: true } && d.Message.Contains("mt_c0801t0002_a.mtrl")),
-            string.Join(" ", task.Diagnostics.Select(d => d.Message)));
+            task.Diagnostics.Messages());
     }
 
     // ── Hair skeletons ──────────────────────────────────────────────────────
@@ -522,7 +522,7 @@ internal static partial class CustomizationPlannerTests
             var game = HairGame();
 
             var task = Plan(mod, game, Hair(101, 5), Hair(801, 5), mode, new FakeSkeletons());
-            Assert.True(task.Diagnostics.Any(d => d.Code == "race_skeleton_rebuilt"), string.Join(" ", task.Diagnostics.Select(d => d.Message)));
+            Assert.True(task.Diagnostics.Any(d => d.Code == "race_skeleton_rebuilt"), task.Diagnostics.Messages());
             var result = Apply(mod, game, task);
             Assert.Equal(new byte[] { 1, 0xEE }, mod.Read(result.Default, SkeletonFile(801)));
             for (var i = 0; i < 2; i++)
@@ -670,19 +670,12 @@ internal static partial class CustomizationPlannerTests
         return $$"""{"Name":"{{name}}","Type":"Multi","Options":[{{string.Join(",", entries)}}]}""";
     }
 
-    private sealed class FakeGame : IGameFileProvider
-    {
-        private readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);
-        public byte[] this[string path] { set => _files[path] = value; }
-        public byte[]? ReadFile(string gamePath) => _files.GetValueOrDefault(GamePath.Normalize(gamePath));
-    }
-
     /// <summary>A mod folder named <paramref name="name"/> in a temporary one of its own.</summary>
     private sealed class TempMod : IDisposable
     {
-        private readonly string _parent = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-planner-" + Guid.NewGuid().ToString("N"));
+        private readonly TempDir _parent = new();
 
-        public TempMod(string name = "mod") => Directory.CreateDirectory(Path = System.IO.Path.Combine(_parent, name));
+        public TempMod(string name = "mod") => Directory.CreateDirectory(Path = System.IO.Path.Combine(_parent.Path, name));
 
         public string Path { get; }
 
@@ -712,9 +705,6 @@ internal static partial class CustomizationPlannerTests
             throw new Exception($"{container.Label} has nothing at {gamePath}.");
         }
 
-        public void Dispose()
-        {
-            try { Directory.Delete(_parent, true); } catch (IOException) { }
-        }
+        public void Dispose() => _parent.Dispose();
     }
 }

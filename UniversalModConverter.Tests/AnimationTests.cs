@@ -658,7 +658,7 @@ internal static partial class AnimationTests
         };
         ushort? Parent(ushort race) => race == 501 ? 101 : null;
         var plan = new AnimationConversionPlanner(game, Parent, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var output = new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write).Content!);
         Assert.Equal(new[] { "cbem_joy" }, output.Entries.Select(e => e.Name).ToArray());
         var timeline = TmbTimeline.Parse(output.Timeline(0));
@@ -672,7 +672,7 @@ internal static partial class AnimationTests
         emote.AddFace("cfxf_base", "cfxf_smile", pace);
         game.Files["chara/action/facial/pose/smile.tmb"] = emote.ToArray();
         plan = new AnimationConversionPlanner(game, Parent, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         output = new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write).Content!);
         Assert.Equal(pace, TmbTimeline.Parse(output.Timeline(0)).TimingOf("cfxf_smile"));
     }
@@ -700,7 +700,7 @@ internal static partial class AnimationTests
             Expression = new ExpressionDonor("/Smile", Pose: "smile"),
         };
         var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(1, plan.Files.Count(f => f.Operation == LocalFileOperation.Write));
 
         var group = plan.Result.Groups.Single(g => g.Name == "Mouth");
@@ -742,7 +742,7 @@ internal static partial class AnimationTests
             "Default and 'Wild' have their own version, and one option can hold only one");
 
         plan = planner.Plan(mod.Path, request with { SourceContainer = ContainerAddress.Default });
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal("joy.pap", plan.Result.Default.FileEntries().Single().Local);
         Assert.Equal("wild.pap", plan.Result.Groups[0].Containers[1].FileEntries().Single().Local);
 
@@ -775,7 +775,7 @@ internal static partial class AnimationTests
         mod.File("anim/start.pap", BuildPap([("cbem_pose03_1st", 0)]));
 
         var moved = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.InPlace, ("Standing idle 5", Loop5, Start5)));
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         Assert.Equal(new[] { Loop5, Start5 }, moved.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
     }
 
@@ -833,9 +833,9 @@ internal static partial class AnimationTests
             });
 
         var missing = Plan(801);
-        Assert.True(!missing.HasBlockers, string.Join(" ", missing.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(missing);
         Assert.True(missing.Diagnostics.Any(d => d.Code == "expression_race_missing" && d.Message.Contains("c0101")),
-            string.Join(" ", missing.Diagnostics.Select(d => d.Message)));
+            missing.Diagnostics.Messages());
         Assert.True(Plan(101).Diagnostics.All(d => d.Code != "expression_race_missing"), "the mod ships the pack for the race");
 
         game.Files["chara/human/c0101/animation/f0002/nonresident/grin.pap"] = BuildPap([("cfxf_grin", 1)]);
@@ -860,7 +860,7 @@ internal static partial class AnimationTests
         mod.File("anim/start.pap", BuildPap([("cbem_pose03_1st", 0)]));
 
         var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
 
         var result = PenumbraMod.Load(output.Path);
@@ -912,7 +912,7 @@ internal static partial class AnimationTests
             };
 
         var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, Request(ConversionOutputMode.InPlace, "grin", "/Grin"));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         // The game has no f0003 grin of its own for this race: said, not refused.
         Assert.True(plan.Diagnostics.Any(d => d.Code == "no_game_face"), "a destination the game lacks is explained");
 
@@ -942,7 +942,7 @@ internal static partial class AnimationTests
         // Added to the mod, the smile stays too.
         var added = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path,
             Request(ConversionOutputMode.AddToMod, "grin", "/Grin") with { KeepOriginal = true });
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         Assert.Equal(new[] { grin2, smile2, grin3, smile3 },
             added.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
         Assert.Equal(new[] { grinTmb, smileTmb },
@@ -1002,7 +1002,7 @@ internal static partial class AnimationTests
                 { AlsoTo = ImmutableDictionary<string, ImmutableArray<string>>.Empty.Add(Location(Loop3), [Location(Start5)]) }],
         };
         var plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { Loop5, Start5 }, plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
     }
 
@@ -1058,7 +1058,7 @@ internal static partial class AnimationTests
         };
 
         var plan = Planner(BoxGame()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { BoxLoop }, Keys(plan));
         var written = WrittenAt(plan, BoxLoop);
         Assert.Equal("cbem_loop_emot14_1lp", written.Entries.Single().Name);
@@ -1068,7 +1068,7 @@ internal static partial class AnimationTests
 
         // Added to the mod, the idle stays in its slot and plays as /Box too.
         var added = Planner(BoxGame()).Plan(mod.Path, request.ForMode(ConversionOutputMode.AddToMod));
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         Assert.Equal(new[] { BoxLoop, Loop3, Start3 }.Order(StringComparer.Ordinal).ToArray(), Keys(added));
     }
 
@@ -1109,13 +1109,13 @@ internal static partial class AnimationTests
         Assert.True(!toOne.ForMode(ConversionOutputMode.AddToMod).InSlotGroups, "its own slot is no option, even added to the mod");
 
         var moved = Planner(ChairGame()).Plan(mod.Path, toOne);
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         Assert.Equal(new[] { ChairLoop1, ChairStart1 }.Order(StringComparer.Ordinal).ToArray(), Keys(moved));
         Assert.Equal("cbem_s_pose01_1lp", WrittenAt(moved, ChairLoop1).Entries.Single().Name);
         Assert.Equal("cbem_s_pose01_1st", WrittenAt(moved, ChairStart1).Entries.Single().Name);
 
         var added = Planner(ChairGame()).Plan(mod.Path, toOne.ForMode(ConversionOutputMode.AddToMod));
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         Assert.Equal(new[] { ChairLoop1, ChairStart1, Loop3, Start3 }.Order(StringComparer.Ordinal).ToArray(), Keys(added));
 
         var toTwo = toOne with
@@ -1125,7 +1125,7 @@ internal static partial class AnimationTests
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         {
             var plan = Planner(ChairGame()).Plan(mod.Path, toTwo.ForMode(mode));
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             var options = SlotOptions(plan.Result.Groups.Single());
             Assert.Equal(new[] { "-", "Chair sitting idle 1", "Chair sitting idle 2" }, options.Keys.ToArray());
             Assert.Equal(new[] { ChairLoop2 }, options["Chair sitting idle 2"].Keys.ToArray());
@@ -1160,7 +1160,7 @@ internal static partial class AnimationTests
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod, ConversionOutputMode.NewMod })
         {
             var plan = Planner(BoxGame()).Plan(mod.Path, request.ForMode(mode));
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             var options = SlotOptions(plan.Result.Groups.Single());
             Assert.Equal(new[] { "-", "Standing idle 3", "Standing idle 5" }, options.Keys.ToArray());
             Assert.Equal(new[] { Loop5, Start5 }.Order().ToArray(), options["Standing idle 5"].Keys.Order().ToArray());
@@ -1214,7 +1214,7 @@ internal static partial class AnimationTests
             var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
             Assert.True(request.InSlotGroups, "two emotes make a choice");
             var plan = Planner(BoxGame()).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             var group = plan.Result.Groups.Single();
             Assert.Equal("Single", Json.GetString(group.Node["Type"]));
             Assert.Equal("/Box", group.Name);
@@ -1267,7 +1267,7 @@ internal static partial class AnimationTests
             var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
             Assert.True(request.EveryVersion, "every version carries over");
             var plan = Planner(BoxGame()).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped" && d.Message.Contains("Broken")),
                 string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
 
@@ -1310,11 +1310,11 @@ internal static partial class AnimationTests
 
         // One emote alone gets its group too, and two emotes sharing a file leave it to the first.
         var alone = Planner(BoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
-        Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(alone);
         Assert.Equal(new[] { "/Box", "/Three" }, alone.Result.Groups.Select(g => g.Name).ToArray());
         var alias = Swap("/Alias", Loop3, Start3);
         var shared = Planner(BoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine([toThree, alias], ConversionOutputMode.AddToMod, "/Box"));
-        Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(shared);
         Assert.True(shared.Result.Groups.All(g => !g.Name.StartsWith("/Alias")), "the second group would fight the first over the file");
         Assert.True(shared.Diagnostics.Any(d => d.Code == "shared_destination"), string.Join(" ", shared.Diagnostics.Select(d => d.Code)));
         Assert.True(shared.Diagnostics.Any(d => d.Code == "version_copies"), "the plan says how much it writes");
@@ -1381,7 +1381,7 @@ internal static partial class AnimationTests
             var request = AnimationSwapChoices.Combine([toThree, toFive], mode, "/Box");
             Assert.True(request is { EveryVersion: true, GroupPerVersion: true }, "the layout carries over");
             var plan = Planner(TwoRaceBoxGame()).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped" && d.Message.Contains("Broken")),
                 string.Join(" ", plan.Diagnostics.Select(d => d.Code)));
             Assert.True(plan.Diagnostics.Any(d => d.Code == "version_groups" && d.Message.Contains("lower in the list")),
@@ -1461,19 +1461,19 @@ internal static partial class AnimationTests
         whole.File("Sway/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
         whole.File("Spin/loop.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
         var moved = Planner(TwoRaceBoxGame()).Plan(whole.Path, AnimationSwapChoices.Combine([toThree, toFive], ConversionOutputMode.InPlace, "/Box"));
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         Assert.Equal(new[] { "Sway", "Spin" }, moved.Result.Groups.Select(g => g.Name).ToArray());
         Assert.True(moved.Changes.Any(c => c.Category == "Group" && c.To.StartsWith("removed")), "the plan says the group goes");
 
         // One emote alone gets a group per version too.
         var alone = Planner(TwoRaceBoxGame()).Plan(mod.Path, toThree.ForMode(ConversionOutputMode.AddToMod));
-        Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(alone);
         Assert.Equal(new[] { "-", "/Box", "/Three" }, SlotOptions(alone.Result.Groups.Single(g => g.Name == "Sway")).Keys.ToArray());
 
         // Two emotes that load the same file are two options of one group: both keep it.
         var alias = Swap("/Alias", Loop3, Start3);
         var shared = Planner(TwoRaceBoxGame()).Plan(mod.Path, AnimationSwapChoices.Combine([toThree, alias], ConversionOutputMode.AddToMod, "/Box"));
-        Assert.True(!shared.HasBlockers, string.Join(" ", shared.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(shared);
         Assert.True(!shared.Diagnostics.Any(d => d.Code == "shared_destination"), string.Join(" ", shared.Diagnostics.Select(d => d.Code)));
         var both = SlotOptions(shared.Result.Groups.Single(g => g.Name == "Sway"));
         Assert.Equal(new[] { "-", "/Box", "/Three", "/Alias" }, both.Keys.ToArray());
@@ -1501,7 +1501,7 @@ internal static partial class AnimationTests
             GroupPerVersion = true,
         };
         var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var green = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Green"));
         var blue = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Blue"));
         Assert.Equal(new[] { "-", "test", "Bee's Knees" }, green.Keys.ToArray());
@@ -1553,7 +1553,6 @@ internal static partial class AnimationTests
                 dir.File($"{name}/three.pap", BuildPap([("cbem_pose07_1lp", 0)], havokSize: 20));
             }
         }
-        string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
 
         using var mod = new TempDir();
         Definition(mod, "{}", $"[{Dance("80s", selected: 2)},{Dance("Arcadia")}]");
@@ -1561,7 +1560,7 @@ internal static partial class AnimationTests
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         {
             var plan = Planner(BoxGame()).Plan(mod.Path, Both(mode));
-            Assert.True(!plan.HasBlockers, $"{mode}: " + Messages(plan));
+            Assert.Unblocked(plan, $"{mode}");
             Assert.Equal(new[] { "80s", "Arcadia" }, plan.Result.Groups.Select(g => g.Name).ToArray());
             foreach (var group in plan.Result.Groups)
             {
@@ -1583,7 +1582,7 @@ internal static partial class AnimationTests
                 string.Join("; ", plan.Changes.Select(c => $"{c.Scope}: {c.To}")));
             Assert.True(!plan.Changes.Any(c => c.To.StartsWith("removed")), "no group goes");
             Assert.True(!plan.Files.Any(f => f.Operation == LocalFileOperation.Delete), "no file goes");
-            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_groups" && d.Message.Contains("keep their own priority")), Messages(plan));
+            Assert.True(plan.Diagnostics.Any(d => d.Code == "version_groups" && d.Message.Contains("keep their own priority")), plan.Diagnostics.Messages());
 
             // A collection's choice of /Seven in 80s, kept by index, would land on /Five: it is put back by name.
             var before = ModGroupLayout.Of(PenumbraMod.Load(mod.Path));
@@ -1602,14 +1601,14 @@ internal static partial class AnimationTests
                 Swap("/Three", Loop3, Start3) with { Description = $"{sharedLabel} → /Three", SourceEmoteLabel = "/Box" },
                 Swap("/Five", Loop5, Start5) with { Description = $"{sharedLabel} → /Five", SourceEmoteLabel = "/Box" },
             ], ConversionOutputMode.InPlace, sharedLabel));
-        Assert.True(!sharing.HasBlockers, Messages(sharing));
+        Assert.Unblocked(sharing);
         Assert.Equal("/Box", sharing.Request.SourceEmoteLabel);
         foreach (var group in sharing.Result.Groups)
             Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, SlotOptions(group).Keys.ToArray());
 
         // A new mod gets a group per dance, which takes the name of the dance's own group, as that is left out.
         var copied = Planner(BoxGame()).Plan(mod.Path, Both(ConversionOutputMode.NewMod));
-        Assert.True(!copied.HasBlockers, Messages(copied));
+        Assert.Unblocked(copied);
         Assert.Equal(new[] { "80s", "Arcadia" }, copied.Result.Groups.Select(g => g.Name).ToArray());
         foreach (var group in copied.Result.Groups)
         {
@@ -1623,7 +1622,7 @@ internal static partial class AnimationTests
         Definition(three, "{}", $"[{Dance("80s", three: true)},{Dance("Arcadia", three: true)}]");
         Files(three);
         var kept = Planner(BoxGame()).Plan(three.Path, Both(ConversionOutputMode.InPlace));
-        Assert.True(!kept.HasBlockers, Messages(kept));
+        Assert.Unblocked(kept);
         foreach (var group in kept.Result.Groups)
         {
             var options = SlotOptions(group);
@@ -1632,14 +1631,14 @@ internal static partial class AnimationTests
             Assert.Equal(new[] { Loop5 }, options["/Five"].Keys.ToArray());
         }
         Assert.True(kept.Diagnostics.Any(d => d is { Code: "options_kept", Message: "'/Three' is already an option in 2 groups; left as it is." }),
-            Messages(kept));
+            kept.Diagnostics.Messages());
 
         // A multi-select group gets a group per version instead; in place the version leaves it, the rest stays.
         using var multi = new TempDir();
         Definition(multi, "{}", $"[{Dance("80s")},{Dance("Arcadia", type: "Multi")}]");
         Files(multi);
         var mixed = Planner(BoxGame()).Plan(multi.Path, Both(ConversionOutputMode.InPlace));
-        Assert.True(!mixed.HasBlockers, Messages(mixed));
+        Assert.Unblocked(mixed);
         Assert.Equal(new[] { "80s", "Arcadia", "Arcadia (2)" }, mixed.Result.Groups.Select(g => g.Name).ToArray());
         Assert.Equal(new[] { "-", "/Box", "/Five", "/Seven", "/Three" }, SlotOptions(mixed.Result.Groups[0]).Keys.ToArray());
         var arcadia = SlotOptions(mixed.Result.Groups[1]);
@@ -1653,7 +1652,7 @@ internal static partial class AnimationTests
         Assert.True(mixed.Diagnostics.Any(d => d.Code == "version_groups" &&
                                                d.Message.StartsWith("The 1 new version group has a priority above the mod's other groups, so it wins") &&
                                                d.Message.Contains("The 1 group that took the emotes as options keeps its own priority")),
-            Messages(mixed));
+            mixed.Diagnostics.Messages());
     }
 
     /// <summary>
@@ -1683,13 +1682,12 @@ internal static partial class AnimationTests
         mod.File("80s/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
         mod.File("Sway/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 20));
         mod.File("Spin/box.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
-        string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
 
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         {
             var request = AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3, false), Swap("/Five", Loop5, Start5, false)], mode, "/Box");
             var plan = Planner(BoxGame()).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, $"{mode}: " + Messages(plan));
+            Assert.Unblocked(plan, $"{mode}");
             Assert.Equal(new[] { "80s", "Dances", "/Three", "/Five" }, plan.Result.Groups.Select(g => g.Name).ToArray());
             foreach (var group in plan.Result.Groups.Skip(2))
                 Assert.Equal(new[] { "-", "80s", "Dances: Sway", "Dances: Spin" }, SlotOptions(group).Keys.ToArray());
@@ -1704,7 +1702,7 @@ internal static partial class AnimationTests
             var request = Swap("/Three", Loop3, Start3, perVersion).ForMode(ConversionOutputMode.InPlace);
             Assert.True(request.SourceContainer == null, "no version chosen");
             var alone = Planner(BoxGame()).Plan(mod.Path, request);
-            Assert.True(!alone.HasBlockers, $"{perVersion}: " + Messages(alone));
+            Assert.Unblocked(alone, $"{perVersion}");
             if (!perVersion)
             {
                 Assert.Equal(new[] { "80s", "Dances", "/Three" }, alone.Result.Groups.Select(g => g.Name).ToArray());
@@ -1747,7 +1745,7 @@ internal static partial class AnimationTests
         mod.File("Spin/start.pap", BuildPap([("cbem_loop_emot14_1st", 0)], havokSize: 24));
         var plan = Planner(BoxGame()).Plan(mod.Path,
             AnimationSwapChoices.Combine([Swap("/Three", Loop3), Swap("/Five", Loop5)], ConversionOutputMode.InPlace, "/Box"));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "unpaired"), "the start has nowhere to go");
         Assert.Equal(new[] { "Sway", "Spin" }, plan.Result.Groups.Select(g => g.Name).ToArray());
         foreach (var group in plan.Result.Groups)
@@ -1783,7 +1781,6 @@ internal static partial class AnimationTests
             };
         AnimationConversionRequest Both(ConversionOutputMode mode)
             => AnimationSwapChoices.Combine([Swap("/Three", Loop3, Start3), Swap("/Five", Loop5, Start5)], mode, "/Box");
-        string Messages(AnimationConversionPlan plan) => string.Join(" ", plan.Diagnostics.Select(d => d.Message));
         string Option(string name, string folder)
             => $$$"""{"Name":"{{{name}}}","Files":{"{{{BoxLoop}}}":"{{{folder}}}\\box.pap","{{{hum}}}":"{{{folder}}}\\hum.scd"}}""";
         void Files(TempDir dir, params string[] folders)
@@ -1803,7 +1800,7 @@ internal static partial class AnimationTests
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         {
             var plan = Planner(BoxGame()).Plan(own.Path, Both(mode));
-            Assert.True(!plan.HasBlockers, $"{mode}: " + Messages(plan));
+            Assert.Unblocked(plan, $"{mode}");
             Assert.Equal(new[] { "80s", "Arcadia" }, plan.Result.Groups.Select(g => g.Name).ToArray());
             foreach (var group in plan.Result.Groups)
             {
@@ -1819,7 +1816,7 @@ internal static partial class AnimationTests
         Definition(shared, "{}", $"[{{\"Type\":\"Single\",\"Name\":\"Dances\",\"Options\":[{Option("Sway", "Sway")},{Option("Spin", "Spin")}]}}]");
         Files(shared, "Sway", "Spin");
         var moved = Planner(BoxGame()).Plan(shared.Path, Both(ConversionOutputMode.InPlace));
-        Assert.True(!moved.HasBlockers, Messages(moved));
+        Assert.Unblocked(moved);
         Assert.Equal(new[] { "Sway", "Spin" }, moved.Result.Groups.Select(g => g.Name).ToArray());
         foreach (var group in moved.Result.Groups)
         {
@@ -1834,7 +1831,7 @@ internal static partial class AnimationTests
 
         // A new mod gets the sound in the new groups, so nothing keeps the dances' own.
         var copied = Planner(BoxGame()).Plan(own.Path, Both(ConversionOutputMode.NewMod));
-        Assert.True(!copied.HasBlockers, Messages(copied));
+        Assert.Unblocked(copied);
         foreach (var name in new[] { "80s", "Arcadia" })
         foreach (var (emote, option) in SourceOptions(copied, name).Where(o => o.Key != "-"))
             Assert.Equal($@"{name.ToLowerInvariant()}\hum.scd", option.GetValueOrDefault(hum) ?? $"no sound in {name} / {emote}");
@@ -1944,7 +1941,7 @@ internal static partial class AnimationTests
     {
         using var mod = DancesWithEffects();
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: true));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         foreach (var emote in new[] { "/Three", "/Five" })
         foreach (var dance in new[] { "Sway", "Spin" })
             HoldsEffects(SourceOptions(plan, emote)[dance], dance, $"{emote} / {dance}");
@@ -1968,7 +1965,7 @@ internal static partial class AnimationTests
     {
         using var mod = DancesWithEffects();
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false, from: new ContainerAddress(0, 1)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         foreach (var emote in new[] { "/Three", "/Five" }) HoldsEffects(SourceOptions(plan, "/Box")[emote], "Spin", $"/Box / {emote}");
         Assert.Equal(mode == ConversionOutputMode.NewMod ? new[] { "Sound", "/Box" } : ["Dances", "Sound", "/Box"],
             plan.Result.Groups.Select(g => g.Name).ToArray());
@@ -1990,7 +1987,7 @@ internal static partial class AnimationTests
     {
         using var mod = DancesWithEffects();
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: true, perVersion: true));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         foreach (var dance in new[] { "Sway", "Spin" })
         foreach (var emote in new[] { "/Box", "/Three", "/Five" })
             HoldsEffects(SourceOptions(plan, dance)[emote], dance, $"{dance} / {emote}");
@@ -2029,7 +2026,7 @@ internal static partial class AnimationTests
         game.Files[Loop5.Replace("c0101", "c1101")] = BuildPap([("cbem_pose05_1lp", 0)], model: 1101);
 
         var plan = Planner(game).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace).ForMode(mode));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         string[] slotGroups = ["Standing idle (Midlander Male)", "Standing idle (Lalafell Male)"];
         Assert.Equal(mode == ConversionOutputMode.NewMod ? slotGroups : ["Races", .. slotGroups], plan.Result.Groups.Select(g => g.Name).ToArray());
         foreach (var (slot, option) in SourceOptions(plan, slotGroups[0]).Where(o => o.Key != "-"))
@@ -2074,7 +2071,7 @@ internal static partial class AnimationTests
 
             var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion, perVersion, everyVersion ? null : new ContainerAddress(0, 1)));
             var layout = $"every version {everyVersion}, per version {perVersion}";
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.Equal("silent.scd", SourceOptions(plan, "Sound")["Off"][hum]);
             var top = ModGroupBuilder.TopPriority(plan.Result);
             foreach (var group in plan.Result.Groups.Where(g => Json.GetInt(g.Node["Priority"], 0) == top))
@@ -2110,7 +2107,7 @@ internal static partial class AnimationTests
 
             var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion, perVersion, everyVersion ? null : new ContainerAddress(0, 1)));
             var layout = $"every version {everyVersion}, per version {perVersion}";
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.True(plan.Diagnostics.All(d => d.Code != "companion_switched"), $"{layout}: nothing switches the song");
             var top = ModGroupBuilder.TopPriority(plan.Result);
             var made = plan.Result.Groups.Where(g => g.Name is not ("Dances" or "Waltz") && Json.GetInt(g.Node["Priority"], 0) == top).ToList();
@@ -2153,7 +2150,7 @@ internal static partial class AnimationTests
             mod.File("joy.pap", BuildPap([("cbem_joy", 0)], timeline: name => Timeline(name, sound: hum)));
             mod.File("hum.scd", [1]);
             var plan = Planner(Game()).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace).ForMode(mode));
-            Assert.True(!plan.HasBlockers, $"{mode}, {where}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}, {where}");
             var made = plan.Result.Groups.Where(g => g.Name.StartsWith("Standing idle", StringComparison.Ordinal)).ToList();
             Assert.True(made.Count > 0 && made.All(g => SourceOptions(plan, g.Name).Where(o => o.Key != "-").All(o => o.Value.ContainsKey(hum))),
                 $"{mode}, {where}: the idle's options play it");
@@ -2185,7 +2182,7 @@ internal static partial class AnimationTests
             mod.File("lala.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1101, timeline: name => Timeline(name, sound: hum)));
             mod.File("hum.scd", [1]);
             var plan = Planner(game).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace).ForMode(mode));
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             Assert.Equal("hum.scd", SourceOptions(plan, "Races")["Hyur"].GetValueOrDefault(hum) ?? $"{mode}: the sound is gone");
             WritesWhole(mod, plan);
         }
@@ -2208,7 +2205,7 @@ internal static partial class AnimationTests
         mod.File("hum.scd", [1]);
         mod.File("mute.scd", [2]);
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false, from: new ContainerAddress(0, 0)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "companion_switched" && d.Message.Contains("'Options / Mute'")), "the plan says so");
         Assert.True(SourceOptions(plan, "/Box").Values.All(o => !o.ContainsKey(hum)), "the new options would play over \"Mute\"");
         Assert.Equal("hum.scd", SourceOptions(plan, "Options")["Dance"][hum]);
@@ -2233,7 +2230,7 @@ internal static partial class AnimationTests
         mod.File("glow.avfx", Encoding.ASCII.GetBytes($"{hum}\0"));
         mod.File("hum.scd", [1]);
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.InPlace, everyVersion: false, from: new ContainerAddress(0, 0)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal("hum.scd", SourceOptions(plan, "Dance")["On"].GetValueOrDefault(hum) ?? "the hum is gone");
         WritesWhole(mod, plan);
     }
@@ -2256,7 +2253,7 @@ internal static partial class AnimationTests
         mod.File("joy.pap", BuildPap([("cbem_joy", 0)], timeline: name => Timeline(name, sound: Glow)));
         mod.File("hum.scd", [1]);
         var plan = Planner(game).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.InPlace, everyVersion: false, from: new ContainerAddress(0, 0)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal("hum.scd", SourceOptions(plan, "Dances")["Box"].GetValueOrDefault(hum) ?? "the hum is gone");
         WritesWhole(mod, plan);
     }
@@ -2275,7 +2272,7 @@ internal static partial class AnimationTests
         mod.File("hum.scd", [1]);
         mod.File("quiet.scd", [2]);
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false, from: new ContainerAddress(0, 0)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "companion_switched" && d.Message.Contains("'Sound / Quiet'")), "the plan says so");
         Assert.True(SourceOptions(plan, "/Box").Values.All(o => !o.ContainsKey(hum)), "the new options would play over \"Quiet\"");
         WritesWhole(mod, plan);
@@ -2297,7 +2294,7 @@ internal static partial class AnimationTests
         mod.File("fast.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24, timeline: name => Timeline(name, sound: hum)));
         mod.File("hum.scd", [1]);
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.NewMod, everyVersion: true));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { "Dance", "/Three", "/Five" }, plan.Result.Groups.Select(g => g.Name).ToArray());
         Assert.Equal("hum.scd", SourceOptions(plan, "/Three")["Dance"].GetValueOrDefault(hum) ?? "no hum");
         Assert.Equal("hum.scd", SourceOptions(plan, "Dance")["On"][hum]);
@@ -2318,7 +2315,7 @@ internal static partial class AnimationTests
         mod.File("A.scd", [1]);
         mod.File("B.scd", [2]);
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: false));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(SourceOptions(plan, "/Box").Values.All(o => !o.ContainsKey(song)), "the choice would silence \"Music\"");
         Assert.Equal("a.scd", SourceOptions(plan, "Music")["A"][song]);
         Assert.Equal("b.scd", SourceOptions(plan, "Music")["B"][song]);
@@ -2357,7 +2354,7 @@ internal static partial class AnimationTests
         Mod(mod, sharedAs: "WALK.pap");
         var original = File.ReadAllBytes(Path.Combine(mod.Path, "walk.pap"));
         var plan = Planner(game).Plan(mod.Path, Smile(plain));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
         Assert.True(original.SequenceEqual(File.ReadAllBytes(Path.Combine(mod.Path, "walk.pap"))), "the file the other keys play stays byte for byte");
@@ -2373,7 +2370,7 @@ internal static partial class AnimationTests
         using var all = new TempDir();
         Mod(all, sharedAs: "walk.pap");
         var whole = Planner(game).Plan(all.Path, Smile(plain, sword, axe));
-        Assert.True(!whole.HasBlockers, string.Join(" ", whole.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(whole);
         Assert.Equal("walk.pap", GamePath.NormalizeLocal(whole.Files.Single().Destination));
         ModPlanWriter.ApplyInPlace(whole, all.Path);
         Assert.Equal(["cfxf_smile"], Faces(all, "walk.pap"));
@@ -2435,7 +2432,7 @@ internal static partial class AnimationTests
         mod.File("snd/other.scd", [2]);
 
         var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
 
         var result = PenumbraMod.Load(output.Path);
@@ -2463,7 +2460,7 @@ internal static partial class AnimationTests
 
         var request = SlotRequest(ConversionOutputMode.InPlace, ("Standing idle 5", Loop5, Start5));
         var plan = Planner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
@@ -2480,7 +2477,7 @@ internal static partial class AnimationTests
             Variants = [new AnimationSwapVariant("Standing idle (default)", ImmutableDictionary<string, string>.Empty
                 .Add(toIdle.SourceLocations[0].Replace("pose03", "pose05"), toIdle.Variants[0].Locations.Values.Single()))] };
         plan = Planner(game).Plan(mod.Path, toIdle);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(new[] { Idle0 }, PenumbraMod.Load(mod.Path).Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
     }
@@ -2498,7 +2495,7 @@ internal static partial class AnimationTests
         var request = SlotRequest(ConversionOutputMode.InPlace, ("Standing idle (default)", Idle0, null), ("Standing idle 5", Loop5, Start5));
 
         var moved = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         var files = moved.Result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => GamePath.NormalizeLocal(e.Local));
         Assert.Equal(new[] { Idle0, Loop5, Start5 }.Order().ToArray(), files.Keys.Order().ToArray());
         string Played(string gamePath) => new PapFile(moved.Files.Single(f => f.Operation == LocalFileOperation.Write &&
@@ -2513,7 +2510,7 @@ internal static partial class AnimationTests
             .Select(f => f.Destination.Replace('\\', '/')).Order().ToArray());
 
         var kept = Planner(Game()).Plan(mod.Path, request with { StaysAtSource = true });
-        Assert.True(!kept.HasBlockers, string.Join(" ", kept.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(kept);
         Assert.Equal(new[] { Idle0, Loop3, Start3, Loop5, Start5 }.Order().ToArray(),
             kept.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
         Assert.True(kept.Files.All(f => f.Operation != LocalFileOperation.Delete), "the idle stays in its own slot");
@@ -2539,7 +2536,7 @@ internal static partial class AnimationTests
             StaysAtSource = true,
         };
         var plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle (slots)");
 
         var result = PenumbraMod.Load(output.Path);
@@ -2573,7 +2570,7 @@ internal static partial class AnimationTests
             KeepOriginal = true,
         };
         var plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var written = plan.Files.Where(f => f.Operation == LocalFileOperation.Write).Select(f => f.Destination).Order().ToArray();
         Assert.Equal(new[]
         {
@@ -2591,7 +2588,7 @@ internal static partial class AnimationTests
         Definition(suffixed, $$$"""{"Files":{"{{{Loop3}}}":"anim\\emote\\pose03_loop.ie72c8e8c5.pap"} }""");
         suffixed.File("anim/emote/pose03_loop.ie72c8e8c5.pap", BuildPap([("cbem_pose03_1lp", 0)]));
         var idle = Planner(Game()).Plan(suffixed.Path, SlotRequest(ConversionOutputMode.InPlace, ("Standing idle (default)", Idle0, null)));
-        Assert.True(!idle.HasBlockers, string.Join(" ", idle.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(idle);
         Assert.Equal(new[] { Path.Combine("anim", "resident", "idle.pap") },
             idle.Files.Where(f => f.Operation == LocalFileOperation.Write).Select(f => f.Destination).ToArray());
     }
@@ -2612,7 +2609,7 @@ internal static partial class AnimationTests
             KeepOriginal = true,
         };
         var plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var style = plan.Result.Groups.Single();
         Assert.Equal(new[] { "Off", "A" }, style.Options.Select(o => Json.GetString(o["Name"])).ToArray());
@@ -2622,7 +2619,7 @@ internal static partial class AnimationTests
             style.Containers[1].FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
 
         plan = Planner(Game()).Plan(mod.Path, request with { Mode = ConversionOutputMode.InPlace, KeepOriginal = false });
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(2, plan.Result.Groups.Single().Containers.Count);
         Assert.Equal(new[] { Idle0, Loop5, "chara/other.tex" }.Order().ToArray(),
             plan.Result.Groups.Single().Containers[1].FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
@@ -2639,7 +2636,7 @@ internal static partial class AnimationTests
         mod.File("a.pap", BuildPap([("cbem_pose03_1lp", 0)]));
         var request = SlotRequest(ConversionOutputMode.AddToMod, ("Standing idle 5", Loop5, null)) with { KeepOriginal = true };
         var plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { Loop3, Loop5 }.Order().ToArray(),
             plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
@@ -2649,7 +2646,7 @@ internal static partial class AnimationTests
             $$$"""[{"Name":"Style","Type":"Single","Options":[{"Name":"A","Files":{"{{{Loop3}}}":"a.pap"} },{"Name":"B","Files":{"{{{Loop3}}}":"b.pap"} } ] } ]""");
         mod.File("b.pap", BuildPap([("cbem_pose03_1lp", 0)], havokSize: 24)); // told apart from a.pap by its size
         plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var style = plan.Result.Groups.Single();
         foreach (var (option, source) in new[] { (0, "a.pap"), (1, "b.pap") })
         {
@@ -2690,7 +2687,7 @@ internal static partial class AnimationTests
             TargetRaces = [1101, 301],
         };
         var plan = new AnimationConversionPlanner(game, Parent, retargeter).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(2, retargeter.Calls);
 
         var files = plan.Result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => GamePath.NormalizeLocal(e.Local));
@@ -2712,12 +2709,12 @@ internal static partial class AnimationTests
         var others = new[] { Race(Loop3, 1101), Race(Loop5, 1101), Race(Loop5, 301) }.Order().ToArray();
         // Left out of the new mod, the source race gets nothing, wherever the others go.
         var without = new AnimationConversionPlanner(game, Parent, new FakeRetargeter()).Plan(mod.Path, request with { IncludeSourceRace = false });
-        Assert.True(!without.HasBlockers, string.Join(" ", without.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(without);
         Assert.Equal(others, Keys(without));
 
         // Converting in place moves it to the target races, whatever the request says; the source file goes.
         var moved = new AnimationConversionPlanner(game, Parent, new FakeRetargeter()).Plan(mod.Path, request with { Mode = ConversionOutputMode.InPlace });
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         Assert.Equal(others, Keys(moved));
         Assert.Equal(new[] { "c0101/loop.pap" },
             moved.Files.Where(f => f.Operation == LocalFileOperation.Delete).Select(f => f.Destination.Replace('\\', '/')).ToArray());
@@ -2725,7 +2722,7 @@ internal static partial class AnimationTests
         // Added to this mod, it keeps its own and gets the new slot too, whatever the request says.
         var added = new AnimationConversionPlanner(game, Parent, new FakeRetargeter()).Plan(mod.Path,
             request with { Mode = ConversionOutputMode.AddToMod, KeepOriginal = true, IncludeSourceRace = false });
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         Assert.Equal(new[] { Loop3, Loop5 }.Concat(others).Order().ToArray(), Keys(added));
     }
 
@@ -2757,7 +2754,7 @@ internal static partial class AnimationTests
         };
         var plan = new AnimationConversionPlanner(game, race => race == 1101 ? (ushort)101 : null, new FakeRetargeter())
             .Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         string[] Faces(string local) => [.. TmbTimeline.Parse(new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
             GamePath.NormalizeLocal(f.Destination) == GamePath.NormalizeLocal(local)).Content!).Timeline(0)).Faces];
 
@@ -2805,13 +2802,13 @@ internal static partial class AnimationTests
         Assert.True(toFive.ForMode(ConversionOutputMode.AddToMod).InSlotGroups, "added to the mod, its own slot plays too");
 
         var moved = Planner(Game()).Plan(mod.Path, toFive);
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         Assert.Equal(0, moved.Result.Groups.Count);
         Assert.Equal(new[] { Loop5, Start5 }.Order().ToArray(),
             moved.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
 
         var added = Planner(Game()).Plan(mod.Path, toFive.ForMode(ConversionOutputMode.AddToMod));
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         Assert.Equal(0, added.Result.Default.FileEntries().Count());
         var options = SlotOptions(added.Result.Groups.Single());
         Assert.Equal(new[] { "-", "Standing idle 3", "Standing idle 5" }, options.Keys.ToArray());
@@ -2824,7 +2821,7 @@ internal static partial class AnimationTests
             SlotGroupName = "Standing idle",
         };
         var away = Planner(Game()).Plan(mod.Path, elsewhere);
-        Assert.True(!away.HasBlockers, string.Join(" ", away.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(away);
         Assert.Equal(new[] { "-", "Standing idle (default)", "Standing idle 5" }, SlotOptions(away.Result.Groups.Single()).Keys.ToArray());
         Assert.Equal(new[] { "anim/loop.pap", "anim/start.pap" }, away.Files.Where(f => f.Operation == LocalFileOperation.Delete)
             .Select(f => f.Destination.Replace('\\', '/')).Order().ToArray());
@@ -2850,7 +2847,7 @@ internal static partial class AnimationTests
         mod.File("x.tex", [1]);
 
         var plan = Planner(Game()).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { "chara/other.tex" }, plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
 
         var group = plan.Result.Groups.Single();
@@ -2899,7 +2896,7 @@ internal static partial class AnimationTests
         var request = SlotGroupRequest(ConversionOutputMode.NewMod) with { SourceRace = 101, TargetRaces = [1101] };
 
         var plan = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle (slots)");
 
         var result = PenumbraMod.Load(output.Path);
@@ -2918,13 +2915,13 @@ internal static partial class AnimationTests
 
         // Left out of the new mod, the source race gets no group.
         var without = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter()).Plan(mod.Path, request with { IncludeSourceRace = false });
-        Assert.True(!without.HasBlockers, string.Join(" ", without.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(without);
         Assert.Equal(new[] { "Standing idle (Lalafell Male)" }, without.Result.Groups.Select(g => g.Name).ToArray());
 
         // Converting in place, the source race keeps a group of its own, whatever the request says.
         var moved = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter())
             .Plan(mod.Path, request with { Mode = ConversionOutputMode.InPlace, IncludeSourceRace = false });
-        Assert.True(!moved.HasBlockers, string.Join(" ", moved.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(moved);
         Assert.Equal(new[] { "Standing idle (Midlander Male)", "Standing idle (Lalafell Male)" }, moved.Result.Groups.Select(g => g.Name).ToArray());
         Assert.Equal(@"c0101\loop.pap", SlotOptions(moved.Result.Groups[0])["Standing idle 3"][Loop3]);
         Assert.Equal(new[] { "chara/other.tex" }, moved.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
@@ -2949,7 +2946,7 @@ internal static partial class AnimationTests
         var request = SlotGroupRequest(ConversionOutputMode.AddToMod) with { KeepOriginal = true, SourceRace = 101, TargetRaces = [1101] };
 
         var plan = new AnimationConversionPlanner(game, race => race == 1101 ? (ushort)101 : null, new FakeRetargeter()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(0, plan.Result.Default.FileEntries().Count());
         var midlander = plan.Result.Groups.Single(g => g.Name == "Standing idle (Midlander Male)");
         var options = SlotOptions(midlander);
@@ -2966,7 +2963,7 @@ internal static partial class AnimationTests
 
         var faced = new AnimationConversionPlanner(game, race => race == 1101 ? (ushort)101 : null, new FakeRetargeter())
             .Plan(mod.Path, request with { Expression = new ExpressionDonor("/Smile", Pose: "smile") });
-        Assert.True(!faced.HasBlockers, string.Join(" ", faced.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(faced);
         Assert.True(faced.Result.Groups.All(g => g.Name != AnimationConversionPlanner.ExpressionGroupName), "the options carry the face");
         var ownGroup = faced.Result.Groups.Single(g => g.Name == "Standing idle (Midlander Male)");
         var own = SlotOptions(ownGroup);
@@ -2995,7 +2992,7 @@ internal static partial class AnimationTests
 
         var b = PenumbraMod.Load(mod.Path).Groups.Single().Containers[1].Address;
         var plan = Planner(Game()).Plan(mod.Path, request with { SourceContainer = b });
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "versions_left_out" && d.Message.Contains("A'")), "the version left out is named");
         var style = plan.Result.Groups.Single(g => g.Name == "Style");
         Assert.True(style.Containers.All(c => c.FileEntries().All(e => GamePath.Normalize(e.Key) != Loop3)), "the options no longer play it");
@@ -3024,7 +3021,7 @@ internal static partial class AnimationTests
         var request = SlotGroupRequest(ConversionOutputMode.InPlace) with { SourceContainer = new ContainerAddress(0, 0) };
 
         var plan = Planner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "versions_left_out" && d.Message.Contains("'No IVCS / Lalafell'")),
             "the other group's version is named as left out");
         var held = plan.Result.Groups.Where(g => g.Name.StartsWith("Standing idle (", StringComparison.Ordinal))
@@ -3046,7 +3043,7 @@ internal static partial class AnimationTests
         // c0101 gets the swapped file, and c0801's is removed with the rest.
         var plan = new AnimationConversionPlanner(Game(), race => race == 801 ? (ushort)101 : null, null)
             .Plan(mod.Path, SlotRequest(ConversionOutputMode.InPlace, ("Standing idle 5", Loop5, Start5)));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "no_race_file" && d.Message.Contains("Miqo'te") &&
                                               d.Message.Contains("removed")), "the skipped race is explained");
         Assert.Equal(new[] { Loop5 }, plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
@@ -3056,7 +3053,7 @@ internal static partial class AnimationTests
         // A new mod leaves the race out of every slot it has no file of its own in.
         var several = new AnimationConversionPlanner(Game(), _ => null, null).Plan(mod.Path,
             SlotRequest(ConversionOutputMode.NewMod, ("Standing idle (default)", Idle0, null), ("Standing idle 5", Loop5, Start5)));
-        Assert.True(!several.HasBlockers, string.Join(" ", several.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(several);
         Assert.True(several.Diagnostics.Count(d => d.Code == "no_race_file" && d.Message.Contains("left out")) == 2,
             "explained for each slot");
         Assert.Equal(new[] { Idle0, Loop5 }.Order().ToArray(),
@@ -3094,7 +3091,7 @@ internal static partial class AnimationTests
             Variants = [new AnimationSwapVariant("Standing idle 5", ImmutableDictionary<string, string>.Empty.Add(Location(Idle0), Location(Loop5)))],
         };
         var plan = Planner(Game()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var output = new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write).Content!);
         Assert.Equal(["cbna_add_dmg_f", "cbem_pose05_1lp"], output.Entries.Select(e => e.Name));
         Assert.Equal(["cbna_add_dmg_f", "cbem_pose05_1lp"], PapTimeline.ReadStrings(output.ToArray()).Select(s => s.Value));
@@ -3120,7 +3117,7 @@ internal static partial class AnimationTests
         };
         ushort? Parent(ushort race) => race switch { 1201 => 1101, 1101 => 101, 101 => null, _ => 101 };
         var plan = new AnimationConversionPlanner(game, Parent, retargeter).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(1, retargeter.Calls);
         // The game never asks for a file of the Highlander male's own, so none is written.
         Assert.True(plan.Diagnostics.Any(d => d.Code == "no_race_file" && d.Message.Contains("Highlander")),
@@ -3135,7 +3132,7 @@ internal static partial class AnimationTests
         var target = Loop3.Replace("c0101", "c1101");
         string[] Keys(AnimationConversionPlan result) => [.. result.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order()];
         var copied = new AnimationConversionPlanner(game, Parent, new FakeRetargeter()).Plan(mod.Path, request with { Mode = ConversionOutputMode.NewMod });
-        Assert.True(!copied.HasBlockers, string.Join(" ", copied.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(copied);
         Assert.Equal(new[] { Loop3, target }, Keys(copied));
         var alone = new AnimationConversionPlanner(game, Parent, new FakeRetargeter()).Plan(mod.Path,
             request with { Mode = ConversionOutputMode.NewMod, IncludeSourceRace = false });
@@ -3179,7 +3176,7 @@ internal static partial class AnimationTests
         foreach (var mode in new[] { ConversionOutputMode.InPlace, ConversionOutputMode.AddToMod })
         {
             var plan = new AnimationConversionPlanner(game, Parent, new FakeRetargeter()).Plan(mod.Path, request with { Mode = mode });
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.True(plan.Diagnostics.Any(d => d.Code == "destination_replaced"), $"{mode}: the replacement is reported");
             Assert.True(plan.Files.Any(f => f.Operation == LocalFileOperation.Delete && f.Destination == @"c1101\mine.pap"),
                 $"{mode}: the replaced file is removed");
@@ -3244,7 +3241,7 @@ internal static partial class AnimationTests
         };
         ushort? Parent(ushort race) => race switch { 1201 => 1101, 1101 => 101, _ => null };
         var plan = new AnimationConversionPlanner(game, Parent, retargeter).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         Assert.Equal(new ushort[] { 1101, 1201 }, retargeter.Requests.Select(r => r.TargetRace).Order().ToArray());
         foreach (var sent in retargeter.Requests)
@@ -3467,7 +3464,7 @@ internal static partial class AnimationTests
         // Au Ra male has a file of its own in the game, which it never loads.
         var plan = new AnimationConversionPlanner(BorrowingGame(), _ => null, retargeter)
             .Plan(mod.Path, BoxRetarget(ConversionOutputMode.AddToMod, 1101, 1301));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var lender = Pap(101, Box).GamePath;
         Assert.Equal(new[] { lender, source }.Order().ToArray(), Keys(plan));
@@ -3500,7 +3497,7 @@ internal static partial class AnimationTests
             moved.Files[PapLoadTable.FilePath] = LoadTable(["emote/first", Box], ["bt_common", "bt_other"], [(801, Box, 101, set, folder)]);
             var skipped = new AnimationConversionPlanner(moved, _ => null, new FakeRetargeter())
                 .Plan(mod.Path, BoxRetarget(ConversionOutputMode.AddToMod, 1101, 801));
-            Assert.True(!skipped.HasBlockers, string.Join(" ", skipped.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(skipped);
             Assert.Equal(new[] { source }, Keys(skipped));
             Assert.True(skipped.Diagnostics.Any(d => d.Code == "moved_request" && d.Message.Contains(elsewhere)), "the file is named");
             Assert.True(!skipped.Diagnostics.Any(d => d.Code == "inherited_by"), "nothing was written for anyone to share");
@@ -3518,7 +3515,7 @@ internal static partial class AnimationTests
         // Any order: the lender ticked too, before or after the races that borrow from it.
         var plan = new AnimationConversionPlanner(BorrowingGame(), _ => null, retargeter)
             .Plan(mod.Path, BoxRetarget(ConversionOutputMode.AddToMod, 1101, 301, 101, 801));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(1, retargeter.Calls);
         Assert.Equal(new[] { lender, source }.Order().ToArray(), Keys(plan));
         Assert.Equal(1, plan.Files.Count(f => f.Operation == LocalFileOperation.Write));
@@ -3560,7 +3557,7 @@ internal static partial class AnimationTests
             var retargeter = new FakeRetargeter();
             var added = new AnimationConversionPlanner(BorrowingGame(), _ => null, retargeter)
                 .Plan(mod.Path, BoxRetarget(ConversionOutputMode.AddToMod, 101, 801));
-            Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(added);
             Assert.Equal(0, retargeter.Calls);
             Assert.Equal(new[] { source }, Keys(added));
             Assert.Equal(0, added.Files.Count(f => f.Operation == LocalFileOperation.Write));
@@ -3611,7 +3608,7 @@ internal static partial class AnimationTests
             game.Files["chara/human/c0101/animation/f0002/nonresident/smile.pap"] = BuildPap([("cfxf_smile", 1)]);
             var faced = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter())
                 .Plan(mod.Path, BoxRetarget(ConversionOutputMode.InPlace, 101, 801) with { Expression = new ExpressionDonor("/Smile", Pose: "smile") });
-            Assert.True(!faced.HasBlockers, string.Join(" ", faced.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(faced);
             Assert.Equal(new[] { source }, Keys(faced));
             Assert.Equal(["cfxf_smile"], TmbTimeline.Parse(WrittenAt(faced, source).Timeline(0)).Faces);
             Assert.True(!faced.Diagnostics.Any(d => d.Code == "destination_replaced"), "the source's own key gives way without a word");
@@ -3669,7 +3666,7 @@ internal static partial class AnimationTests
             TargetRaces = [301, 1001],
         };
         var plan = new AnimationConversionPlanner(game, _ => null, retargeter).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         Assert.Equal(new[] { Loop3, Loop5, pose5.GamePath }.Order().ToArray(), Keys(plan));
         var copy = WrittenAt(plan, pose5.GamePath);
@@ -3699,7 +3696,7 @@ internal static partial class AnimationTests
         // No group for the lender: the first race that loads it holds the file, the others follow.
         var alone = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter()).Plan(mod.Path,
             SlotGroupRequest(ConversionOutputMode.NewMod) with { SourceRace = 101, TargetRaces = [1201, 301], IncludeSourceRace = false });
-        Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(alone);
         var groups = alone.Result.Groups.ToDictionary(g => g.Name);
         var highlander = SlotOptions(groups["Standing idle (Highlander Male)"]);
         Assert.Equal(new[] { lala3 }, highlander["Standing idle 3"].Keys.ToArray());
@@ -3711,7 +3708,7 @@ internal static partial class AnimationTests
         // The lender is written for itself: only its group holds the file.
         var withLender = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter()).Plan(mod.Path,
             SlotGroupRequest(ConversionOutputMode.NewMod) with { SourceRace = 101, TargetRaces = [1201, 1101], IncludeSourceRace = false });
-        Assert.True(!withLender.HasBlockers, string.Join(" ", withLender.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(withLender);
         Assert.Equal(new[] { "Standing idle (Lalafell Male)" }, withLender.Result.Groups.Select(g => g.Name).ToArray());
         Assert.True(withLender.Diagnostics.Any(d => d.Code == "borrowed_file" && d.Message.Contains("follows the Lalafell Male group")), "told");
     }
@@ -3736,7 +3733,7 @@ internal static partial class AnimationTests
             Expression = new ExpressionDonor("/Smile", Pose: "smile"),
         };
         var plan = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         Assert.Equal(new[] { lender, source }.Order().ToArray(), Keys(plan));
         Assert.Equal(0, TmbTimeline.Parse(WrittenAt(plan, lender).Timeline(0)).Faces.Count());
@@ -3771,7 +3768,7 @@ internal static partial class AnimationTests
 
         // No retargeter is needed: the file goes there as it is, naming its own race, and the game converts it.
         var plan = new AnimationConversionPlanner(PoseBorrowingGame(), _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { Loop5 }, Keys(plan));
         var written = WrittenAt(plan, Loop5);
         Assert.Equal((ushort)801, written.ModelId);
@@ -3788,7 +3785,7 @@ internal static partial class AnimationTests
         Assert.True(blocked.Diagnostics.Any(d => d.IsBlocker && d.Code == "nothing_written"), "the animation is not removed for nothing");
         var added = new AnimationConversionPlanner(PoseBorrowingGame(), _ => null, null)
             .Plan(kept.Path, request with { Mode = ConversionOutputMode.AddToMod, KeepOriginal = true });
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         Assert.Equal(@"mine.pap", GamePath.NormalizeLocal(added.Result.Default.FileEntries().Single(e => GamePath.Normalize(e.Key) == Loop5).Local));
 
         // The game has nothing at the file it loads: the race is named, by what the table says.
@@ -3817,7 +3814,7 @@ internal static partial class AnimationTests
             mod.File("o.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 101));
             var plan = new AnimationConversionPlanner(PoseBorrowingGame(), _ => null, null)
                 .Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.Equal(new[] { Loop5 }, Keys(plan));
             Assert.Equal((ushort)101, WrittenAt(plan, Loop5).ModelId);
             Assert.Equal(2, plan.Diagnostics.Count(d => d.Code == "borrowed_file" && d.Message.Contains("stays")));
@@ -3832,7 +3829,7 @@ internal static partial class AnimationTests
         borrowers.File("r.pap", BuildPap([("cbem_pose03_1lp", 0)], model: 1001));
         var first = new AnimationConversionPlanner(PoseBorrowingGame(), _ => null, null)
             .Plan(borrowers.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
-        Assert.True(!first.HasBlockers, string.Join(" ", first.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(first);
         Assert.Equal((ushort)801, WrittenAt(first, Loop5).ModelId);
         Assert.True(first.Diagnostics.Any(d => d.Code == "borrowed_file" && d.Message.Contains("Roegadyn Female") && d.Message.Contains("stays")), "told");
         Assert.Equal(0, AnimationConversionVerifierIssues(borrowers, first));
@@ -3847,7 +3844,7 @@ internal static partial class AnimationTests
         var game = PoseBorrowingGame();
         game.Files[miqo3] = BuildPap([("cbem_pose03_1lp", 0)], model: 801);
         var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.NewMod));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var options = SlotOptions(plan.Result.Groups.Single());
         Assert.Equal(new[] { miqo3 }, options["Standing idle 3"].Keys.ToArray());
         Assert.Equal(new[] { Loop5 }, options["Standing idle 5"].Keys.ToArray());
@@ -3894,7 +3891,7 @@ internal static partial class AnimationTests
         mod.File("anim/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
 
         var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, CheerToDance(ConversionOutputMode.InPlace));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), Keys(plan));
         var locals = plan.Result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => GamePath.NormalizeLocal(e.Local));
         // The same renamed content shares one file; the Au Ra's, named differently, has its own.
@@ -3905,7 +3902,7 @@ internal static partial class AnimationTests
         Assert.Equal("cbem_dance16_au", WrittenAt(plan, aura).Entries.Single().Name);
         Assert.Equal((ushort)101, WrittenAt(plan, aura).ModelId);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file" && d.Message.StartsWith("Miqo'te Female played the Midlander Male file")),
-            string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            plan.Diagnostics.Messages());
         Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file" && d.Message.StartsWith("Midlander Female play the Miqo'te Female file")),
             "a race that did not play the cheer gets the dance too");
         Assert.True(!plan.Diagnostics.Any(d => d.Code == "destination_replaced"), "nothing was replaced");
@@ -3916,7 +3913,7 @@ internal static partial class AnimationTests
         var bare = FollowingGame();
         bare.Files.Remove(PapLoadTable.FilePath);
         var alone = new AnimationConversionPlanner(bare, _ => null, null).Plan(mod.Path, CheerToDance(ConversionOutputMode.InPlace));
-        Assert.True(!alone.HasBlockers, string.Join(" ", alone.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(alone);
         Assert.Equal(new[] { midlander }, Keys(alone));
         Assert.Equal(1, alone.Files.Count(f => f.Operation == LocalFileOperation.Write));
         Assert.True(!alone.Diagnostics.Any(d => d.Code == "followed_file"), "nobody followed");
@@ -3928,7 +3925,7 @@ internal static partial class AnimationTests
         own.File("anim/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
         own.File("anim/female.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201));
         var direct = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(own.Path, CheerToDance(ConversionOutputMode.InPlace));
-        Assert.True(!direct.HasBlockers, string.Join(" ", direct.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(direct);
         Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), Keys(direct));
         Assert.Equal((ushort)201, WrittenAt(direct, miqote).ModelId);
         Assert.Equal((ushort)101, WrittenAt(direct, aura).ModelId);
@@ -3940,7 +3937,7 @@ internal static partial class AnimationTests
         kept.File("anim/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
         kept.File("mine.pap", BuildPap([("cbem_dance16_1lp", 0)], model: 801));
         var added = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(kept.Path, CheerToDance(ConversionOutputMode.AddToMod).ForMode(ConversionOutputMode.AddToMod));
-        Assert.True(!added.HasBlockers, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(added);
         var addedLocals = added.Result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => GamePath.NormalizeLocal(e.Local));
         Assert.Equal("mine.pap", addedLocals[miqote]);
         Assert.True(addedLocals.ContainsKey(aura), "the Au Ra still get theirs");
@@ -3951,7 +3948,7 @@ internal static partial class AnimationTests
         faced.Files["chara/human/c0101/animation/f0002/nonresident/smile.pap"] = BuildPap([("cfxf_smile", 1)]);
         var smiling = new AnimationConversionPlanner(faced, _ => null, null).Plan(mod.Path,
             CheerToDance(ConversionOutputMode.InPlace) with { Expression = new ExpressionDonor("/Smile", Pose: "smile") });
-        Assert.True(!smiling.HasBlockers, string.Join(" ", smiling.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(smiling);
         Assert.Equal(new[] { midlander }, Keys(smiling));
         Assert.True(smiling.Diagnostics.Any(d => d.Code == "follower_skipped"), string.Join(" ", smiling.Diagnostics.Select(d => d.Code)));
     }
@@ -3984,7 +3981,7 @@ internal static partial class AnimationTests
         mod.File("Green/second.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1101));
         mod.File("Blue/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
         var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "version_skipped"), "the Midlander male's dance cannot take it");
         var dance = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         // Green holds the Lalafell male's own dance beside the followers'; Blue only the followers'.
@@ -4004,7 +4001,7 @@ internal static partial class AnimationTests
         var refused = new AnimationConversionPlanner(game, _ => null, null).Plan(alone.Path, request with { GroupPerVersion = true });
         Assert.True(refused.Diagnostics.Any(d => d.IsBlocker && d.Code == "nothing_written"), string.Join(" ", refused.Diagnostics.Select(d => d.Code)));
         var kept = new AnimationConversionPlanner(game, _ => null, null).Plan(alone.Path, request);
-        Assert.True(!kept.HasBlockers, "a group per emote moves nothing: " + string.Join(" ", kept.Diagnostics.Select(d => d.Message)));
+        Assert.True(!kept.HasBlockers, "a group per emote moves nothing: " + kept.Diagnostics.Messages());
     }
 
     /// <summary>
@@ -4028,14 +4025,14 @@ internal static partial class AnimationTests
                  })
         {
             var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.Equal(new[] { miqote }, Keys(plan));
             Assert.Equal("mine.pap", GamePath.NormalizeLocal(plan.Result.Default.FileEntries().Single().Local));
             var held = plan.Result.Groups.SelectMany(g => g.Containers).SelectMany(c => c.FileEntries())
                 .Select(e => GamePath.Normalize(e.Key)).ToHashSet();
             Assert.True(held.Contains(midlander) && held.Contains(aura) && !held.Contains(miqote), string.Join(", ", held));
             Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file" && d.Message.Contains("has its own file, which stays")),
-                string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+                plan.Diagnostics.Messages());
         }
     }
 
@@ -4056,7 +4053,7 @@ internal static partial class AnimationTests
         mod.File("Blue/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
         var request = CheerToDance(ConversionOutputMode.AddToMod).ForMode(ConversionOutputMode.AddToMod) with { EveryVersion = true };
         var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
         Assert.Equal(new[] { midlander, miqote, aura }.Order().ToArray(), options["Green"].Keys.Order().ToArray());
@@ -4085,7 +4082,7 @@ internal static partial class AnimationTests
         mod.File("Green/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101));
         mod.File("Blue/cheer.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
         var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
         foreach (var version in new[] { "Green", "Blue" })
@@ -4109,7 +4106,7 @@ internal static partial class AnimationTests
         both.File("Green/female.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201));
         both.File("Blue/female.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201, havokSize: 24));
         var split = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(both.Path, request);
-        Assert.True(!split.HasBlockers, string.Join(" ", split.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(split);
         var dance = SlotOptions(split.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         foreach (var version in new[] { "Green", "Blue" })
         {
@@ -4157,7 +4154,7 @@ internal static partial class AnimationTests
         var request = AnimationSwapChoices.Combine([CheerTo("Ball Dance", Dance), CheerTo("Hum", Dance2)], ConversionOutputMode.InPlace, "Cheer Jump");
         Assert.True(request.InSlotGroups && !request.EveryVersion, "an emote choice");
         var plan = new AnimationConversionPlanner(TwoRaceDanceGame(), _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var group = plan.Result.Groups.Single();
         Assert.Equal("Cheer Jump", group.Name);
         var options = SlotOptions(group);
@@ -4198,7 +4195,7 @@ internal static partial class AnimationTests
             [CheerTo("Ball Dance", Dance) with { EveryVersion = true }, CheerTo("Hum", Dance2) with { EveryVersion = true }],
             ConversionOutputMode.AddToMod, "Cheer Jump: Green");
         var plan = new AnimationConversionPlanner(TwoRaceDanceGame(), _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { "Ball Dance", "Cheer Jump: Green", "Hum" }, plan.Result.Groups.Select(g => g.Name).ToArray());
         foreach (var (name, dance) in new[] { ("Ball Dance", Dance), ("Hum", Dance2) })
         {
@@ -4239,7 +4236,7 @@ internal static partial class AnimationTests
             Definition(other, "{}", Cheers($$$""",{"Type":"Multi","Name":"Other","Priority":{{{priority}}},"Options":[{"Name":"On"}]}"""));
             Files(other);
             var placed = new AnimationConversionPlanner(TwoRaceDanceGame(), _ => null, null).Plan(other.Path, request);
-            Assert.True(!placed.HasBlockers, string.Join(" ", placed.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(placed);
             Assert.Equal(order, placed.Result.Groups.Select(g => g.Name).ToArray());
         }
     }
@@ -4291,7 +4288,7 @@ internal static partial class AnimationTests
         mod.File("Blue/f.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 1201, havokSize: 24));
         var request = CheerToDance(ConversionOutputMode.AddToMod).ForMode(ConversionOutputMode.AddToMod) with { EveryVersion = true };
         var plan = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         Assert.Equal(new[] { "-", "Green", "Blue" }, options.Keys.ToArray());
         ushort Model(string local) => new PapFile(plan.Files.Single(f => f.Operation == LocalFileOperation.Write &&
@@ -4301,13 +4298,13 @@ internal static partial class AnimationTests
         Assert.Equal((ushort)1101, Model(options["Green"][dance]));
         Assert.Equal((ushort)1201, Model(options["Blue"][dance]));
         Assert.True(plan.Diagnostics.Any(d => d.Code == "borrowed_file" && d.Message.Contains("the Lalafell Male files in the same option cover it")),
-            string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            plan.Diagnostics.Messages());
         Assert.True(!plan.Diagnostics.Any(d => d.Message.Contains("group there")), "no group of the lender's to follow");
 
         // The male's Green has a face entry, so it cannot be renamed: the female's file fills Green.
         mod.File("Green/m.pap", BuildPap([("cbem_sp49_1lp", 1)], model: 1101));
         var broken = new AnimationConversionPlanner(game, _ => null, null).Plan(mod.Path, request);
-        Assert.True(!broken.HasBlockers, string.Join(" ", broken.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(broken);
         Assert.True(broken.Diagnostics.Any(d => d.Code == "version_skipped"), string.Join(" ", broken.Diagnostics.Select(d => d.Code)));
         var filled = SlotOptions(broken.Result.Groups.Single(g => g.Name == "Bee's Knees"));
         Assert.Equal(new[] { dance }, filled["Green"].Keys.ToArray());
@@ -4335,7 +4332,7 @@ internal static partial class AnimationTests
             mod.File("f.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 201));
             mod.File("slow.pap", BuildPap([("cbem_sp49_1lp", 0)], model: 101, havokSize: 24));
             var plan = new AnimationConversionPlanner(FollowingGame(), _ => null, null).Plan(mod.Path, CheerToDance(ConversionOutputMode.InPlace).ForMode(mode));
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             return plan;
         }
         string[] Dances(ModContainer container)
@@ -4350,7 +4347,7 @@ internal static partial class AnimationTests
             Assert.Equal((ushort)201, WrittenAt(plan, miqote).ModelId);
             Assert.Equal(new[] { midlander, aura }.Order().ToArray(), Dances(plan.Result.Groups[0].Containers[0]));
             Assert.True(plan.Diagnostics.Any(d => d.Code == "followed_file" && d.Message.Contains("'Default' has another race's own animation, which stays")),
-                string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+                plan.Diagnostics.Messages());
         }
 
         using var below = new TempDir();
@@ -4383,7 +4380,7 @@ internal static partial class AnimationTests
                 mod.File(name + ".pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 16 + 4 * i));
             var plan = Planner(TwoRaceBoxGame()).Plan(mod.Path,
                 BoxToThreeAndFive(ConversionOutputMode.AddToMod, everyVersion: false, from: new ContainerAddress(0, 0)));
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var three = SlotOptions(plan.Result.Groups.Single(g => g.Name == "/Box"))["/Three"];
             Assert.True(three[Loop3].StartsWith(@"slow\"), $"the chosen version: {three[Loop3]}");
             Assert.True(three[Female(Loop3)].StartsWith(folder + @"\"), $"{type}: {three[Female(Loop3)]}");
@@ -4416,7 +4413,7 @@ internal static partial class AnimationTests
         foreach (var request in new[] { Swap("/Box", BoxLoop, "/Five", Loop5), Swap("/Three", Loop3, "/Idle", Idle0) })
         {
             var plan = Planner(BoxGame()).Plan(context, request);
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
         }
         context.RunFinalizers();
         Assert.Equal(new[] { "Style", "/Five", "/Idle" }, context.Result.Groups.Select(g => g.Name).ToArray());
@@ -4442,7 +4439,7 @@ internal static partial class AnimationTests
             mod.File("Sway.pap", BuildPap([("cbem_loop_emot14_1lp", 0)]));
             mod.File("Spin.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24));
             var plan = Planner(TwoRaceBoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion: true, perVersion));
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.Equal(4, plan.Files.Count(f => f.Operation == LocalFileOperation.Write));
             Assert.Equal(perVersion && mode == ConversionOutputMode.NewMod ? 2 : 0, plan.Files.Count(f => f.Operation == LocalFileOperation.Copy));
             var three = SlotOptions(plan.Result.Groups.Single(g => g.Name == (perVersion ? "Spin" : "/Three")))[perVersion ? "/Three" : "Spin"];
@@ -4475,7 +4472,7 @@ internal static partial class AnimationTests
 
             var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(mode, everyVersion, perVersion, everyVersion ? null : new ContainerAddress(0, 1)));
             var layout = $"every version {everyVersion}, per version {perVersion}, silenced {silenced}";
-            Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var spin = everyVersion && !perVersion ? SourceOptions(plan, "/Three")["Spin"] : SourceOptions(plan, everyVersion ? "Spin" : "/Box")["/Three"];
             Assert.Equal(silenced ? "none" : "hum.scd", spin.GetValueOrDefault(hum) ?? "none");
             if (everyVersion && !silenced)
@@ -4506,7 +4503,7 @@ internal static partial class AnimationTests
             Expression = new ExpressionDonor("/Smile", Pose: "smile"),
             SourceContainer = new ContainerAddress(0, 1),
         });
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var options = SlotOptions(plan.Result.Groups.Single(g => g.Name == AnimationConversionPlanner.ExpressionGroupName));
         Assert.Equal(0, options["-"].Count);
         Assert.Equal("spin.scd", options["/Smile"].GetValueOrDefault(hum) ?? "no hum");
@@ -4530,7 +4527,7 @@ internal static partial class AnimationTests
         mod.File("fast.pap", BuildPap([("cbem_loop_emot14_1lp", 0)], havokSize: 24, timeline: name => Timeline(name, sound: hum)));
         mod.File("hum.scd", [1]);
         var plan = Planner(BoxGame()).Plan(mod.Path, BoxToThreeAndFive(ConversionOutputMode.NewMod, everyVersion: true, perVersion: true));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { "Dance", "Dance (2)", "Speed" }, plan.Result.Groups.Select(g => g.Name).ToArray());
         Assert.True(plan.Changes.Any(c => c is { Category: "Option", Scope: "Speed / /Three" }), string.Join("; ", plan.Changes.Select(c => c.Scope)));
         Assert.True(plan.Outputs.Any(o => o.Scope == "Speed / /Box") && plan.Outputs.Any(o => o.Scope == "Dance (2) / /Box"),
@@ -4570,7 +4567,7 @@ internal static partial class AnimationTests
         var game = LalafellGame();
         game.Files[PapLoadTable.FilePath] = LoadTable(names, (1201, names[2], 1101), (1201, names[3], 1101));
         var plan = Planner(game).Plan(mod.Path, SlotGroupRequest(ConversionOutputMode.InPlace));
-        Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { At(1101, 3) }, PoseFive(plan, "Lalafell Male").Keys.ToArray());
         Assert.Equal(new[] { At(1101, 2) }, PoseFive(plan, "Lalafell Female").Keys.ToArray());
 
@@ -4581,7 +4578,7 @@ internal static partial class AnimationTests
         game = LalafellGame();
         game.Files[PapLoadTable.FilePath] = LoadTable(names, (1101, names[0], 101));
         var along = Planner(game).Plan(followed.Path, SlotGroupRequest(ConversionOutputMode.InPlace));
-        Assert.True(!along.HasBlockers, string.Join(" ", along.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(along);
         Assert.Equal(new[] { At(1101, 3) }, PoseFive(along, "Lalafell Male").Keys.ToArray());
         Assert.Equal(new[] { Loop5, At(1101, 2) }.Order().ToArray(), PoseFive(along, "Midlander Male").Keys.Order().ToArray());
     }
@@ -4751,37 +4748,6 @@ internal static partial class AnimationTests
             Requests.Add(request);
             if (Fails(request.TargetRace) is { } failure) throw failure;
             return new RetargetedPap(new PapFile(request.Pap).WithModel(request.TargetRace, 0), ["test note"], Source);
-        }
-    }
-
-    private sealed class FakeGame : IGameFileProvider
-    {
-        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public byte[]? ReadFile(string gamePath) => Files.GetValueOrDefault(GamePath.Normalize(gamePath));
-    }
-
-    private sealed class TempDir : IDisposable
-    {
-        public TempDir(bool create = true)
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-anim-" + Guid.NewGuid().ToString("N"));
-            if (create) Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Json(string relative, string text) => File(relative, Encoding.UTF8.GetBytes(text));
-
-        public void File(string relative, byte[] bytes)
-        {
-            var full = System.IO.Path.Combine(Path, relative.Replace('/', System.IO.Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
-            System.IO.File.WriteAllBytes(full, bytes);
-        }
-
-        public void Dispose()
-        {
-            try { if (Directory.Exists(Path)) Directory.Delete(Path, true); } catch (IOException) { }
         }
     }
 }

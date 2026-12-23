@@ -987,7 +987,7 @@ internal static partial class GearConversionTests
         {
             var entry = merger.Add($"{item.Slot}", [item.Root], ctx => planner.Plan(ctx,
                 new GearConversionRequest(item, item, ConversionOutputMode.NewMod) { Race = new GearRaceChange(101, 1401) }));
-            Assert.True(!entry.Rejected, string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+            Assert.True(!entry.Rejected, entry.Diagnostics.Messages());
         }
         Assert.Equal(new[] { "Eqdp AuRa Female Head 350 = 3", "Eqdp AuRa Female Ears 120 = 2" }, MetadataOf(context.Result.Default));
     }
@@ -1105,7 +1105,7 @@ internal static partial class GearConversionTests
         => new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(from, to, mode));
 
     private static void NothingBlocks(GearConversionPlan plan)
-        => Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        => Assert.Unblocked(plan);
 
     /// <summary>The plan reports exactly these messages under <paramref name="code"/>, in this order.</summary>
     private static void Says(GearConversionPlan plan, string code, params string[] messages)
@@ -1194,11 +1194,11 @@ internal static partial class GearConversionTests
         {
             var entry = merger.Add($"{slot}", [$"e0100 {slot}"], ctx => new GearConversionPlanner(game).Plan(ctx,
                 new GearConversionRequest(new GearItem(slot, 100, 1), new GearItem(slot, 300, 1), mode)));
-            Assert.True(!entry.Rejected, $"{slot}: " + string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+            Assert.True(!entry.Rejected, $"{slot}: " + entry.Diagnostics.Messages());
         }
         context.RunFinalizers();
         var plan = merger.Build();
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         return plan;
     }
 

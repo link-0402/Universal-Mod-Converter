@@ -42,18 +42,12 @@ internal static class CustomizationRuleTests
     private static NeckSeamPoint SeamPoint(float x, float y, float z, System.Numerics.Vector3 normal)
         => new(new(x, y, z), normal);
 
-    private static void Near(System.Numerics.Vector3 expected, System.Numerics.Vector3 actual)
-        => Assert.True(System.Numerics.Vector3.Distance(expected, actual) < 1e-4f, $"expected {expected}, got {actual}");
-
-    private static System.Numerics.Vector3 ReadVector(byte[] bytes, int offset)
-        => new(BitConverter.ToSingle(bytes, offset), BitConverter.ToSingle(bytes, offset + 4), BitConverter.ToSingle(bytes, offset + 8));
-
     private static void NeckMorphsDeform()
     {
         var model = MdlFile.Read(TestAssets.CreateMdl(boneName: "j_kubi", neckMorph: true));
         MdlRaceConverter.Convert(model, Translate(2, 3, 4));
         var parsed = MdlFile.Read(model.Write());
-        Near(new(3, 5, 7), parsed.NeckMorphs.Single().Position);
+        Assert.Near(new(3, 5, 7), parsed.NeckMorphs.Single().Position);
         Assert.Equal(0xFFu, parsed.NeckMorphs.Single().Unknown);
     }
 
@@ -69,11 +63,11 @@ internal static class CustomizationRuleTests
         Assert.True(MathF.Abs(report.NeckMoved - 0.01f) < 1e-4f, $"moved {report.NeckMoved}");
         var output = model.Write();
         var parsed = MdlFile.Read(output);
-        Near(target.Position, ReadVector(output, parsed.DataOffset));
-        Near(normal, ReadVector(output, parsed.DataOffset + 20));
-        Near(target.Position, parsed.NeckMorphs.Single().Position);
-        Near(normal, parsed.NeckMorphs.Single().Normal);
-        Near(target.Position, new System.Numerics.Vector3(parsed.BoundingBox.Maximum.X, parsed.BoundingBox.Maximum.Y, parsed.BoundingBox.Maximum.Z));
+        Assert.Near(target.Position, TestAssets.ReadVector(output, parsed.DataOffset));
+        Assert.Near(normal, TestAssets.ReadVector(output, parsed.DataOffset + 20));
+        Assert.Near(target.Position, parsed.NeckMorphs.Single().Position);
+        Assert.Near(normal, parsed.NeckMorphs.Single().Normal);
+        Assert.Near(target.Position, new System.Numerics.Vector3(parsed.BoundingBox.Maximum.X, parsed.BoundingBox.Maximum.Y, parsed.BoundingBox.Maximum.Z));
     }
 
     private static void GarbledNeckMorphs()
@@ -88,8 +82,8 @@ internal static class CustomizationRuleTests
         Assert.Equal(null, report.NeckProblem);
         var output = model.Write();
         var parsed = MdlFile.Read(output);
-        Near(target.Position, ReadVector(output, parsed.DataOffset));
-        Near(new(9, 9, 9), parsed.NeckMorphs.Single().Position);
+        Assert.Near(target.Position, TestAssets.ReadVector(output, parsed.DataOffset));
+        Assert.Near(new(9, 9, 9), parsed.NeckMorphs.Single().Position);
     }
 
     private static void NeckNotFitted()
@@ -99,8 +93,8 @@ internal static class CustomizationRuleTests
             [SeamPoint(3, 5, 7, System.Numerics.Vector3.UnitZ), SeamPoint(4, 5, 7, System.Numerics.Vector3.UnitX)]));
         Assert.True(report.NeckProblem?.Contains("1 vertices and the target race's 2") == true, report.NeckProblem ?? "no problem");
         var output = model.Write();
-        Near(new(3, 5, 7), ReadVector(output, MdlFile.Read(output).DataOffset));
-        Near(new(3, 5, 7), MdlFile.Read(output).NeckMorphs.Single().Position);
+        Assert.Near(new(3, 5, 7), TestAssets.ReadVector(output, MdlFile.Read(output).DataOffset));
+        Assert.Near(new(3, 5, 7), MdlFile.Read(output).NeckMorphs.Single().Position);
     }
 
     private static CustomizationPathEndpoint Hair(ushort race, ushort id) => new(AssetKind.Hair, race, id);
@@ -582,34 +576,27 @@ internal static class CustomizationRuleTests
 
     private static void AuRaXaelaDetection()
     {
-        var root = Path.Combine(Path.GetTempPath(), "umc-xaela-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            File.WriteAllText(Path.Combine(root, "meta.json"), $$"""
-                {"FileVersion":4,"Name":"Xaela","DefaultData":{"Files":{
-                  "chara/human/c1401/obj/tail/t0003/model/c1401t0003_til.mdl":"a.mdl",
-                  "{{RaenMaterial}}":"a.mtrl","{{XaelaMaterial}}":"b.mtrl","{{XaelaTexture}}":"b.tex"} } }
-                """);
-            var mod = PenumbraMod.Load(root);
-            // Each clan's tail is listed, both with the model they share.
-            Assert.Equal(new[] { Tail(1401, 3), Tail(1401, 103) }, CustomizationDetection.FindRoots(mod, root).ToArray());
-            Assert.Equal(AssetContents.Model | AssetContents.Material,
-                CustomizationDetection.Contents(mod, Tail(1401, 3)));
-            Assert.Equal(AssetContents.Model | AssetContents.Material | AssetContents.Texture,
-                CustomizationDetection.Contents(mod, Tail(1401, 103)));
+        using var temp = new TempDir();
+        var root = temp.Path;
+        File.WriteAllText(Path.Combine(root, "meta.json"), $$"""
+            {"FileVersion":4,"Name":"Xaela","DefaultData":{"Files":{
+              "chara/human/c1401/obj/tail/t0003/model/c1401t0003_til.mdl":"a.mdl",
+              "{{RaenMaterial}}":"a.mtrl","{{XaelaMaterial}}":"b.mtrl","{{XaelaTexture}}":"b.tex"} } }
+            """);
+        var mod = PenumbraMod.Load(root);
+        // Each clan's tail is listed, both with the model they share.
+        Assert.Equal(new[] { Tail(1401, 3), Tail(1401, 103) }, CustomizationDetection.FindRoots(mod, root).ToArray());
+        Assert.Equal(AssetContents.Model | AssetContents.Material,
+            CustomizationDetection.Contents(mod, Tail(1401, 3)));
+        Assert.Equal(AssetContents.Model | AssetContents.Material | AssetContents.Texture,
+            CustomizationDetection.Contents(mod, Tail(1401, 103)));
 
-            // A mod that only retextures Xaela lists the Xaela tail alone.
-            File.WriteAllText(Path.Combine(root, "meta.json"), $$"""
-                {"FileVersion":4,"Name":"Xaela","DefaultData":{"Files":{"{{XaelaTexture}}":"b.tex"} } }
-                """);
-            mod = PenumbraMod.Load(root);
-            Assert.Equal(new[] { Tail(1401, 103) }, CustomizationDetection.FindRoots(mod, root).ToArray());
-            Assert.True(CustomizationDetection.CanFanOut(mod, Tail(1401, 103)));
-        }
-        finally
-        {
-            Directory.Delete(root, true);
-        }
+        // A mod that only retextures Xaela lists the Xaela tail alone.
+        File.WriteAllText(Path.Combine(root, "meta.json"), $$"""
+            {"FileVersion":4,"Name":"Xaela","DefaultData":{"Files":{"{{XaelaTexture}}":"b.tex"} } }
+            """);
+        mod = PenumbraMod.Load(root);
+        Assert.Equal(new[] { Tail(1401, 103) }, CustomizationDetection.FindRoots(mod, root).ToArray());
+        Assert.True(CustomizationDetection.CanFanOut(mod, Tail(1401, 103)));
     }
 }

@@ -232,54 +232,48 @@ internal static class SkeletonMatchingTests
     /// </summary>
     private static void InstalledDefinitions()
     {
-        var root = Path.Combine(Path.GetTempPath(), "umc-skeletons-" + Guid.NewGuid().ToString("N"));
+        using var temp = new TempDir();
+        var root = temp.Path;
         var folder = Path.Combine(root, "mod");
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(folder, "posing"));
-            Directory.CreateDirectory(Path.Combine(folder, "anim"));
-            foreach (var file in new[] { "base.sklb", "posing/c0801.sklb", "anim/c0801.sklb", "posing/c1401.sklb", "face.sklb" })
-                File.WriteAllBytes(Path.Combine(folder, file), [1]);
-            File.WriteAllBytes(Path.Combine(root, "outside.sklb"), [1]);
-            string Skeleton(ushort race) => PapPath.BaseSkeletonPath(race);
-            File.WriteAllText(Path.Combine(folder, "meta.json"), $$$"""
-                {"FileVersion":4,"Name":"Skeletons","Description":"skeleton mod",
-                 "DefaultData":{"Files":{"{{{Skeleton(101)}}}":"base.sklb","chara/human/c0801/skeleton/face/f0001/skl_c0801f0001.sklb":"face.sklb",
-                   "{{{Skeleton(201)}}}":"..\\outside.sklb","{{{Skeleton(301)}}}":"missing.sklb"}},
-                 "Groups":[{"Name":"Use","Type":"Single","Options":[
-                   {"Name":"Posing","Files":{"{{{Skeleton(801)}}}":"posing\\c0801.sklb","{{{Skeleton(1401)}}}":"posing\\c1401.sklb"}},
-                   {"Name":"Animation","Files":{"{{{Skeleton(801)}}}":"anim\\c0801.sklb","{{{Skeleton(1401)}}}":"posing\\c1401.sklb"}}]}]}
-                """);
-            // The layout before meta.json held every container.
-            File.WriteAllText(Path.Combine(folder, "default_mod.json"), $$$"""{"Files":{"{{{Skeleton(1101)}}}":"base.sklb"}}""");
-            File.WriteAllText(Path.Combine(folder, "group_001_use.json"), """{"Name":"Old","Options":[{"Name":"Only","Files":{}}]}""");
-            File.WriteAllText(Path.Combine(folder, "notes.json"), $$$"""{"Files":{"{{{Skeleton(1201)}}}":"base.sklb"}}""");
+        Directory.CreateDirectory(Path.Combine(folder, "posing"));
+        Directory.CreateDirectory(Path.Combine(folder, "anim"));
+        foreach (var file in new[] { "base.sklb", "posing/c0801.sklb", "anim/c0801.sklb", "posing/c1401.sklb", "face.sklb" })
+            File.WriteAllBytes(Path.Combine(folder, file), [1]);
+        File.WriteAllBytes(Path.Combine(root, "outside.sklb"), [1]);
+        string Skeleton(ushort race) => PapPath.BaseSkeletonPath(race);
+        File.WriteAllText(Path.Combine(folder, "meta.json"), $$$"""
+            {"FileVersion":4,"Name":"Skeletons","Description":"skeleton mod",
+             "DefaultData":{"Files":{"{{{Skeleton(101)}}}":"base.sklb","chara/human/c0801/skeleton/face/f0001/skl_c0801f0001.sklb":"face.sklb",
+               "{{{Skeleton(201)}}}":"..\\outside.sklb","{{{Skeleton(301)}}}":"missing.sklb"}},
+             "Groups":[{"Name":"Use","Type":"Single","Options":[
+               {"Name":"Posing","Files":{"{{{Skeleton(801)}}}":"posing\\c0801.sklb","{{{Skeleton(1401)}}}":"posing\\c1401.sklb"}},
+               {"Name":"Animation","Files":{"{{{Skeleton(801)}}}":"anim\\c0801.sklb","{{{Skeleton(1401)}}}":"posing\\c1401.sklb"}}]}]}
+            """);
+        // The layout before meta.json held every container.
+        File.WriteAllText(Path.Combine(folder, "default_mod.json"), $$$"""{"Files":{"{{{Skeleton(1101)}}}":"base.sklb"}}""");
+        File.WriteAllText(Path.Combine(folder, "group_001_use.json"), """{"Name":"Old","Options":[{"Name":"Only","Files":{}}]}""");
+        File.WriteAllText(Path.Combine(folder, "notes.json"), $$$"""{"Files":{"{{{Skeleton(1201)}}}":"base.sklb"}}""");
 
-            var (definitions, stamp) = InstalledSkeletons.Definitions(folder);
-            Assert.Equal(new[] { "default_mod.json", "group_001_use.json", "meta.json" }, definitions.Select(Path.GetFileName));
-            var found = InstalledSkeletons.Read(folder, definitions, "Mod");
-            string Local(InstalledSkeleton s) => Path.GetRelativePath(folder, s.Path).Replace('\\', '/');
-            Assert.Equal(new[] { "101 base.sklb -", "1101 base.sklb -", "1401 posing/c1401.sklb -", "1401 posing/c1401.sklb -",
-                    "801 anim/c0801.sklb Animation", "801 posing/c0801.sklb Posing" },
-                found.Select(s => $"{s.Race} {Local(s)} {s.Option ?? "-"}").Order(StringComparer.Ordinal).ToArray());
-            Assert.True(found.All(s => s.Mod == "Mod"));
+        var (definitions, stamp) = InstalledSkeletons.Definitions(folder);
+        Assert.Equal(new[] { "default_mod.json", "group_001_use.json", "meta.json" }, definitions.Select(Path.GetFileName));
+        var found = InstalledSkeletons.Read(folder, definitions, "Mod");
+        string Local(InstalledSkeleton s) => Path.GetRelativePath(folder, s.Path).Replace('\\', '/');
+        Assert.Equal(new[] { "101 base.sklb -", "1101 base.sklb -", "1401 posing/c1401.sklb -", "1401 posing/c1401.sklb -",
+                "801 anim/c0801.sklb Animation", "801 posing/c0801.sklb Posing" },
+            found.Select(s => $"{s.Race} {Local(s)} {s.Option ?? "-"}").Order(StringComparer.Ordinal).ToArray());
+        Assert.True(found.All(s => s.Mod == "Mod"));
 
-            // Unchanged definitions keep their stamp; an edit changes it.
-            Assert.Equal(stamp, InstalledSkeletons.Definitions(folder).Stamp);
-            File.AppendAllText(Path.Combine(folder, "default_mod.json"), " ");
-            Assert.True(InstalledSkeletons.Definitions(folder).Stamp != stamp, "an edited definition is read again");
+        // Unchanged definitions keep their stamp; an edit changes it.
+        Assert.Equal(stamp, InstalledSkeletons.Definitions(folder).Stamp);
+        File.AppendAllText(Path.Combine(folder, "default_mod.json"), " ");
+        Assert.True(InstalledSkeletons.Definitions(folder).Stamp != stamp, "an edited definition is read again");
 
-            // A definition that cannot be parsed is reported and the rest are still read.
-            File.WriteAllText(Path.Combine(folder, "group_002_broken.json"), "{ \"Files\": { \"skeleton\": ");
-            var rejected = new List<string>();
-            var again = InstalledSkeletons.Read(folder, InstalledSkeletons.Definitions(folder).Files, "Mod", (file, _) => rejected.Add(Path.GetFileName(file)));
-            Assert.Equal(["group_002_broken.json"], rejected);
-            Assert.Equal(found.Count, again.Count);
-        }
-        finally
-        {
-            Directory.Delete(root, true);
-        }
+        // A definition that cannot be parsed is reported and the rest are still read.
+        File.WriteAllText(Path.Combine(folder, "group_002_broken.json"), "{ \"Files\": { \"skeleton\": ");
+        var rejected = new List<string>();
+        var again = InstalledSkeletons.Read(folder, InstalledSkeletons.Definitions(folder).Files, "Mod", (file, _) => rejected.Add(Path.GetFileName(file)));
+        Assert.Equal(["group_002_broken.json"], rejected);
+        Assert.Equal(found.Count, again.Count);
     }
 
     private static void MotionThreshold()

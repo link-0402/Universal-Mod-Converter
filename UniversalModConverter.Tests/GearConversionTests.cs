@@ -101,7 +101,7 @@ internal static partial class GearConversionTests
 
         var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Hands, 300, 1), ConversionOutputMode.InPlace));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { "chara/equipment/e0300/model/c0201e0300_glv.mdl" },
             GearOutputModels.Collect(plan, mod.Path).SelectMany(m => m.GamePaths).ToArray());
     }
@@ -122,9 +122,9 @@ internal static partial class GearConversionTests
 
         var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Neck, 20, 1), ConversionOutputMode.NewMod));
-        Assert.True(plan.Diagnostics.All(d => d.Code != "rewrite_failed"), string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(plan.Diagnostics.All(d => d.Code != "rewrite_failed"), plan.Diagnostics.Messages());
         Assert.True(plan.Diagnostics.Any(d => d.Code == "accessory_skin_material" && d.Message.Contains("version 5")),
-            string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            plan.Diagnostics.Messages());
     }
 
     /// <summary>A LOD's edge geometry sits at +28; +36 is its polygon count, which a longer name does not affect.</summary>
@@ -174,7 +174,7 @@ internal static partial class GearConversionTests
 
         var plan = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.NewMod));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var keys = plan.Result.Containers.SelectMany(c => c.FileEntries()).Select(e => GamePath.Normalize(e.Key)).ToHashSet();
         Assert.True(keys.Contains("chara/equipment/e0300/material/v0002/mt_c0201e0300_top_a.mtrl"),
             $"the Dark option's folder is there for the target: {string.Join(", ", keys)}");
@@ -207,7 +207,7 @@ internal static partial class GearConversionTests
 
             var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
                 new GearItem(GearSlot.Feet, 100, 1), new GearItem(GearSlot.Feet, 300, 1), ConversionOutputMode.NewMod));
-            var listed = string.Join("; ", plan.Diagnostics.Select(d => d.Message));
+            var listed = plan.Diagnostics.Messages();
             Assert.True(!plan.HasBlockers, listed);
             Assert.True(plan.Diagnostics.Any(d => d.Code == "missing_material") != inOption,
                 $"{(inOption ? "in the option" : "in Default")}: {listed}");
@@ -247,7 +247,7 @@ internal static partial class GearConversionTests
             var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
                 ConversionOutputMode.NewMod);
             var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
             Assert.True(keys.Contains("chara/equipment/e0300/material/v0001/mt_c0201e0300_top_a.mtrl"),
                 $"the original colour's material is copied from the game: {string.Join(", ", keys)}");
@@ -286,7 +286,7 @@ internal static partial class GearConversionTests
             var source = PenumbraMod.Serialize(PenumbraMod.Load(mod.Path).Groups.Single().Node);
             var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), mode);
             var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
 
             var group = plan.Result.Groups.Single(g => Json.GetInt(g.Node["Identifier"]?["PrimaryId"], 0) == 300).Node;
             Assert.True(!(Json.TryGetBool(group["OnlyAttributes"], out var only) && only), $"{mode}: the group sets the whole entry");
@@ -332,7 +332,7 @@ internal static partial class GearConversionTests
 
         var plan = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.InPlace));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
         foreach (var path in new[] { "material/v0001/mt_c0201e0300_top_a.mtrl", "material/v0002/mt_c0201e0300_top_a.mtrl", "vfx/eff/ve0002.avfx" })
             Assert.True(keys.Contains("chara/equipment/e0300/" + path), $"{path} is there for the target: {string.Join(", ", keys)}");
@@ -447,7 +447,7 @@ internal static partial class GearConversionTests
 
             var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), mode);
             var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             using var output = new TempDir(create: false);
             if (mode.IsNewMod()) ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Swapped");
             else ModPlanWriter.ApplyInPlace(plan, mod.Path);
@@ -492,7 +492,7 @@ internal static partial class GearConversionTests
 
             var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
                 new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), mode));
-            Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{mode}");
             var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
             Assert.True(keys.Contains(converted), $"{mode}: {string.Join(", ", keys)}");
             Assert.True(!keys.Contains($"{root}/texture/--v01_c0201e0100_top_d.tex"), $"{mode}: the source's path is gone");
@@ -524,7 +524,7 @@ internal static partial class GearConversionTests
             var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(
                 new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Legs, 100, 1), mode));
             Assert.True(plan.Diagnostics.Any(d => d.Code == "target_conflict" && d.IsBlocker) == !same,
-                $"{mode}, same file {same}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+                $"{mode}, same file {same}: " + plan.Diagnostics.Messages());
         }
     }
 
@@ -552,7 +552,7 @@ internal static partial class GearConversionTests
             var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1),
                 new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.AddToMod)
                 { ConvertedOption = own ? new ConvertedOptionRequest("Target body", "Converted.") : null });
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             Assert.Equal(!places, plan.Diagnostics.Any(d => d.Code == "imc_group_order"));
             if (!places) continue;
             foreach (var colour in new[] { "No A", "Red A", "Blue A" })
@@ -604,7 +604,7 @@ internal static partial class GearConversionTests
         {
             var plan = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
                 new GearItem(GearSlot.Head, 306, 1), new GearItem(GearSlot.Ears, 53, 1), mode));
-            Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan);
             var colours = plan.Result.Groups.SingleOrDefault(g => g.Name == "VFX");
             Assert.True(colours != null, $"{mode}: the VFX group is kept");
             foreach (var colour in new[] { "White", "Blue" })
@@ -666,7 +666,7 @@ internal static partial class GearConversionTests
 
         var plan = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.NewMod));
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var keys = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
         Assert.True(keys.Contains(skeleton) && keys.Contains(physics), $"the extra skeleton is kept: {string.Join(", ", keys)}");
         Assert.True(keys.Contains(decal), $"the decal is kept: {string.Join(", ", keys)}");
@@ -693,7 +693,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Hands, 300, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var models = GearOutputModels.Collect(plan, mod.Path);
         var converted = models.Single(m => m.GamePaths.Contains("chara/equipment/e0300/model/c0201e0300_glv.mdl"));
@@ -760,7 +760,7 @@ internal static partial class GearConversionTests
         var alone = requests.Select(request =>
         {
             var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-            Assert.True(!plan.HasBlockers, $"{request.Source}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(plan, $"{request.Source}");
             return GearOutputModels.Collect(plan, mod.Path).Single();
         }).ToList();
 
@@ -1316,7 +1316,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Hands, 300, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(plan.Fingerprint(), plan.Fingerprint());
 
         using var output = new TempDir(create: false);
@@ -1412,7 +1412,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => e.Key, e => e.Local);
@@ -1458,7 +1458,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.RFinger, 100, 1), new GearItem(GearSlot.RFinger, 300, 1),
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => e.Key, e => e.Local);
@@ -1508,7 +1508,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 2),
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var result = PenumbraMod.Load(mod.Path);
@@ -1587,7 +1587,7 @@ internal static partial class GearConversionTests
             foreach (var (name, root, slot, from, to) in order)
             {
                 var entry = merger.Add(name, [root], ctx => new GearConversionPlanner(game).Plan(ctx, Swap(slot, from, to)));
-                Assert.True(!entry.Rejected, string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+                Assert.True(!entry.Rejected, entry.Diagnostics.Messages());
             }
 
             context.RunFinalizers();
@@ -1595,7 +1595,7 @@ internal static partial class GearConversionTests
         }
 
         var merged = Plan(bodyFirst: true);
-        Assert.True(!merged.HasBlockers, string.Join("; ", merged.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(merged);
 
         // One pool of names: no two operations may land on the same file.
         var destinations = merged.Files.Select(f => f.Destination.ToLowerInvariant()).ToList();
@@ -1630,7 +1630,7 @@ internal static partial class GearConversionTests
         };
         context.RunFinalizers();
         var merged = merger.Build();
-        Assert.True(!merged.HasBlockers, string.Join("; ", merged.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(merged);
 
         foreach (var entry in entries)
         {
@@ -1693,12 +1693,12 @@ internal static partial class GearConversionTests
             {
                 var request = new GearConversionRequest(new GearItem(slot, from, 1), new GearItem(slot, to, 1), mode);
                 var entry = merger.Add(name, [root], ctx => new GearConversionPlanner(game).Plan(ctx, request));
-                Assert.True(!entry.Rejected, $"{mode}, {name}: " + string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+                Assert.True(!entry.Rejected, $"{mode}, {name}: " + entry.Diagnostics.Messages());
             }
 
             context.RunFinalizers();
             var merged = merger.Build();
-            Assert.True(!merged.HasBlockers, $"{mode}: " + string.Join("; ", merged.Diagnostics.Select(d => d.Message)));
+            Assert.Unblocked(merged, $"{mode}");
 
             var metadata = (merged.Result.Default.Manipulations?.OfType<JsonObject>() ?? [])
                 .Select(GearManipulations.Describe).ToList();
@@ -1796,7 +1796,7 @@ internal static partial class GearConversionTests
             var request = new GearConversionRequest(new GearItem(slot, 100, 1), new GearItem(slot, 300, 1), ConversionOutputMode.AddToMod)
                 { ConvertedOption = new ConvertedOptionRequest($"{slot}", "Converted.") };
             var entry = merger.Add($"{slot}", [$"e0100 {slot}"], ctx => new GearConversionPlanner(game).Plan(ctx, request));
-            Assert.True(!entry.Rejected, $"{slot}: " + string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+            Assert.True(!entry.Rejected, $"{slot}: " + entry.Diagnostics.Messages());
         }
         context.RunFinalizers();
         const string converted = "chara/equipment/e0300/material/v0001/mt_doggo_a.mtrl";
@@ -1849,7 +1849,7 @@ internal static partial class GearConversionTests
             }
             planned.RunFinalizers();
             var built = run.Build();
-            if (built.HasBlockers) refused.Add($"{mode}: " + string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+            if (built.HasBlockers) refused.Add($"{mode}: " + built.Diagnostics.Messages());
             // The second conversion writes no copy of its own: every file the new mod gets is one it loads.
             if (mode.IsNewMod())
             {
@@ -1869,12 +1869,12 @@ internal static partial class GearConversionTests
         {
             var entry = merger.Add($"{slot}", [$"e0100 {slot}"],
                 ctx => new GearConversionPlanner(game).Plan(ctx, Swap(slot, 100, 300)));
-            Assert.True(!entry.Rejected, $"{slot}: " + string.Join("; ", entry.Diagnostics.Select(d => d.Message)));
+            Assert.True(!entry.Rejected, $"{slot}: " + entry.Diagnostics.Messages());
         }
 
         context.RunFinalizers();
         var merged = merger.Build();
-        Assert.True(!merged.HasBlockers, string.Join("; ", merged.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(merged);
         // Each slot's conversion found the other still loading what they share; with both gone, nothing does.
         var changes = merged.Entries.SelectMany(e => ((GearConversionPlan)e.Plan!).Changes).Select(c => c.To).ToList();
         Assert.True(changes.All(c => !c.Contains("stays as well")), string.Join("; ", changes));
@@ -1911,7 +1911,7 @@ internal static partial class GearConversionTests
                     ctx => new GearConversionPlanner(game).Plan(ctx, Swap(GearSlot.Body, 100, 500)));
                 Assert.True(second.Rejected, "converting the same item twice must be rejected");
                 Assert.True(second.Diagnostics.Any(d => d.Code == "queue_conflict" && d.IsBlocker),
-                    string.Join("; ", second.Diagnostics.Select(d => d.Message)));
+                    second.Diagnostics.Messages());
             }
 
             context.RunFinalizers();
@@ -1958,7 +1958,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.AddToMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         // Nothing leaves: an additive plan only ever writes.
         Assert.True(plan.Files.All(f => f.Operation == LocalFileOperation.Write),
@@ -2020,7 +2020,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.RFinger, 50, 1), new GearItem(GearSlot.Head, 60, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "metadata_not_transferable"));
         Assert.Equal("chara/equipment/e0060/model/c0101e0060_met.mdl",
             plan.GamePathMap["chara/accessory/a0050/model/c0101a0050_rir.mdl"]);
@@ -2075,7 +2075,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Neck, 60, 1),
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.Equal(new[] { "atr_tv_a>atr_nv_a", "atr_tv_b>atr_nv_b", "atr_tv_c>atr_nv_c", "atr_tv_d>atr_nv_d" },
             plan.Changes.Where(c => c.Category == "Part tag").Select(c => $"{c.From}>{c.To}").ToArray());
         // The game itself switches only _a on an accessory; the rest relies on Penumbra.
@@ -2152,9 +2152,9 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Ears, 50, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.All(d => d.Code is not ("accessory_part_tags" or "part_tags_not_merged")),
-            string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            plan.Diagnostics.Messages());
         Assert.Equal(new[] { "atr_ev_a>atr_tv_a", "atr_ev_b>atr_tv_b", "atr_ev_a>atr_tv_a", "atr_ev_b>atr_tv_b" },
             plan.Changes.Where(c => c.Category == "Part tag").Select(c => $"{c.From}>{c.To}").ToArray());
 
@@ -2216,7 +2216,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Neck, 60, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         var renames = plan.Changes.Where(c => c.Category == "Part tag").Select(c => $"{c.From}>{c.To}")
             .Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(new[] { "atr_tv_a>atr_nv_a (merged with the atr_nv_a the model already had)", "atr_tv_b>atr_nv_b",
@@ -2270,7 +2270,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Legs, 349, 1), new GearItem(GearSlot.Wrists, 130, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         static JsonObject? EqdpFor(ModContainer container, ushort race)
             => container.Manipulations?.OfType<JsonObject>().SingleOrDefault(m =>
@@ -2327,7 +2327,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 168, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.NewMod);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
 
         var entries = (plan.Result.Default.Manipulations?.OfType<JsonObject>() ?? [])
             .Where(m => m["Type"]!.GetValue<string>() == "Eqdp").Select(m => m["Manipulation"]!)
@@ -2360,14 +2360,14 @@ internal static partial class GearConversionTests
 
         var toLeft = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.RFinger, 50, 1), new GearItem(GearSlot.LFinger, 60, 1), ConversionOutputMode.NewMod));
-        Assert.True(!toLeft.HasBlockers, string.Join("; ", toLeft.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(toLeft);
         Assert.Equal("chara/accessory/a0060/material/v0001/mt_c0101a0060_rir_a.mtrl",
             toLeft.GamePathMap["chara/accessory/a0050/material/v0001/mt_c0101a0050_rir_a.mtrl"]);
         Assert.True(toLeft.Diagnostics.Any(d => d.Code == "left_ring_shared_material"));
 
         var fromLeft = new GearConversionPlanner(game).Plan(mod.Path, new GearConversionRequest(
             new GearItem(GearSlot.LFinger, 50, 1), new GearItem(GearSlot.Neck, 60, 1), ConversionOutputMode.NewMod));
-        Assert.True(!fromLeft.HasBlockers, string.Join("; ", fromLeft.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(fromLeft);
         Assert.Equal("chara/accessory/a0060/material/v0001/mt_c0101a0060_nek_a.mtrl",
             fromLeft.GamePathMap["chara/accessory/a0050/material/v0001/mt_c0101a0050_rir_a.mtrl"]);
 
@@ -2383,7 +2383,7 @@ internal static partial class GearConversionTests
         withModel.File("ring.mtrl", Mtrl("chara/common/texture/white.tex"));
         var modelPlan = new GearConversionPlanner(game).Plan(withModel.Path, new GearConversionRequest(
             new GearItem(GearSlot.RFinger, 50, 1), new GearItem(GearSlot.LFinger, 60, 1), ConversionOutputMode.NewMod));
-        Assert.True(!modelPlan.HasBlockers, string.Join("; ", modelPlan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(modelPlan);
         Assert.Equal("chara/accessory/a0060/material/v0001/mt_c0101a0060_ril_a.mtrl",
             modelPlan.GamePathMap["chara/accessory/a0050/material/v0001/mt_c0101a0050_rir_a.mtrl"]);
         Assert.True(modelPlan.Diagnostics.All(d => d.Code != "left_ring_shared_material"));
@@ -2432,7 +2432,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "missing_local_file"), "missing files are reported");
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
@@ -2509,9 +2509,9 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") };
         var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.All(d => d.Code != "converted_option_refused"),
-            string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            plan.Diagnostics.Messages());
 
         // The Parts window finds the model in its new option, with the file it came from.
         var output = GearOutputModels.Collect(plan, mod.Path).Single();
@@ -2572,7 +2572,7 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") };
         var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
         Assert.True(plan.Diagnostics.Any(d => d.Code == "converted_option_refused"), "the plan says why nothing moved");
 
         ModPlanWriter.ApplyInPlace(plan, mod.Path);
@@ -2748,8 +2748,8 @@ internal static partial class GearConversionTests
         var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1), new GearItem(GearSlot.Body, 300, 1),
             ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") };
         var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, request);
-        Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
-        Assert.True(plan.ConvertedPlacement != null, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.Unblocked(plan);
+        Assert.True(plan.ConvertedPlacement != null, plan.Diagnostics.Messages());
 
         var result = plan.Result;
         Assert.True(result.Groups.Any(g => g.IsImc && Json.GetInt(g.Node["Identifier"]?["PrimaryId"], 0) == 300),
@@ -2801,7 +2801,7 @@ internal static partial class GearConversionTests
                 ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") };
             var plan = new GearConversionPlanner(StandardGame()).Plan(mod.Path, request);
             var form = $"priority {priority}, disables {disables}, conditional {conditional}, attributes only {attributesOnly}";
-            Assert.True(!plan.HasBlockers && plan.ConvertedPlacement != null, form + ": " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+            Assert.True(!plan.HasBlockers && plan.ConvertedPlacement != null, form + ": " + plan.Diagnostics.Messages());
 
             foreach (var off in disables ? new[] { false, true } : [false])
             foreach (var plain in conditional ? new[] { false, true } : [false])
@@ -2850,7 +2850,7 @@ internal static partial class GearConversionTests
     {
         var plan = new GearConversionPlanner(game ?? StandardGame()).Plan(mod.Path, new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1),
             new GearItem(GearSlot.Body, 300, 1), ConversionOutputMode.AddToMod) { ConvertedOption = new ConvertedOptionRequest("Target body", "Converted.") });
-        Assert.True(!plan.HasBlockers && plan.ConvertedPlacement != null, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
+        Assert.True(!plan.HasBlockers && plan.ConvertedPlacement != null, plan.Diagnostics.Messages());
         return plan;
     }
 
@@ -3103,40 +3103,7 @@ internal static partial class GearConversionTests
         """;
 
     private static byte[] Mtrl(params string[] textures)
-        => BuildMultiTexture(textures, "uv", "cs", "character.shpk");
-
-    private static byte[] BuildMultiTexture(string[] textures, string map, string colorSet, string shader)
-    {
-        using var strings = new MemoryStream();
-        var all = textures.Append(map).Append(colorSet).ToArray();
-        var offsets = new List<short>();
-        foreach (var value in all)
-        {
-            offsets.Add((short)strings.Position);
-            strings.Write(Encoding.UTF8.GetBytes(value + "\0"));
-        }
-        var shaderOffset = (ushort)strings.Position;
-        strings.Write(Encoding.UTF8.GetBytes(shader + "\0"));
-        while (strings.Length % 4 != 0) strings.WriteByte(0);
-
-        using var output = new MemoryStream();
-        using var writer = new BinaryWriter(output);
-        writer.Write(0x01030000);
-        writer.Write((ushort)0);
-        writer.Write((ushort)0);
-        writer.Write((ushort)strings.Length);
-        writer.Write(shaderOffset);
-        writer.Write((byte)textures.Length);
-        writer.Write((byte)1);
-        writer.Write((byte)1);
-        writer.Write((byte)0);
-        foreach (var offset in offsets) { writer.Write(offset); writer.Write((ushort)0); }
-        writer.Write(strings.ToArray());
-        writer.Write(new byte[] { 1, 2, 3, 4 });
-        var bytes = output.ToArray();
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(4), (ushort)bytes.Length);
-        return bytes;
-    }
+        => TestAssets.BuildMtrl(textures, ["uv", "cs"], "character.shpk", [1, 2, 3, 4]);
 
     private static byte[] Imc(int variants, int parts, Func<int, int, ImcEntry> entry)
     {
@@ -3182,64 +3149,4 @@ internal static partial class GearConversionTests
 
     private static JsonObject Read(string directory, string file)
         => (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(directory, file)))!;
-
-    private sealed class FakeGame : IGameFileProvider
-    {
-        public Dictionary<string, byte[]> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public byte[]? ReadFile(string gamePath) => Files.GetValueOrDefault(GamePath.Normalize(gamePath));
-    }
-
-    private sealed class TempDir : IDisposable
-    {
-        public TempDir(bool create = true)
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "umc-gear-" + Guid.NewGuid().ToString("N"));
-            if (create) Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-
-        public void Json(string relative, string text) => File(relative, Encoding.UTF8.GetBytes(text));
-
-        public void File(string relative, byte[] bytes)
-        {
-            var full = System.IO.Path.Combine(Path, relative.Replace('/', System.IO.Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
-            System.IO.File.WriteAllBytes(full, bytes);
-        }
-
-        public void Dispose()
-        {
-            try { if (Directory.Exists(Path)) Directory.Delete(Path, true); } catch (IOException) { }
-        }
-    }
-}
-
-internal static class Assert
-{
-    public static void Equal<T>(T expected, T actual)
-    {
-        if (expected is System.Collections.IEnumerable e && actual is System.Collections.IEnumerable a && expected is not string)
-        {
-            var left = e.Cast<object?>().ToArray();
-            var right = a.Cast<object?>().ToArray();
-            if (left.SequenceEqual(right)) return;
-            throw new Exception($"Expected [{string.Join(", ", left)}], got [{string.Join(", ", right)}].");
-        }
-        if (!EqualityComparer<T>.Default.Equals(expected, actual))
-            throw new Exception($"Expected {expected}, got {actual}.");
-    }
-
-    public static void True(bool value, string message = "Expected true.")
-    {
-        if (!value) throw new Exception(message);
-    }
-
-    /// <summary>Returns the exception so callers can assert on its message or exact type.</summary>
-    public static T Throws<T>(Action action) where T : Exception
-    {
-        try { action(); }
-        catch (T caught) { return caught; }
-        throw new Exception($"Expected {typeof(T).Name}.");
-    }
 }

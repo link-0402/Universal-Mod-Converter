@@ -355,7 +355,7 @@ internal static partial class ModMergerTests
             var context = new ModPlanContext(mod.Path, ConversionOutputMode.InPlace, shared: true);
             var merger = new ModPlanMerger(context);
             var accepted = merger.Add("first", roots ?? ["first"], Planned(first));
-            Assert.True(!accepted.Rejected, string.Join("; ", accepted.Diagnostics.Select(d => d.Message)));
+            Assert.True(!accepted.Rejected, accepted.Diagnostics.Messages());
             var before = context.Result.ToJson().ToJsonString();
 
             var refused = merger.Add("second", others ?? ["second"], Planned(plan =>

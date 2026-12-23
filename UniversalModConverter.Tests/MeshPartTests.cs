@@ -21,13 +21,7 @@ internal static class MeshPartTests
     ];
 
     /// <summary>Where the mesh records start: after the model header and the three LOD records.</summary>
-    private static int MeshRecord(byte[] mdl, int mesh) => ModelHeader(mdl) + 56 + 3 * 60 + mesh * 36;
-
-    private static int ModelHeader(byte[] mdl)
-    {
-        var table = 0x44 + (int)BitConverter.ToUInt32(mdl, 4);
-        return table + 8 + (int)BitConverter.ToUInt32(mdl, table + 4);
-    }
+    private static int MeshRecord(byte[] mdl, int mesh) => TestAssets.ModelHeader(mdl) + 56 + 3 * 60 + mesh * 36;
 
     private static void HideGroupWithoutParts()
     {
@@ -68,7 +62,7 @@ internal static class MeshPartTests
 
         // Two levels of detail with two meshes each: which entries are the lower one's meshes' is not known.
         var lods = WithFaceData(TestAssets.CreateMultiMeshMdl(["/mt_a.mtrl", "/mt_b.mtrl", "/mt_c.mtrl", "/mt_d.mtrl"]), 4);
-        var header = ModelHeader(lods);
+        var header = TestAssets.ModelHeader(lods);
         lods[64] = 2;
         lods[header + 22] = 2;
         foreach (var at in new[] { 16, 28, 40, 52 }) lods.AsSpan(at, 4).CopyTo(lods.AsSpan(at + 4));
@@ -100,7 +94,7 @@ internal static class MeshPartTests
             BinaryPrimitives.WriteUInt32LittleEndian(table.AsSpan(i * 16 + 12), (uint)i);
         }
         byte[] result = [.. mdl[..(end - 1 - padding)], .. table, .. mdl[(end - 1 - padding)..]];
-        var header = ModelHeader(result);
+        var header = TestAssets.ModelHeader(result);
         BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(header + 48), (uint)count);
         // The runtime size, and where the buffers are in the file header and the LOD record.
         foreach (var at in new[] { 8, 16, 28, header + 56 + 52, header + 56 + 56 })
@@ -144,26 +138,22 @@ internal static class MeshPartTests
 
     private static void UnskinnedMeshIsWarnedOf()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "umc-unskinned-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
+        using var temp = new TempDir();
+        var directory = temp.Path;
+        File.WriteAllText(Path.Combine(directory, "meta.json"), """
+            {"FileVersion":4,"Name":"Hat","DefaultData":{"Files":{"chara/equipment/e0350/model/c0101e0350_met.mdl":"hat.mdl"}}}
+            """);
+        foreach (var (table, warned) in new[] { (255, true), (0, false) })
         {
-            File.WriteAllText(Path.Combine(directory, "meta.json"), """
-                {"FileVersion":4,"Name":"Hat","DefaultData":{"Files":{"chara/equipment/e0350/model/c0101e0350_met.mdl":"hat.mdl"}}}
-                """);
-            foreach (var (table, warned) in new[] { (255, true), (0, false) })
-            {
-                var mdl = TestAssets.CreateMultiMeshMdl(["/mt_c0101e0350_met_a.mtrl", "/mt_c0101e0350_met_b.mtrl"]);
-                BinaryPrimitives.WriteUInt16LittleEndian(mdl.AsSpan(MeshRecord(mdl, 1) + 14), (ushort)table);
-                File.WriteAllBytes(Path.Combine(directory, "hat.mdl"), mdl);
-                var item = new GearItem(GearSlot.Head, 350, 1);
-                var plan = new GearConversionPlanner(new PbdOnly()).Plan(directory,
-                    new GearConversionRequest(item, item, ConversionOutputMode.NewMod) { Race = new GearRaceChange(101, 1401) });
-                Assert.True(plan.Changes.Any(c => c.To.Contains("reshaped")), string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
-                Assert.Equal(warned, plan.Diagnostics.Any(d => d.Code == "race_mesh_unskinned" && d.Message.Contains("1 mesh hangs")));
-            }
+            var mdl = TestAssets.CreateMultiMeshMdl(["/mt_c0101e0350_met_a.mtrl", "/mt_c0101e0350_met_b.mtrl"]);
+            BinaryPrimitives.WriteUInt16LittleEndian(mdl.AsSpan(MeshRecord(mdl, 1) + 14), (ushort)table);
+            File.WriteAllBytes(Path.Combine(directory, "hat.mdl"), mdl);
+            var item = new GearItem(GearSlot.Head, 350, 1);
+            var plan = new GearConversionPlanner(new PbdOnly()).Plan(directory,
+                new GearConversionRequest(item, item, ConversionOutputMode.NewMod) { Race = new GearRaceChange(101, 1401) });
+            Assert.True(plan.Changes.Any(c => c.To.Contains("reshaped")), plan.Diagnostics.Messages());
+            Assert.Equal(warned, plan.Diagnostics.Any(d => d.Code == "race_mesh_unskinned" && d.Message.Contains("1 mesh hangs")));
         }
-        finally { Directory.Delete(directory, true); }
     }
 
     /// <summary>
