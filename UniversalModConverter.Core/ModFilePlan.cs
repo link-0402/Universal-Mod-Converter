@@ -1,5 +1,27 @@
 namespace UniversalModConverter.Core;
 
+public enum LocalFileOperation
+{
+    /// <summary>Copy <c>Source</c> to <c>Destination</c> unchanged (new mods only).</summary>
+    Copy,
+
+    /// <summary>Write <c>Content</c> to <c>Destination</c>, creating or replacing it.</summary>
+    Write,
+
+    /// <summary>Rename <c>Source</c> to <c>Destination</c> (in place only).</summary>
+    Move,
+
+    /// <summary>Remove <c>Source</c> (in place only, after its content was written elsewhere).</summary>
+    Delete,
+}
+
+/// <summary>One mod-relative file operation. Paths use Penumbra's backslash separators.</summary>
+public sealed record PlannedFileOperation(
+    LocalFileOperation Operation, string? Source, string Destination, byte[]? Content, string Reason);
+
+/// <summary>A human-readable line of the preview.</summary>
+public sealed record GearPlanChange(string Category, string Scope, string From, string To);
+
 /// <summary>A plan that is written as file operations plus a complete mod definition.</summary>
 public interface IModFilePlan
 {
@@ -78,3 +100,5 @@ public abstract class ModFilePlan(PenumbraMod result) : IModFilePlan
             if (files[i].Content != null) files[i] = files[i] with { Content = null };
     }
 }
+
+public sealed record VerificationIssue(bool IsError, string Message);
