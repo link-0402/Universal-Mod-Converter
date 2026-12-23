@@ -830,7 +830,7 @@ public sealed partial class ConverterSession
     {
         var scope = (source, string.Join(",", races));
         IReadOnlyList<string> Part(string? key)
-            => key == null ? [] : Modded.PathMods(scope, key, () => PlayedPaths(races, [$"a0001/bt_common/{key}"]));
+            => key == null ? [] : Modded.PathMods(scope, key, () => PlayedPaths(races, [LoopRoles.BodyPrefix + key]));
         var loop  = Part(slot.LoopKey);
         var start = Part(slot.StartKey);
         if (loop.Count == 0 && start.Count == 0) return null;
@@ -864,7 +864,7 @@ public sealed partial class ConverterSession
             ? Modded.Paths(source, expression, () =>
             {
                 var locations = FaceVariant(source, expression).Locations.Values.ToList();
-                return source.Races.SelectMany(race => locations.Select(location => PapGamePath(race, location)));
+                return source.Races.SelectMany(race => locations.Select(location => PapPath.PathAt(race, location)));
             })
             : null;
 
@@ -893,20 +893,18 @@ public sealed partial class ConverterSession
             {
                 if (_plugin.Converter.LoadTable != null)
                     return LoadedPapPath(race, location) is var loaded && GameData.Animations.FileExists(loaded) ? loaded : null;
-                return AnimationConversionPlanner.ResolvingRace(race, r => GameData.Animations.FileExists(PapGamePath(r, location)),
+                return AnimationConversionPlanner.ResolvingRace(race, r => GameData.Animations.FileExists(PapPath.PathAt(r, location)),
                     _plugin.Converter.ParentRace) is { } owner
-                    ? PapGamePath(owner, location)
+                    ? PapPath.PathAt(owner, location)
                     : null;
             }))
             .OfType<string>();
 
-    private static string PapGamePath(ushort race, string location) => $"chara/human/c{race:D4}/animation/{location}.pap";
-
     /// <summary>The file the game loads when <paramref name="race"/> plays <paramref name="location"/>.</summary>
     private string LoadedPapPath(ushort race, string location)
-        => _plugin.Converter.LoadTable is { } table && PapPath.TryParse(PapGamePath(race, location), out var path)
+        => _plugin.Converter.LoadTable is { } table && PapPath.TryAt(race, location, out var path)
             ? table.Resolve(path).GamePath
-            : PapGamePath(race, location);
+            : PapPath.PathAt(race, location);
 
     /// <summary>Short label for the default new mod name.</summary>
     private string AnimationNameLabel(AnimationSource source)

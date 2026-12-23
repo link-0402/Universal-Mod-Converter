@@ -80,9 +80,7 @@ public sealed class TmbTimeline
         public byte[] Bytes { get; } = bytes;
         public List<Field> Fields { get; } = [];
 
-        /// <summary>Actors, tracks and entries carry an id; the header items do not.</summary>
-        public bool HasId => Magic is "TMAC" or "TMTR" or "TMFC" || Magic.StartsWith('C');
-
+        /// <summary>For an item that <see cref="HasId"/>.</summary>
         public short Id => BinaryPrimitives.ReadInt16LittleEndian(Bytes.AsSpan(8));
 
         public Field? String => Fields.FirstOrDefault(f => f.Layout.Kind == Kind.String);
@@ -91,6 +89,13 @@ public sealed class TmbTimeline
     private readonly List<Item> _items;
 
     private TmbTimeline(List<Item> items) => _items = items;
+
+    /// <summary>Actors, tracks and entries carry an id, at offset 8; the header items do not.</summary>
+    private static bool HasId(string magic) => magic is "TMAC" or "TMTR" or "TMFC" || magic.StartsWith('C');
+
+    /// <summary>The entries that play a motion (C009 and C010) and name one, in item order.</summary>
+    private IEnumerable<(Item Item, Field Motion)> Playings
+        => _items.Where(i => i.Magic is "C009" or "C010" && i.String is { Present: true }).Select(i => (i, i.String!));
 
     /// <summary>
     /// Reads the timeline at <paramref name="start"/>, which runs for the length its header gives.
@@ -114,9 +119,7 @@ public sealed class TmbTimeline
             if (cursor > end - 8) throw new InvalidDataException("Truncated animation timeline entry.");
             var magic = Encoding.ASCII.GetString(bytes, cursor, 4);
             var size = PapFile.ReadInt(bytes, cursor + 4);
-            // Entries with an id (actors, tracks, C-entries) hold it at offset 8.
-            var hasId = magic is "TMAC" or "TMTR" or "TMFC" || magic.StartsWith('C');
-            if (size < (hasId ? 10 : 8) || size > end - cursor) throw new InvalidDataException($"Invalid {magic} timeline entry size.");
+            if (size < (HasId(magic) ? 10 : 8) || size > end - cursor) throw new InvalidDataException($"Invalid {magic} timeline entry size.");
             if (!Pointers.ContainsKey(magic) && !Plain.Contains(magic))
                 throw new InvalidDataException($"The animation's timeline has an entry of a kind this converter does not know ({magic}).");
             items.Add((new Item(magic, bytes[cursor..(cursor + size)]), cursor));
@@ -184,16 +187,13 @@ public sealed class TmbTimeline
     }
 
     /// <summary>The motion names the timeline plays (C009 and C010), in item order.</summary>
-    public IEnumerable<string> Motions
-        => _items.Where(i => i.Magic is "C009" or "C010" && i.String is { Present: true }).Select(i => i.String!.Text);
+    public IEnumerable<string> Motions => Playings.Select(p => p.Motion.Text);
 
     /// <summary>
     /// The facial animations the timeline plays: names starting with <c>cfx</c>, which the game
     /// plays from a C010 and some timelines from a C009 as well.
     /// </summary>
-    public IEnumerable<string> Faces
-        => _items.Where(i => i.Magic is "C009" or "C010" && i.String is { Present: true } s && s.Text.StartsWith("cfx", StringComparison.Ordinal))
-            .Select(i => i.String!.Text);
+    public IEnumerable<string> Faces => Motions.Where(m => m.StartsWith("cfx", StringComparison.Ordinal));
 
     /// <summary>
     /// The face pack (TMPP) the timeline has the game load, by name: <c>smile</c> for the
@@ -225,11 +225,11 @@ public sealed class TmbTimeline
     public int RenameMotions(IReadOnlyDictionary<string, string> renames)
     {
         var renamed = 0;
-        foreach (var item in _items.Where(i => i.Magic is "C009" or "C010"))
+        foreach (var (_, motion) in Playings)
         {
-            if (item.String is not { Present: true } field || !renames.TryGetValue(field.Text, out var name)) continue;
+            if (!renames.TryGetValue(motion.Text, out var name)) continue;
             if (!PapTimeline.IsSafeMotionName(name)) throw new InvalidDataException($"'{name}' is not a valid animation name.");
-            field.Text = name;
+            motion.Text = name;
             renamed++;
         }
         return renamed;
@@ -242,8 +242,7 @@ public sealed class TmbTimeline
     /// <summary>How the timeline plays the facial animation <paramref name="face"/>, or null when it does not.</summary>
     public FaceTiming? TimingOf(string face)
     {
-        if (_items.FirstOrDefault(i => i.Magic == "C010" && i.String is { Present: true } s && s.Text == face) is not { } item ||
-            item.Bytes.Length < 40)
+        if (Playings.FirstOrDefault(p => p.Item.Magic == "C010" && p.Motion.Text == face).Item is not { Bytes.Length: >= 40 } item)
             return null;
         var span = item.Bytes.AsSpan();
         return new FaceTiming(BinaryPrimitives.ReadInt32LittleEndian(span[12..]), BinaryPrimitives.ReadInt32LittleEndian(span[16..]),
@@ -251,8 +250,7 @@ public sealed class TmbTimeline
             BinaryPrimitives.ReadSingleLittleEndian(span[28..]), BinaryPrimitives.ReadInt32LittleEndian(span[36..]));
     }
 
-    private Item? Playing(string motion)
-        => _items.FirstOrDefault(i => i.Magic is "C009" or "C010" && i.String is { Present: true } s && s.Text == motion);
+    private Item? Playing(string motion) => Playings.FirstOrDefault(p => p.Motion.Text == motion).Item;
 
     /// <summary>
     /// Has the timeline play the facial animation <paramref name="face"/> alongside
@@ -267,7 +265,7 @@ public sealed class TmbTimeline
         var track = _items.FirstOrDefault(i => i.Magic == "TMTR" && i.Fields[0].Ids.Contains(body.Id))
                     ?? throw new InvalidDataException($"The animation's timeline plays '{bodyMotion}' on no track.");
 
-        var id = (short)(_items.Where(i => i.HasId).Select(i => (int)i.Id).DefaultIfEmpty(1).Max() + 1);
+        var id = (short)(_items.Where(i => HasId(i.Magic)).Select(i => (int)i.Id).DefaultIfEmpty(1).Max() + 1);
         var bytes = Header("C010", 0x28);
         BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(8), id);
         body.Bytes.AsSpan(10, 2).CopyTo(bytes.AsSpan(10));                  // starts with the body

@@ -25,14 +25,18 @@ public sealed partial record PapPath(ushort Race, string Set, string Directory, 
     /// <summary>A facial expression's pack; <see cref="Key"/> is then its pose, e.g. <c>smile</c>.</summary>
     public bool IsFacial => Set.StartsWith('f');
 
-    public string GamePath => $"chara/human/c{Race:D4}/animation/{Set}/{Directory}/{Key}.pap";
+    public string GamePath => PathAt(Race, Location);
 
     /// <summary>The race-independent part, e.g. <c>a0001/bt_common/emote/pose01_loop</c>.</summary>
     public string Location => $"{Set}/{Directory}/{Key}";
 
     public PapPath WithRace(ushort race) => this with { Race = race };
 
-    public PapPath WithKey(string key) => this with { Key = key };
+    /// <summary>The game path of an animation's <paramref name="location"/> (see <see cref="Location"/>) for a race.</summary>
+    public static string PathAt(ushort race, string location) => $"chara/human/c{race:D4}/animation/{location}.pap";
+
+    /// <summary><see cref="PathAt"/>, taken apart; false when <paramref name="location"/> is no animation's.</summary>
+    public static bool TryAt(ushort race, string location, out PapPath path) => TryParse(PathAt(race, location), out path);
 
     public static bool TryParse(string gamePath, out PapPath path)
     {
@@ -91,8 +95,6 @@ public static class AnimationKeys
 /// <summary>A member of an idle family: the loop, and the start that plays before it if there is one.</summary>
 public sealed record IdleSlot(string Family, int Index, string LoopKey, string? StartKey)
 {
-    public IEnumerable<string> Keys => StartKey == null ? [LoopKey] : [LoopKey, StartKey];
-
     public string Label => IdleSlots.SlotLabel(Family, Index);
 }
 

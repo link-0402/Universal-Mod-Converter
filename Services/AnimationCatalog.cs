@@ -17,7 +17,7 @@ namespace UniversalModConverter.Services;
 /// </summary>
 public sealed record EmoteTimeline(int Index, string Key)
 {
-    public string Location => $"a0001/bt_common/{Key}";
+    public string Location => LoopRoles.BodyPrefix + Key;
 
     /// <summary>Every position of Emote.ActionTimeline that plays this animation, first to last.</summary>
     public ImmutableArray<int> Positions { get; init; } = [Index];
@@ -256,68 +256,77 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
         return null;
     }
 
+    /// <summary>One file a mod has for an animation: the option it is in, the race it is for and where it is.</summary>
+    private sealed record HeldFile(ModContainer Container, ushort Race, string Local);
+
     /// <summary>Groups the body animations a mod replaces into swappable and retargetable sources.</summary>
     public List<AnimationSource> Scan(PenumbraMod mod)
     {
         EnsureEmotes();
-        var races = new Dictionary<string, SortedSet<ushort>>(StringComparer.Ordinal);
-        var held = new Dictionary<string, List<(ModContainer Container, ushort Race, string Local)>>(StringComparer.Ordinal);
+        var held = new Dictionary<string, List<HeldFile>>(StringComparer.Ordinal);
         foreach (var container in mod.Containers)
         foreach (var (key, local) in container.FileEntries())
         {
             if (!PapPath.TryParse(key, out var path)) continue;
-            if (!races.TryGetValue(path.Location, out var set)) races[path.Location] = set = [];
-            set.Add(path.Race);
             if (!held.TryGetValue(path.Location, out var list)) held[path.Location] = list = [];
-            list.Add((container, path.Race, GamePath.NormalizeLocal(local)));
+            list.Add(new HeldFile(container, path.Race, GamePath.NormalizeLocal(local)));
         }
 
+        // Idles first: an emote may play one as well, and it is then listed as the idle alone.
         var result = new List<AnimationSource>();
-        var claimed = new HashSet<string>(StringComparer.Ordinal);
-        ImmutableArray<ushort> Races(IEnumerable<string> locations)
-            => [.. locations.SelectMany(l => races[l]).Distinct().Order()];
-        // Which containers hold the animation, and whether they disagree about a file.
-        AnimationSource WithProviders(AnimationSource source)
-        {
-            var entries = source.Locations.SelectMany(l => held[l].Select(h => (Location: l, h.Container, h.Race, h.Local))).ToList();
-            return source with
-            {
-                Providers = [.. entries.Select(e => e.Container).DistinctBy(c => c.Address)
-                    .Select(c => new AnimationProvider(c.Address, c.Label))],
-                HasVariants = entries.GroupBy(e => (e.Location, e.Race))
-                    .Any(g => g.Select(e => e.Local).Distinct(StringComparer.Ordinal).Count() > 1),
-            };
-        }
+        List<string> Left() => [.. held.Keys.Except(result.SelectMany(s => s.Locations), StringComparer.Ordinal)];
+        result.AddRange(Idles(held.Keys));
+        result.AddRange(Faces(held.Keys));
+        result.AddRange(EmotesOf(Left()));
+        result.AddRange(Left().Order(StringComparer.Ordinal)
+            .Select(location => new AnimationSource(AnimationSourceKind.Other, location, [location], [])));
+        return result.ConvertAll(source => WithHeld(source, held));
+    }
 
-        // Idle slots: the loop and its start together.
-        foreach (var slot in races.Keys
-                     .Select(location => (Location: location, Ok: TryIdle(location, out var family, out var index), family, index))
-                     .Where(s => s.Ok)
-                     .GroupBy(s => (s.family, s.index))
-                     .OrderBy(g => g.Key.family, StringComparer.Ordinal).ThenBy(g => g.Key.index))
+    /// <summary><paramref name="source"/> with its races, the containers that hold it and whether they disagree about a file.</summary>
+    private static AnimationSource WithHeld(AnimationSource source, Dictionary<string, List<HeldFile>> held)
+    {
+        var entries = source.Locations.SelectMany(l => held[l].Select(h => (Location: l, h.Container, h.Race, h.Local))).ToList();
+        return source with
         {
-            var locations = slot.Select(s => s.Location).Order(StringComparer.Ordinal).ToImmutableArray();
-            claimed.UnionWith(locations);
-            result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Idle, Core.IdleSlots.SlotLabel(slot.Key.family, slot.Key.index),
-                locations, Races(locations), slot.Key.family, slot.Key.index)));
-        }
+            Races = [.. entries.Select(e => e.Race).Distinct().Order()],
+            Providers = [.. entries.Select(e => e.Container).DistinctBy(c => c.Address)
+                .Select(c => new AnimationProvider(c.Address, c.Label))],
+            HasVariants = entries.GroupBy(e => (e.Location, e.Race))
+                .Any(g => g.Select(e => e.Local).Distinct(StringComparer.Ordinal).Count() > 1),
+        };
+    }
 
-        // Facial expressions: the packs of one pose, for every race and face animation set.
-        foreach (var pose in races.Keys.Where(IsFacial).GroupBy(l => l[(l.LastIndexOf('/') + 1)..])
+    /// <summary>Idle slots: the loop and its start together.</summary>
+    private static IEnumerable<AnimationSource> Idles(IEnumerable<string> locations)
+        => locations
+            .Select(location => (Location: location, Ok: TryIdle(location, out var family, out var index), family, index))
+            .Where(s => s.Ok)
+            .GroupBy(s => (s.family, s.index))
+            .OrderBy(g => g.Key.family, StringComparer.Ordinal).ThenBy(g => g.Key.index)
+            .Select(slot => new AnimationSource(AnimationSourceKind.Idle, Core.IdleSlots.SlotLabel(slot.Key.family, slot.Key.index),
+                [.. slot.Select(s => s.Location).Order(StringComparer.Ordinal)], [], slot.Key.family, slot.Key.index));
+
+    /// <summary>Facial expressions: the packs of one pose, for every race and face animation set.</summary>
+    private IEnumerable<AnimationSource> Faces(IEnumerable<string> locations)
+    {
+        foreach (var pose in locations.Where(IsFacial).GroupBy(l => l[(l.LastIndexOf('/') + 1)..])
                      .OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            var locations = pose.Order(StringComparer.Ordinal).ToImmutableArray();
-            claimed.UnionWith(locations);
             var expression = _expressions!.FirstOrDefault(e => e.Pose == pose.Key);
-            result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Expression,
-                expression != null ? expression.Name : $"{pose.Key} (face)", locations, Races(locations),
-                EmoteId: expression?.Id ?? 0, Icon: expression?.Icon ?? 0)));
+            yield return new AnimationSource(AnimationSourceKind.Expression, expression != null ? expression.Name : $"{pose.Key} (face)",
+                [.. pose.Order(StringComparer.Ordinal)], [], EmoteId: expression?.Id ?? 0, Icon: expression?.Icon ?? 0);
         }
+    }
 
-        // Emotes: every animation of the emote the mod replaces. A shared animation goes to the
-        // emote with the fewest animations, which is the one it most specifically belongs to.
+    /// <summary>
+    /// Emotes: every animation of the emote the mod replaces. A shared animation goes to the
+    /// emote with the fewest animations, which is the one it most specifically belongs to.
+    /// </summary>
+    private IEnumerable<AnimationSource> EmotesOf(IEnumerable<string> bodyLocations)
+    {
         var emoteLocations = new Dictionary<uint, List<string>>();
-        foreach (var location in races.Keys.Where(l => !claimed.Contains(l)))
+        foreach (var location in bodyLocations)
         {
             if (_emotesByLocation!.GetValueOrDefault(location) is not { Count: > 0 } emotes) continue;
             var owner = emotes.OrderBy(e => e.Timelines.Length).ThenBy(e => e.Id).First();
@@ -328,17 +337,12 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
         {
             var emote = FindEmote(id)!;
             var ordered = locations.Order(StringComparer.Ordinal).ToImmutableArray();
-            claimed.UnionWith(ordered);
             var shared = ordered.Select(l => _emotesByLocation![l].Count).Max() > 1
                 ? $" (shared with {string.Join(", ", ordered.SelectMany(l => _emotesByLocation![l]).Where(e => e.Id != id).Select(e => e.Name).Distinct().Take(3))})"
                 : string.Empty;
-            result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Emote, $"{emote.Name}{shared}", ordered, Races(ordered),
-                EmoteId: id, Icon: emote.Icon)));
+            yield return new AnimationSource(AnimationSourceKind.Emote, $"{emote.Name}{shared}", ordered, [],
+                EmoteId: id, Icon: emote.Icon);
         }
-
-        foreach (var location in races.Keys.Where(l => !claimed.Contains(l)).Order(StringComparer.Ordinal))
-            result.Add(WithProviders(new AnimationSource(AnimationSourceKind.Other, location, [location], Races([location]))));
-        return result;
     }
 
     /// <summary>A facial expression's pack, <c>f0002/nonresident/smile</c>; body animations live under <c>a####</c>.</summary>
@@ -348,8 +352,7 @@ public sealed class AnimationCatalog(IDataManager data, IPluginLog log)
     {
         family = string.Empty;
         index = 0;
-        const string prefix = "a0001/bt_common/";
-        return location.StartsWith(prefix, StringComparison.Ordinal) &&
-               Core.IdleSlots.TryDescribe(location[prefix.Length..], out family, out index, out _);
+        return location.StartsWith(LoopRoles.BodyPrefix, StringComparison.Ordinal) &&
+               Core.IdleSlots.TryDescribe(location[LoopRoles.BodyPrefix.Length..], out family, out index, out _);
     }
 }

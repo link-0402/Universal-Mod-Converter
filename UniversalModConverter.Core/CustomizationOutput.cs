@@ -106,15 +106,15 @@ public static class CustomizationOutput
     /// </summary>
     internal static HashSet<string> WithDependencies(FileReferences loads, PenumbraMod mod, IReadOnlyCollection<string> keys)
     {
+        // Files as the mod names them: finding one looks at the disk, and only a few of a big mod's are ever asked for.
         var files = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var swaps = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var container in mod.Containers)
         {
-            foreach (var (key, local) in container.FileEntries())
-                if (loads.Find(local) is { } full) Add(files, GamePath.Normalize(key), full);
+            foreach (var (key, local) in container.FileEntries()) Add(files, GamePath.Normalize(key), local);
             foreach (var (key, swapped) in container.SwapEntries()) Add(swaps, GamePath.Normalize(key), GamePath.Normalize(swapped));
         }
-        var known = files.Keys.Concat(swaps.Keys).ToHashSet(StringComparer.Ordinal);
+        var paths = files.Keys.Union(swaps.Keys, StringComparer.Ordinal).ToList();
 
         var kept = keys.Select(GamePath.Normalize).ToHashSet(StringComparer.Ordinal);
         var pending = new Queue<string>(kept);
@@ -123,20 +123,24 @@ public static class CustomizationOutput
         {
             var key = pending.Dequeue();
             var references = swaps.GetValueOrDefault(key, []).SelectMany(loads.OfGame).ToList();
-            foreach (var file in files.GetValueOrDefault(key, []))
+            foreach (var file in files.GetValueOrDefault(key, []).Select(loads.Find).OfType<string>())
                 if (read.Add(file)) references.AddRange(loads.Of(file));
             foreach (var reference in references)
                 if (reference.Contains('/'))
                 {
-                    if (known.Contains(reference)) Keep(reference);
+                    if (Known(reference)) Keep(reference);
                 }
                 else
                 {
-                    var matches = known.Where(k => k.EndsWith("/" + reference, StringComparison.Ordinal)).ToList();
+                    var matches = paths.Where(p => p.EndsWith("/" + reference, StringComparison.Ordinal) && Known(p)).ToList();
                     if (!key.EndsWith(".mdl", StringComparison.Ordinal) || !matches.Exists(kept.Contains)) matches.ForEach(Keep);
                 }
         }
         return kept;
+
+        // A path whose files all lie outside the mod folder is none of the mod's.
+        bool Known(string path)
+            => swaps.ContainsKey(path) || files.TryGetValue(path, out var locals) && locals.Exists(local => loads.Find(local) != null);
 
         void Keep(string path)
         {
