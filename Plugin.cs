@@ -40,6 +40,9 @@ public sealed class Plugin : IDalamudPlugin
     internal WornGearService          WornGear       { get; }
 
     private int _maintenanceRunning;
+
+    /// <summary>A recovery was asked for while a sweep ran; it runs once that one is done. Framework thread only.</summary>
+    private bool _orphanSweepOwed;
     private readonly CancellationTokenSource _unloading = new();
 
     /// <summary>
@@ -125,7 +128,8 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>
     /// Deletes expired backups off the framework thread. Cheap to call after any conversion;
-    /// overlapping calls are dropped rather than queued.
+    /// overlapping calls are dropped rather than queued, but a recovery is made up for: Penumbra may
+    /// appear, and with it the folder to look in, while the sweep at startup still runs.
     /// </summary>
     /// <param name="includeOrphans">
     /// Also recover what a crash left beside the mods: restore a mod an interrupted conversion
@@ -144,7 +148,11 @@ public sealed class Plugin : IDalamudPlugin
     {
         var prune = manual || Configuration.PruneBackupsAutomatically;
         if (!prune && !includeOrphans) return false;
-        if (Interlocked.Exchange(ref _maintenanceRunning, 1) == 1) return false;
+        if (Interlocked.Exchange(ref _maintenanceRunning, 1) == 1)
+        {
+            _orphanSweepOwed |= includeOrphans;
+            return false;
+        }
 
         // Penumbra IPC is a framework-thread concern, so the root is read here, not in the task.
         var root = PenumbraIpc.IsAvailable ? PenumbraIpc.GetModDirectory() : null;
@@ -174,6 +182,9 @@ public sealed class Plugin : IDalamudPlugin
                 foreach (var swap in orphans?.Unrecorded ?? [])
                     if (History.RecordInterrupted(swap.Mod, swap.Backup, swap.WrittenUtc)) Session.ShowUnfinishedConversion(swap.Mod);
                 done?.Invoke(result);
+                if (!_orphanSweepOwed) return;
+                _orphanSweepOwed = false;
+                RunBackupMaintenance(includeOrphans: true);
             });
             // Too soon after a crash to tell its conversion from one still running: look once more.
             if (orphans is { Waiting: true })
