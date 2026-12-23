@@ -3033,6 +3033,8 @@ internal static partial class AnimationTests
             .ToDictionary(e => e.Key, e => e.Value);
         Assert.Equal(@"on\hyur.pap", held[Loop3]);
         Assert.Equal(@"on\lala.pap", held[lala3]);
+        Assert.True(plan.Diagnostics.Single(d => d.Code == "no_race_file").Message.EndsWith("pose03_loop for it is left out there."),
+            "the Lalafell idle stays in the option for its own slot");
     }
 
     private static void SwapSkipsRaceWithoutFile()

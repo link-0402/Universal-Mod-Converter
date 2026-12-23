@@ -477,7 +477,10 @@ public sealed class AnimationConversionPlanner(
         /// </summary>
         private bool Keeps => (_request.KeepOriginal || _request.StaysAtSource ||
                                _request is { EveryVersion: true, GroupPerVersion: false } && _request.Mode.EditsSourceMod()) &&
-                              !(InSlotGroups && Variants.Any(AnimationConversionRequest.IsOwnSlot));
+                              !GroupsOwnSlot;
+
+        /// <summary>Whether the slot groups have an option for the animation's own slot, which its files move into.</summary>
+        private bool GroupsOwnSlot => InSlotGroups && Variants.Any(AnimationConversionRequest.IsOwnSlot);
 
         /// <summary>
         /// Whether the swap goes into option groups, one per race, or one for all of them when it chooses an emote
@@ -1009,8 +1012,9 @@ public sealed class AnimationConversionPlanner(
                 if (FromLocation(race, location) is not { } asked) continue;
                 var destination = Loaded(asked);
                 if (destination.Race == race ? !own : !borrowed) continue;
-                if (!GameHas(destination, variant.Label, provider, Keeps || !_request.Mode.EditsSourceMod() || _request.EveryVersion
-                        ? "is left out there." : "is removed from the mod with the rest.")) continue;
+                var leavesMod = _request.Mode.EditsSourceMod() && !Keeps && !GroupsOwnSlot && !_request.EveryVersion;
+                if (!GameHas(destination, variant.Label, provider,
+                        leavesMod ? "is removed from the mod with the rest." : "is left out there.")) continue;
                 if (IsMoved(asked, destination)) continue;
                 if (destination.Race != race)
                 {
