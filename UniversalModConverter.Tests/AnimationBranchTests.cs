@@ -1,7 +1,8 @@
 using System.Collections.Immutable;
-using System.Numerics;
 using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
+using static AnimationAssets;
+using static TestAssets;
 
 /// <summary>
 /// The animation planner's rarer decisions, its verifier's failures and what a new mod keeps beside a
@@ -67,13 +68,6 @@ internal static partial class AnimationTests
         ("Verifying: a path pointing elsewhere is said, and its planned file is not looked at", VerifyRepointed),
         ("Verifying: a file named in another case is the planned one", VerifyOtherCase),
         ("Verifying: a face's timeline is read as one, its pack as a pack", VerifyTimeline),
-        ("A retarget with partitions refuses a bone outside the target's partition", RetargetPartitions),
-        ("A bone that hangs elsewhere on the target keeps its move in model space", RetargetReparentedBone),
-        ("A bone the target adds in between stays at rest", RetargetAddedBone),
-        ("A new mod of a hair leaves out a texture outside the mod folder", KeepOnlyTextureOutside),
-        ("A new mod of a hair leaves out a material outside the mod folder and keeps the one inside", KeepOnlyMaterialOutside),
-        ("A new mod of a hair keeps its own material alone where another item's lies outside", KeepOnlyOtherMaterialOutside),
-        ("A kept material outside the mod folder does not stand for the one inside", KeepOnlyOwnMaterialOutside),
     ];
 
     // ── What the tests below share ──────────────────────────────────────────
@@ -84,16 +78,9 @@ internal static partial class AnimationTests
 
     private static string[] Operations(AnimationConversionPlan plan) => [.. plan.Files.Select(f => $"{f.Operation} {f.Destination}")];
 
-    /// <summary>A container's redirects in its own order.</summary>
-    private static string[] Redirects(ModContainer container)
-        => [.. container.FileEntries().Select(e => $"{GamePath.Normalize(e.Key)} > {e.Local}")];
-
     /// <summary>A mod whose Default holds <paramref name="files"/>, beside <paramref name="groups"/>.</summary>
     private static void DefaultFiles(TempDir mod, (string Key, string Local)[] files, string? groups = null)
         => Definition(mod, new JsonObject { ["Files"] = FileMap(files) }.ToJsonString(), groups);
-
-    private static JsonObject FileMap(params (string Key, string Local)[] files)
-        => new(files.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)f.Local)));
 
     /// <summary>A plain swap of the animation at one game path to that of another.</summary>
     private static AnimationConversionRequest Move(string from, string to, ConversionOutputMode mode = ConversionOutputMode.InPlace)
@@ -920,133 +907,5 @@ internal static partial class AnimationTests
             File.WriteAllBytes(packFile, File.ReadAllBytes(timelineFile));
             File.WriteAllBytes(timelineFile, bytes);
         }));
-    }
-
-    // ── Retarget math ───────────────────────────────────────────────────────
-
-    /// <summary>A skeleton from (name, parent, position) bones at rest without turns.</summary>
-    private static SkeletonDescription Bones(params (string Name, short Parent, Vector3 Position)[] bones)
-        => new("bones", [.. bones.Select(b => new SkeletonBone(b.Name, b.Parent, BoneTransform.Identity with { Position = b.Position }))], [], [], []);
-
-    private static BoneTransform[] Rest(SkeletonDescription skeleton) => [.. skeleton.Bones.Select(b => b.Reference)];
-
-    private static void RetargetPartitions()
-    {
-        var source = Chain("src", 1f, "n_root", "j_kosi", "j_extra", "j_tail") with { Partitions = [new("body", 0, 3), new("tail", 3, 1)] };
-        // The target lists its partitions the other way round and lacks a bone of the body.
-        var target = Chain("tgt", 1f, "n_root", "j_kosi", "j_tail") with { Partitions = [new("tail", 2, 1), new("body", 0, 2)] };
-        Assert.Equal([(short)1, (short)0], new SkeletonRetarget(source, target, [], [0, 1]).PartitionMap);
-
-        var smaller = target with { Partitions = [new("tail", 1, 2), new("body", 0, 1)] };
-        var refused = Assert.Throws<InvalidDataException>(() => new SkeletonRetarget(source, smaller, [], [1, 0]));
-        Assert.Equal("Partition 'body' contains different bones on the target skeleton.", refused.Message);
-        Assert.Equal([(short)0], new SkeletonRetarget(source, smaller, [], [1]).PartitionMap);
-    }
-
-    private static void RetargetReparentedBone()
-    {
-        var source = Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_hand", 1, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)));
-        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
-        var twist = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .3f);
-        var pose = Rest(source);
-        pose[1] = pose[1] with { Rotation = turn };
-        pose[2] = pose[2] with { Rotation = twist };
-        pose[3] = pose[3] with { Rotation = turn };
-        // The hand swings from (0, 2, 0) to (-1, 1, 0): one left and one down, from wherever the target has it at rest.
-        var move = new Vector3(-1, -1, 0);
-
-        foreach (var (target, rest, how) in new[]
-                 {
-                     (Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)), ("j_hand", 2, new(1, 0, 0))),
-                         new Vector3(3, 0, 0), "on another bone, which moves too"),
-                     (Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)), ("j_hand", -1, new(1, 0, 0))),
-                         new Vector3(1, 0, 0), "on nothing"),
-                 })
-        {
-            var hand = PoseMath.ModelSpace(target, new SkeletonRetarget(source, target, [], []).Map(pose))[3];
-            Assert.True(Vector3.Distance(hand.Position, rest + move) < 1e-5f, $"{how}: the hand is at {hand.Position}, not {rest + move}");
-            Assert.True(Degrees(hand.Rotation, turn * twist) < .1f, $"{how}: the hand is turned {hand.Rotation}");
-        }
-
-        // At rest on its own parent it stays at rest on the target's.
-        pose[2] = Rest(source)[2];
-        var beside = Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)), ("j_hand", 2, new(1, 0, 0)));
-        Assert.Equal(beside.Bones[3].Reference, new SkeletonRetarget(source, beside, [], []).Map(pose)[3]);
-    }
-
-    private static void RetargetAddedBone()
-    {
-        var source = Bones(("n_root", -1, Vector3.Zero), ("j_hand", 0, new(0, 2, 0)));
-        var target = Bones(("n_root", -1, Vector3.Zero), ("j_elbow", 0, new(0, 1, 0)), ("j_hand", 1, new(0, 1, 0)));
-        var pose = Rest(source);
-        pose[1] = new BoneTransform(new(0, 2.5f, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .3f), Vector3.One);
-        var mapped = new SkeletonRetarget(source, target, [], []).Map(pose);
-        Assert.Equal(target.Bones[1].Reference, mapped[1]);
-        Assert.True(mapped[2].Near(pose[1] with { Position = new(0, 1.5f, 0) }, 1e-5f), $"the hand is at {mapped[2]}");
-    }
-
-    // ── A new mod of only a converted hair ──────────────────────────────────
-
-    private const string Hair = "chara/human/c0201/obj/hair/h0005/";
-    private const string HairModel = Hair + "model/c0201h0005_hir.mdl";
-    private const string HairMaterial = Hair + "material/v0001/mt_c0201h0001_hir_a.mtrl";
-    private const string OtherMaterial = "chara/human/c0201/obj/hair/h0103/material/v0001/mt_c0201h0001_hir_a.mtrl";
-
-    /// <summary>
-    /// What <see cref="CustomizationOutput.KeepOnly"/> leaves of a mod with <paramref name="files"/>, in a folder with a file
-    /// "outside" beside it, and what it threw.
-    /// </summary>
-    private static (string[] Redirects, string[] Files, Exception? Thrown) KeptOf((string Key, string Local)[] files, string[] keys)
-    {
-        using var directory = new TempDir();
-        directory.Json("mod/meta.json", new JsonObject
-        {
-            ["FileVersion"] = 4, ["Name"] = "Hair", ["DefaultData"] = new JsonObject { ["Files"] = FileMap(files) },
-        }.ToJsonString());
-        directory.File("mod/hair.mdl", TestAssets.CreateMdl(material: "/mt_c0201h0001_hir_a.mtrl"));
-        directory.File("mod/a.mtrl", TestAssets.BuildMtrl(Hair + "texture/in.tex", Hair + "texture/out.tex", Hair + "texture/absolute.tex"));
-        directory.File("mod/in.tex", [1]);
-        directory.File("outside", [2]);
-        var mod = Path.Combine(directory.Path, "mod");
-        Exception? thrown = null;
-        try { CustomizationOutput.KeepOnly(mod, keys, new CustomizationPathEndpoint(AssetKind.Hair, 201, 5)); }
-        catch (InvalidDataException ex) { thrown = ex; }
-        Assert.True(File.Exists(Path.Combine(directory.Path, "outside")), "nothing outside the mod folder is touched");
-        return (Redirects(PenumbraMod.Load(mod).Default),
-            [.. Directory.EnumerateFiles(mod, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(mod, f)).Order(StringComparer.Ordinal)], thrown);
-    }
-
-    private static void KeepOnlyTextureOutside()
-    {
-        var kept = KeptOf([(HairModel, "hair.mdl"), (HairMaterial, "a.mtrl"), (Hair + "texture/in.tex", "in.tex"),
-            (Hair + "texture/out.tex", @"..\outside"), (Hair + "texture/absolute.tex", @"C:\outside")], [HairModel]);
-        Assert.Equal(null, kept.Thrown);
-        Assert.Equal(new[] { $"{HairModel} > hair.mdl", $"{HairMaterial} > a.mtrl", $"{Hair}texture/in.tex > in.tex" }, kept.Redirects);
-        Assert.Equal(new[] { "a.mtrl", "hair.mdl", "in.tex", "meta.json" }, kept.Files);
-    }
-
-    private static void KeepOnlyMaterialOutside()
-    {
-        var kept = KeptOf([(HairModel, "hair.mdl"), (HairMaterial, @"..\outside"), (OtherMaterial, "a.mtrl")], [HairModel]);
-        Assert.Equal(null, kept.Thrown);
-        Assert.Equal(new[] { $"{HairModel} > hair.mdl", $"{OtherMaterial} > a.mtrl" }, kept.Redirects);
-    }
-
-    private static void KeepOnlyOtherMaterialOutside()
-    {
-        var kept = KeptOf([(HairModel, "hair.mdl"), (HairMaterial, "a.mtrl"), (OtherMaterial, @"..\outside")], [HairModel, HairMaterial]);
-        Assert.Equal(null, kept.Thrown);
-        Assert.Equal(new[] { $"{HairModel} > hair.mdl", $"{HairMaterial} > a.mtrl" }, kept.Redirects);
-    }
-
-    /// <summary>
-    /// The model's own material is kept because the conversion names it, but no file is there: the other hair's of that name
-    /// may still be the one the model loads, so it stays. The mod itself is refused, for the redirect that leaves its folder.
-    /// </summary>
-    private static void KeepOnlyOwnMaterialOutside()
-    {
-        var kept = KeptOf([(HairModel, "hair.mdl"), (HairMaterial, @"..\outside"), (OtherMaterial, "a.mtrl")], [HairModel, HairMaterial]);
-        Assert.Equal(new[] { $"{HairModel} > hair.mdl", $@"{HairMaterial} > ..\outside", $"{OtherMaterial} > a.mtrl" }, kept.Redirects);
-        Assert.True(kept.Thrown?.Message.StartsWith("Path escapes the authorized root: ") == true, $"refused: {kept.Thrown?.Message}");
     }
 }

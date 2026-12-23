@@ -1,6 +1,8 @@
 using System.Numerics;
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Text;
+using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
 
 /// <summary>Synthetic game-file fixtures shared by the tests.</summary>
@@ -395,4 +397,76 @@ internal static class TestAssets
         }
         return bytes;
     }
+
+    internal const string G1 = "11111111-1111-1111-1111-111111111111";
+    internal const string G2 = "22222222-2222-2222-2222-222222222222";
+    internal const string G3 = "33333333-3333-3333-3333-333333333333";
+    internal const string G4 = "44444444-4444-4444-4444-444444444444";
+    internal const string O1 = "a1111111-1111-1111-1111-111111111111";
+    internal const string O2 = "a2222222-2222-2222-2222-222222222222";
+    internal const string O3 = "a3333333-3333-3333-3333-333333333333";
+    internal const string O4 = "a4444444-4444-4444-4444-444444444444";
+    internal const string O5 = "a5555555-5555-5555-5555-555555555555";
+
+    internal static byte[] Mtrl(params string[] textures)
+        => TestAssets.BuildMtrl(textures, ["uv", "cs"], "character.shpk", [1, 2, 3, 4]);
+
+    internal static byte[] Imc(int variants, int parts, Func<int, int, ImcEntry> entry)
+    {
+        var bytes = new byte[4 + (variants + 1) * parts * 6];
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes, (ushort)variants);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2), (ushort)((1 << parts) - 1));
+        for (var row = 0; row <= variants; row++)
+        for (var part = 0; part < parts; part++)
+        {
+            var e = entry(row, part);
+            var offset = 4 + (row * parts + part) * 6;
+            bytes[offset] = e.MaterialId;
+            bytes[offset + 1] = e.DecalId;
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset + 2), (ushort)(e.AttributeMask | (e.SoundId << 10)));
+            bytes[offset + 4] = e.VfxId;
+            bytes[offset + 5] = e.MaterialAnimationId;
+        }
+        return bytes;
+    }
+
+    internal static byte[] Eqdp(params (ushort SetId, ushort Entry)[] entries)
+    {
+        const int blockSize = 160, blockCount = 4;
+        var bytes = new byte[6 + blockCount * 2 + blockCount * blockSize * 2];
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2), blockSize);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(4), blockCount);
+        for (var i = 0; i < blockCount; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(6 + i * 2), (ushort)(i * blockSize));
+        foreach (var (set, entry) in entries)
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(6 + blockCount * 2 + set * 2), entry);
+        return bytes;
+    }
+
+    internal static byte[] Eqp(params (ushort SetId, ulong Entry)[] entries)
+    {
+        const int blockSize = 160, blocks = 4;
+        var bytes = new byte[blocks * blockSize * 8];
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, 0b1111);
+        foreach (var (set, entry) in entries)
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(set * 8), entry);
+        return bytes;
+    }
+
+    /// <summary>A container's redirects in its own order.</summary>
+    internal static string[] Redirects(ModContainer container)
+        => [.. container.FileEntries().Select(e => $"{GamePath.Normalize(e.Key)} > {e.Local}")];
+
+    internal static JsonObject FileMap(params (string Key, string Local)[] files)
+        => new(files.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)f.Local)));
+
+    /// <summary>One skinning pass over a vertex that hangs on the named bones.</summary>
+    internal static DeformableVertex Skin(DeformableVertex vertex, IReadOnlyDictionary<string, Matrix4x4> transforms,
+        params (string Bone, float Weight)[] influences)
+        => RacialDeformation.Transform(vertex, [.. influences.Select(i => RacialDeformation.ForBone(i.Bone, transforms))],
+            [.. influences.Select(i => i.Weight)]);
+
+    internal static RacialDeformationPlan OneStep(IReadOnlyDictionary<string, Matrix4x4> matrices, ushort race = 101)
+        => new([new RacialDeformationStep(race, false,
+            matrices.ToImmutableDictionary(StringComparer.Ordinal))], []);
 }

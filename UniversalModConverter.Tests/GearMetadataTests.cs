@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
+using static TestAssets;
 
 /// <summary>
 /// The gear planner's less travelled decisions: metadata taken from the game, entries that do not fit the target, files

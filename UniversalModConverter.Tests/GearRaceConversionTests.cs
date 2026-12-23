@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
+using static TestAssets;
 
 /// <summary>Gear race conversions: an item's model for one race becomes another race's.</summary>
 internal static partial class GearConversionTests
