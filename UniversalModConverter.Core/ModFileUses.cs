@@ -52,8 +52,11 @@ public sealed class ModFileUses
         => Supplying(gamePath).Count > 0 && needing.Any(c => !Covers(gamePath, c));
 
     /// <summary>Whether every option of a single-select group redirects a game path: one of them is always chosen.</summary>
-    public bool InEveryChoice(string gamePath)
-        => Supplying(gamePath).Where(c => c.Group is { IsSingle: true })
-            .GroupBy(c => c.Address.Group)
-            .Any(g => g.Select(c => c.Address.Index).Distinct().Count() == g.First().Group!.Containers.Count);
+    public bool InEveryChoice(string gamePath) => InEveryChoice(Supplying(gamePath));
+
+    /// <summary>Whether every option of a single-select group is among <paramref name="holders"/>, so that one of them is always chosen.</summary>
+    public static bool InEveryChoice(IEnumerable<ModContainer> holders)
+        => holders.Where(c => c.Group is { IsSingle: true })
+            .GroupBy(c => c.Group!)
+            .Any(g => g.Select(c => c.Address.Index).Distinct().Count() == g.Key.Containers.Count);
 }

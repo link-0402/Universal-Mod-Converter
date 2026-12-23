@@ -609,9 +609,7 @@ public sealed class GameDataService : IGameFileProvider
         if (mod == null || slot == EquipSlot.Facewear || byVariant.Count < 2) return byVariant;
 
         var gearSlot = SlotInfo.ToGearSlot(slot);
-        var vanilla = GetRawFileBytes(GearSlots.ImcFile(new GearItem(gearSlot, modelId, 1))) is { } bytes
-            ? GameMetadata.ReadImc(bytes, gearSlot.ImcPartIndex()).ToDictionary(r => r.Variant, r => r.Entry)
-            : new Dictionary<ushort, ImcEntry>();
+        var vanilla = GameMetadata.ReadImcRows(GetRawFileBytes(GearSlots.ImcFile(new GearItem(gearSlot, modelId, 1))), gearSlot);
         var roots = new List<(GearLook Look, List<GameItem> Items)>();
         foreach (var items in byVariant)
         {

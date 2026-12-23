@@ -107,6 +107,7 @@ public static class GearConversionVerifier
     {
         var issues = new List<VerificationIssue>();
         var mod = PenumbraMod.Load(modDirectory);
+        var folder = new ModFolder(modDirectory);
         var files = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var swaps = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var container in mod.Containers)
@@ -130,7 +131,7 @@ public static class GearConversionVerifier
             if (files.TryGetValue(path, out var locals))
                 foreach (var local in locals)
                 {
-                    var full = PathSafety.ResolveRelative(modDirectory, GamePath.ToLocal(local));
+                    var full = folder.Resolve(GamePath.ToLocal(local));
                     if (File.Exists(full)) yield return File.ReadAllBytes(full);
                     else issues.Add(new VerificationIssue(true, $"{local} (for {path}) does not exist."));
                 }
@@ -142,9 +143,7 @@ public static class GearConversionVerifier
         // top. Default's always apply, and an option's apply while it is on, which is whenever the
         // model it loads is (the converted item's own option holds both, say). IMC groups win over
         // Default's too; between groups the higher priority wins, then the later one.
-        var vanilla = game.ReadFile(GearSlots.ImcFile(target)) is { } imcBytes
-            ? GameMetadata.ReadImc(imcBytes, target.Slot.ImcPartIndex()).ToDictionary(r => r.Variant, r => r.Entry)
-            : [];
+        var vanilla = GameMetadata.ReadImcRows(game.ReadFile(GearSlots.ImcFile(target)), target.Slot);
         SortedSet<int> Folders(ModContainer? holder)
         {
             var imc = vanilla.ToDictionary(v => v.Key, v => new HashSet<int> { v.Value.MaterialId });
@@ -158,9 +157,8 @@ public static class GearConversionVerifier
 
             void Apply(ModContainer container)
             {
-                foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
-                    if (GearManipulations.IsImcFor(manipulation, target, null) &&
-                        ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } entry)
+                foreach (var manipulation in container.ManipulationEntries())
+                    if (GearManipulations.ImcEntryFor(manipulation, target, null) is { } entry)
                         imc[(ushort)Json.GetInt(manipulation["Manipulation"]!["Variant"], 0)] = [entry.MaterialId];
             }
 
@@ -200,9 +198,9 @@ public static class GearConversionVerifier
             foreach (var material in SafeRead(model, bytes, issues))
             {
                 if (ResourceReferences.IsSkinMaterial(material)) continue;
-                var candidates = material.TrimStart('/').Contains('/')
-                    ? [GamePath.Normalize(material)]
-                    : folders.Select(f => $"{target.Root}/material/v{f:D4}/{GamePath.Normalize(material)}");
+                var candidates = ResourceReferences.IsShortName(material)
+                    ? folders.Select(f => $"{GearSlots.MaterialFolder(target, f)}/{GamePath.Normalize(material)}")
+                    : [GamePath.Normalize(material)];
                 foreach (var path in candidates)
                 {
                     if (!checkedMaterials.Add(path)) continue;

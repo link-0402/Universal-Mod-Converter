@@ -41,7 +41,8 @@ public static class ModFingerprint
         var lines = operations.OrderBy(o => o.Category, StringComparer.Ordinal)
             .ThenBy(o => o.SourcePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(o => o.TargetPath, StringComparer.OrdinalIgnoreCase)
-            .Select(o => $"{o.Category}\0{o.SourcePath}\0{o.TargetPath}\0{o.Required}");
+            // The last field says nothing; the hash of a plan covers it all the same.
+            .Select(o => $"{o.Category}\0{o.SourcePath}\0{o.TargetPath}\0True");
         if (salt != null) lines = lines.Append("salt\0" + salt);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))))
             .ToLowerInvariant();

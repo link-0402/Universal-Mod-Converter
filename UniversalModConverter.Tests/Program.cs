@@ -144,11 +144,11 @@ return failures == 0 ? 0 : 1;
 static void TestEqdp()
 {
     const ushort entry = 0b10_01_11_00_10;
-    var moved = MetadataTransforms.RepositionEqdp(entry, 0, 8);
+    var moved = GameMetadata.RepositionEqdp(entry, GearSlot.Head, GearSlot.Feet);
     Equal(2, (moved >> 8) & 3);
     Equal(0, moved & 3);
     Equal((entry >> 2) & 0x3f, (moved >> 2) & 0x3f);
-    Equal((ushort)0, MetadataTransforms.RepositionEqdp(0, 2, 6));
+    Equal((ushort)0, GameMetadata.RepositionEqdp(0, GearSlot.Body, GearSlot.Legs));
 }
 
 static void TestBinaryPaths()
@@ -956,11 +956,6 @@ static void TestGearPaths()
             "chara/equipment/e0123/material/v0001/mt_c0101e0123_top_a.mtrl", source, target));
     Equal("/mt_c0101a0456_dwn_ear_a.mtrl",
         GearPaths.RewriteOwnedReference("/mt_c0101e0123_dwn_a.mtrl", source, target));
-    Equal("chara/accessory/a0456/common/texture/shared.tex",
-        GearPaths.RewriteGamePath("chara/common/texture/shared.tex", source, target, relocateCommon: true));
-    Equal(@"C:\mod\chara\accessory\a0456\common\texture\shared.tex",
-        GearPaths.RewriteGamePath(@"C:\mod\chara\common\texture\shared.tex", source, target,
-            relocateCommon: true));
 
     var sameRootTarget = new GearPathEndpoint(false, 123, "glv");
     Equal("chara/equipment/e0123/model/c0101e0123_glv.mdl",
@@ -1005,6 +1000,7 @@ static void TestFingerprint()
         new ConversionOperation("asset", "b", "d"),
         new ConversionOperation("asset", "a", "c"),
     };
+    Equal("982bf3974b5e8a2a75598a3b9569ef7263d4cd5850846e1da9202717d5dfda3e", ModFingerprint.ComputePlan(operations));
     Equal(ModFingerprint.ComputePlan(operations), ModFingerprint.ComputePlan(operations.Reverse()));
 }
 

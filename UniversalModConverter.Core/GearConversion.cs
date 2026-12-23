@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -302,7 +301,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         private bool HasModContent()
             => _map.Keys.Any(k => _files.ContainsKey(k) || _swaps.ContainsKey(k)) ||
-               _mod.Containers.Any(c => (c.Manipulations?.OfType<JsonObject>() ?? []).Any(m =>
+               _mod.Containers.Any(c => c.ManipulationEntries().Any(m =>
                    GearManipulations.Retarget(m, _src, _tgt, _sourceVariant, TargetVariants).Kind != RetargetKind.Unrelated)) ||
                _mod.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, _sourceVariant));
 
@@ -375,47 +374,19 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         {
             _sourceVariant = _src.Variant > 0 ? _src.Variant : (ushort)1;
             var sourceRows = ReadImc(_src);
-            if (sourceRows.TryGetValue(_sourceVariant, out var vanilla))
-                _sourceVanilla = _sourceEntry = vanilla;
+            if (sourceRows.TryGetValue(_sourceVariant, out var vanilla)) _sourceVanilla = vanilla;
             else
-            {
-                _sourceEntry = new ImcEntry(1, 0, 0x3FF, 0, 0, 0);
                 Warn("source_imc_missing",
                     $"No IMC entry exists for {Describe(_src)}; assuming material folder v0001 with all attributes visible.");
-            }
-
-            var overridden = false;
-            foreach (var manipulation in _mod.Default.Manipulations?.OfType<JsonObject>() ?? [])
-                if (GearManipulations.IsImcFor(manipulation, _src, _sourceVariant) &&
-                    ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } entry)
-                {
-                    _sourceEntry = entry;
-                    overridden = true;
-                }
-
-            if (!overridden)
-                foreach (var group in _mod.Groups.Where(g => g.IsImc))
-                    if (GearManipulations.ImcGroupMatches(group.Node, _src, _sourceVariant) &&
-                        !(Json.TryGetBool(group.Node["OnlyAttributes"], out var only) && only) &&
-                        ImcEntry.FromJson(group.Node["DefaultEntry"]) is { MaterialId: > 0 } entry)
-                    {
-                        _sourceEntry = entry;
-                        break;
-                    }
-
-            if (_sourceEntry.MaterialId == 0) _sourceEntry = _sourceEntry with { MaterialId = 1 };
+            var look = GearLook.Of(_mod, sourceRows, _src);
+            _sourceEntry = look.Entry ?? new ImcEntry(1, 0, 0x3FF, 0, 0, 0);
 
             // Options may point the source variant at material folders of their own. Their IMC
             // entries are retargeted along with it, so the target needs those folders too.
-            foreach (var container in _mod.Containers.Where(c => !c.Address.IsDefault))
-            foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
-                if (GearManipulations.IsImcFor(manipulation, _src, _sourceVariant) &&
-                    ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } optionEntry)
-                    AddOptionEntry(optionEntry);
+            foreach (var (_, entry) in look.Options) AddOptionEntry(entry);
             // So may IMC groups, which win over the default option's entry.
-            foreach (var group in _mod.Groups.Where(g => g.IsImc))
-                if (GearManipulations.ImcGroupMatches(group.Node, _src, _sourceVariant) && SourceGroupEntry(group.Node) is { } groupEntry)
-                    AddOptionEntry(groupEntry);
+            foreach (var (_, given) in look.Groups)
+                if (given is { } entry) AddOptionEntry(entry);
 
             foreach (var (variant, entry) in ReadImc(_tgt)) _targetImc[variant] = entry;
             if (_targetImc.Count == 0)
@@ -433,24 +404,12 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
         }
 
-        /// <summary>What an IMC group shows the source variant with, whatever the mod's default option says.</summary>
-        private ImcEntry? SourceGroupEntry(JsonObject group)
-            => GearManipulations.ImcGroupEntry(group, _sourceVanilla) is { } entry
-                ? entry.MaterialId == 0 ? entry with { MaterialId = 1 } : entry
-                : null;
-
         private ushort TargetVariant => _tgt.Variant > 0 ? _tgt.Variant : (ushort)1;
 
         private IReadOnlyList<ushort> TargetVariants
             => _targetImc.Count > 0 ? _targetImc.Keys.ToArray() : [TargetVariant];
 
-        private Dictionary<ushort, ImcEntry> ReadImc(GearItem item)
-        {
-            var bytes = Game(GearSlots.ImcFile(item));
-            return bytes == null
-                ? []
-                : GameMetadata.ReadImc(bytes, item.Slot.ImcPartIndex()).ToDictionary(r => r.Variant, r => r.Entry);
-        }
+        private Dictionary<ushort, ImcEntry> ReadImc(GearItem item) => GameMetadata.ReadImcRows(Game(GearSlots.ImcFile(item)), item.Slot);
 
         // ── Dependency walk ─────────────────────────────────────────────────
 
@@ -529,9 +488,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         /// <summary>Every IMC entry the source item has, whatever the variant: the game's, those of the mod's options and those of its IMC groups.</summary>
         private IEnumerable<ImcEntry> ItemEntries()
             => ReadImc(_src).Values
-                .Concat(_mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? [])
-                    .Where(m => GearManipulations.IsImcFor(m, _src, null))
-                    .Select(m => ImcEntry.FromJson(m["Manipulation"]?["Entry"])).OfType<ImcEntry>())
+                .Concat(_mod.Containers.SelectMany(c => c.ManipulationEntries())
+                    .Select(m => GearManipulations.ImcEntryFor(m, _src, null)).OfType<ImcEntry>())
                 .Concat(_mod.Groups.Where(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, null))
                     .Select(g => GearManipulations.ImcGroupEntry(g.Node, _sourceVanilla)).OfType<ImcEntry>());
 
@@ -546,7 +504,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             if (_src.Slot.EstType() is null || _tgt.Slot.EstType() != _src.Slot.EstType()) return folders;
 
             foreach (var container in _mod.Containers)
-            foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
+            foreach (var manipulation in container.ManipulationEntries())
                 if (GearManipulations.IsEstFor(manipulation, _src) &&
                     manipulation["Manipulation"] is JsonObject m &&
                     Json.TryGetInt(m["Entry"], out var skeleton) && skeleton != 0 &&
@@ -598,14 +556,25 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             return index >= 0 && (index + token.Length == fileName.Length || !char.IsLetterOrDigit(fileName[index + token.Length]));
         }
 
+        /// <summary>The source's EQDP entries in the mod's default container, by race, once they were asked for.</summary>
+        private Dictionary<ushort, ushort>? _modEqdp;
+
         /// <summary>Effective source EQDP entry: the mod's default container overrides vanilla.</summary>
         private ushort? SourceEqdp(ushort race)
         {
-            foreach (var manipulation in _mod.Default.Manipulations?.OfType<JsonObject>() ?? [])
-                if (GearManipulations.IsEqdpFor(manipulation, _src, race) &&
-                    Json.TryGetInt(manipulation["Manipulation"]?["Entry"], out var entry))
-                    return (ushort)entry;
+            if ((_modEqdp ??= ModEqdp()).TryGetValue(race, out var entry)) return entry;
             return Game(_src.Slot.EqdpFile(race)) is { } bytes ? GameMetadata.ReadEqdp(bytes, _src.SetId) : null;
+        }
+
+        /// <summary>Reads <see cref="_modEqdp"/>; of several entries for a race the first counts.</summary>
+        private Dictionary<ushort, ushort> ModEqdp()
+        {
+            var entries = new Dictionary<ushort, ushort>();
+            foreach (var manipulation in _mod.Default.ManipulationEntries())
+                if (GearManipulations.IsEqdpFor(manipulation, _src, null) && IsRaceEntry(manipulation, out var race) &&
+                    Json.TryGetInt(manipulation["Manipulation"]!["Entry"], out var entry))
+                    entries.TryAdd(race, (ushort)entry);
+            return entries;
         }
 
         /// <summary>
@@ -661,7 +630,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private void VisitMaterial(string modelPath, string material, string origin, IReadOnlyList<ModContainer> containers)
         {
             if (ResourceReferences.IsSkinMaterial(material)) return;
-            if (material.TrimStart('/').Contains('/'))
+            if (!ResourceReferences.IsShortName(material))
             {
                 _modelMaterials.Add(GamePath.Normalize(material));
                 Enqueue(GamePath.Normalize(material));
@@ -681,7 +650,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             var ownFolder = containers.Select(OwnMaterialFolder).Distinct().ToList() is [var shared] ? shared : null;
             foreach (var folder in folders)
             {
-                var path = $"{_srcRoot}/material/v{folder:D4}/{name}";
+                var path = $"{GearSlots.MaterialFolder(_src, folder)}/{name}";
                 // The default folder must work whatever the options say, unless the model comes with
                 // an option that switches away from it; one an option switches to only needs the
                 // game's copy when no container of the mod supplies it.
@@ -697,8 +666,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     }
                     else if (!_files.ContainsKey(path) && !_swaps.ContainsKey(path))
                         Warn("missing_material",
-                            $"{origin} uses '{material}', but {path} exists neither in the mod nor in the game." +
-                            " If a separate modpack supplies it (a base mod this one builds on, for example), combine the two with Merge modpacks first.");
+                            $"{origin} uses '{material}', but {path} exists neither in the mod nor in the game." + GearConversionExecutor.MergeHint);
                 }
                 _modelMaterials.Add(path);
                 Enqueue(path);
@@ -714,9 +682,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         {
             if (container.Address.IsDefault) return null;
             if (_mod.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupMatches(g.Node, _src, _sourceVariant))) return null;
-            int[] Folders(ModContainer c) => (c.Manipulations?.OfType<JsonObject>() ?? [])
-                .Where(m => GearManipulations.IsImcFor(m, _src, _sourceVariant))
-                .Select(m => ImcEntry.FromJson(m["Manipulation"]?["Entry"])).OfType<ImcEntry>()
+            int[] Folders(ModContainer c) => c.ManipulationEntries()
+                .Select(m => GearManipulations.ImcEntryFor(m, _src, _sourceVariant)).OfType<ImcEntry>()
                 .Select(e => (int)e.MaterialId).Distinct().ToArray();
             if (Folders(container) is not [var own] || own <= 0 || own == _sourceEntry.MaterialId) return null;
             return _mod.Containers.Where(c => !c.Address.IsDefault).All(c => Folders(c).All(f => f == own)) ? own : null;
@@ -759,18 +726,33 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             => container.FileEntries().Any(e => GamePath.Normalize(e.Key) == path) ||
                container.SwapEntries().Any(e => GamePath.Normalize(e.Key) == path);
 
+        /// <summary>The normalized paths of the target the output redirects, each with the containers that do, in their order.</summary>
+        private Dictionary<string, List<ModContainer>> TargetHolders(PenumbraMod result)
+        {
+            var prefix = _tgt.Root + "/";
+            var holders = new Dictionary<string, List<ModContainer>>(StringComparer.Ordinal);
+            foreach (var container in result.Containers)
+            foreach (var key in container.FileEntries().Select(e => e.Key).Concat(container.SwapEntries().Select(e => e.Key)))
+            {
+                var path = GamePath.Normalize(key);
+                if (!path.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (!holders.TryGetValue(path, out var list)) holders[path] = list = [];
+                if (list.LastOrDefault() != container) list.Add(container);
+            }
+            return holders;
+        }
+
         /// <summary>
         /// Whether the output ships a material of the target named for <paramref name="race"/>,
         /// which is what the material half of an EQDP entry makes the game look for.
         /// </summary>
-        private bool ShipsRaceMaterial(PenumbraMod result, ushort race)
+        /// <param name="shipped">The paths of the target the output redirects.</param>
+        private bool ShipsRaceMaterial(IEnumerable<string> shipped, ushort race)
         {
             var prefix = $"{_tgt.Root}/material/";
             var token = $"c{race:D4}";
-            return result.Containers.Any(c => c.FileEntries().Select(e => e.Key).Concat(c.SwapEntries().Select(e => e.Key))
-                .Select(GamePath.Normalize)
-                .Any(k => k.StartsWith(prefix, StringComparison.Ordinal) && k.EndsWith(".mtrl", StringComparison.Ordinal) &&
-                          Path.GetFileName(k).Contains(token, StringComparison.Ordinal)));
+            return shipped.Any(k => k.StartsWith(prefix, StringComparison.Ordinal) && k.EndsWith(".mtrl", StringComparison.Ordinal) &&
+                                    Path.GetFileName(k).Contains(token, StringComparison.Ordinal));
         }
 
         private bool IsOwned(string path)
@@ -959,8 +941,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         private string RewriteReference(string filePath, string reference)
         {
-            var isShortMaterial = filePath.EndsWith(".mdl", StringComparison.Ordinal) &&
-                                  !reference.TrimStart('/').Contains('/');
+            var isShortMaterial = filePath.EndsWith(".mdl", StringComparison.Ordinal) && ResourceReferences.IsShortName(reference);
             // The game loads an equipment model's material under the name the model gives it, and a
             // race conversion keeps the item and its materials, so the names stay as they are.
             if (isShortMaterial)
@@ -1268,24 +1249,18 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             var external = SharedRaceSkeletonFiles();
             foreach (var path in _files.Keys.Union(_swaps.Keys))
             {
-                if (mapped.Contains(path) || !ResourceReferences.CanContainReferences(path)) continue;
-                foreach (var (_, bytes, _) in ContentSources(path))
+                if (mapped.Contains(path)) continue;
+                foreach (var reference in Loads(path))
                 {
-                    IReadOnlyList<string> references;
-                    try { references = ResourceReferences.Read(path, bytes); }
-                    catch (Exception) { continue; }
-                    foreach (var reference in references)
+                    if (path.EndsWith(".mdl", StringComparison.Ordinal) && ResourceReferences.IsShortName(reference))
                     {
-                        if (path.EndsWith(".mdl", StringComparison.Ordinal) && !reference.TrimStart('/').Contains('/'))
-                        {
-                            var root = path[..Math.Max(0, path.IndexOf("/model/", StringComparison.Ordinal))];
-                            if (root == _srcRoot)
-                                foreach (var candidate in mapped.Where(k =>
-                                             k.EndsWith("/" + GamePath.Normalize(reference), StringComparison.Ordinal)))
-                                    external.Add(candidate);
-                        }
-                        else external.Add(GamePath.Normalize(reference));
+                        var root = path[..Math.Max(0, path.IndexOf("/model/", StringComparison.Ordinal))];
+                        if (root == _srcRoot)
+                            foreach (var candidate in mapped.Where(k =>
+                                         k.EndsWith("/" + GamePath.Normalize(reference), StringComparison.Ordinal)))
+                                external.Add(candidate);
                     }
+                    else external.Add(GamePath.Normalize(reference));
                 }
             }
 
@@ -1296,24 +1271,28 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             while (pending.Count > 0)
             {
                 var path = pending.Dequeue();
-                if (!IsOwned(path)) continue;
-                var loads = new List<string>();
-                if (ResourceReferences.CanContainReferences(path) && !path.EndsWith(".mdl", StringComparison.Ordinal))
-                    foreach (var bytes in Loaded(path))
-                        try { loads.AddRange(ResourceReferences.Read(path, bytes)); }
-                        catch (Exception) { /* Unreadable: it loads nothing we can know of. */ }
-                foreach (var load in loads)
+                if (!IsOwned(path) || path.EndsWith(".mdl", StringComparison.Ordinal)) continue;
+                foreach (var load in Loads(path))
                     if (external.Add(GamePath.Normalize(load))) pending.Enqueue(GamePath.Normalize(load));
             }
 
             return mapped.Where(p => !external.Contains(p)).ToHashSet(StringComparer.Ordinal);
         }
 
-        /// <summary>What the mod loads at a path, or the game's file where it has nothing there.</summary>
-        private IEnumerable<byte[]> Loaded(string path)
-            => _files.ContainsKey(path) || _swaps.ContainsKey(path)
-                ? ContentSources(path).Select(s => s.Bytes)
-                : Game(path) is { } vanilla ? [vanilla] : [];
+        /// <summary>
+        /// What is referenced by whatever the mod could load at a path (see <see cref="ContentSources"/>),
+        /// or by the game's file where it has nothing there.
+        /// </summary>
+        private IEnumerable<string> Loads(string path)
+        {
+            if (!ResourceReferences.CanContainReferences(path)) return [];
+            var inMod = _files.TryGetValue(path, out var files);
+            if (!_swaps.TryGetValue(path, out var swaps) && !inMod) return PlanFiles.ReferencesIn(Game(path), path);
+            return (files ?? []).Select(f => f.FullPath).Distinct(StringComparer.OrdinalIgnoreCase)
+                .SelectMany(file => _contents.References(file, path))
+                .Concat(PlanFiles.ReferencesIn(_generated.GetValueOrDefault(path), path))
+                .Concat((swaps ?? []).SelectMany(s => PlanFiles.ReferencesIn(Game(s.Target), path)));
+        }
 
         /// <summary>
         /// A race conversion takes the source race's extra skeleton along. Another item's EST entry,
@@ -1324,7 +1303,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             var files = new HashSet<string>(StringComparer.Ordinal);
             if (_race is not { } race || _src.Slot.EstFile() is not { } estFile) return files;
             var skeletons = new HashSet<int>();
-            foreach (var manipulation in _mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? []))
+            foreach (var manipulation in _mod.Containers.SelectMany(c => c.ManipulationEntries()))
                 if (Json.StringEquals(manipulation["Type"], "Est") && manipulation["Manipulation"] is JsonObject m &&
                     Json.StringEquals(m["Slot"], _src.Slot.EstType()!) && !GearManipulations.IsEstFor(manipulation, _src) &&
                     GenderRaces.TryParse(Json.GetString(m["Race"]), Json.GetString(m["Gender"]), out var own) && own == race.Source &&
@@ -1366,9 +1345,8 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             {
                 var entries = ReadImc(item).Values.ToList();
                 foreach (var container in _mod.Containers)
-                foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
-                    if (GearManipulations.IsImcFor(manipulation, item, null) &&
-                        ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) is { } entry)
+                foreach (var manipulation in container.ManipulationEntries())
+                    if (GearManipulations.ImcEntryFor(manipulation, item, null) is { } entry)
                         entries.Add(entry);
                 var folders = entries.Select(e => (int)e.MaterialId).Where(id => id > 0).Distinct().ToList();
                 foreach (var vfxId in entries.Select(e => (int)e.VfxId).Where(id => id != 0).Distinct())
@@ -1377,19 +1355,13 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 foreach (var race in GenderRaces.Playable)
                 {
                     var model = GamePath.Normalize(GearSlots.ModelPath(item, race));
-                    foreach (var bytes in Loaded(model))
+                    foreach (var material in Loads(model).Where(m => !ResourceReferences.IsSkinMaterial(m)))
                     {
-                        IReadOnlyList<string> materials;
-                        try { materials = ResourceReferences.Read(model, bytes); }
-                        catch (Exception) { continue; }
-                        foreach (var material in materials.Where(m => !ResourceReferences.IsSkinMaterial(m)))
-                        {
-                            if (material.TrimStart('/').Contains('/'))
-                                loads.Add(GamePath.Normalize(material));
-                            else
-                                foreach (var folder in folders)
-                                    loads.Add($"{_srcRoot}/material/v{folder:D4}/{GamePath.Normalize(material)}");
-                        }
+                        if (!ResourceReferences.IsShortName(material))
+                            loads.Add(GamePath.Normalize(material));
+                        else
+                            foreach (var folder in folders)
+                                loads.Add($"{GearSlots.MaterialFolder(item, folder)}/{GamePath.Normalize(material)}");
                     }
                 }
             }
@@ -1534,9 +1506,52 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         /// <param name="keepSource">
         /// Also keep the source item's own entry next to the converted one. Their identities
-        /// differ (a different set or slot), so the dedup below leaves both standing.
+        /// differ (a different set or slot), so neither takes the other's place.
         /// </param>
         private void RetargetManipulations(PenumbraMod result, bool keepUnrelated, bool keepSource = false)
+        {
+            var seen = new HashSet<(ContainerAddress, string)>();
+            ReplaceManipulations(result, keepUnrelated, "item", (original, manipulation, kept, converted) =>
+            {
+                var outcome = GearManipulations.Retarget(manipulation, _src, _tgt, _sourceVariant, TargetVariants);
+                switch (outcome.Kind)
+                {
+                    case RetargetKind.Unrelated:
+                        if (keepUnrelated) kept.Add(manipulation);
+                        break;
+                    case RetargetKind.OtherVariant:
+                        if (keepUnrelated) kept.Add(manipulation);
+                        else _plan.Changes.Add(new GearPlanChange("Metadata", original.Label,
+                            GearManipulations.Describe(manipulation), "dropped (other source variant)"));
+                        break;
+                    case RetargetKind.NotTransferable:
+                        // A lost extra skeleton can stop physics; the other entries mean nothing in the new slot.
+                        Warn(Json.StringEquals(manipulation["Type"], "Est") ? "est_not_transferable" : "metadata_not_transferable",
+                            $"{original.Label}: {outcome.Reason}");
+                        if (keepUnrelated) kept.Add(manipulation);
+                        break;
+                    case RetargetKind.Retargeted:
+                        if (keepSource) kept.Add(manipulation);
+                        foreach (var item in outcome.Results)
+                        {
+                            // Of several entries that come to the same identity, the first counts.
+                            if (seen.Add((original.Address, GearManipulations.Identity(item)))) converted.Add(item);
+                            _plan.Changes.Add(new GearPlanChange("Metadata", original.Label,
+                                GearManipulations.Describe(manipulation), GearManipulations.Describe(item)));
+                        }
+                        break;
+                }
+            });
+        }
+
+        /// <summary>
+        /// Gives every container of the result the entries <paramref name="sort"/> keeps of its
+        /// manipulations, then those it converts them to, which win over kept ones of the same identity.
+        /// </summary>
+        /// <param name="convertedBy">What the converted entries belong to, for the warning about a replaced one.</param>
+        /// <param name="sort">Called with the source's container, one manipulation, and the lists of kept and of converted entries.</param>
+        private void ReplaceManipulations(PenumbraMod result, bool keepUnrelated, string convertedBy,
+            Action<ModContainer, JsonObject, List<JsonNode?>, List<JsonObject>> sort)
         {
             foreach (var original in _mod.Containers)
             {
@@ -1545,52 +1560,22 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 // conversion's input (for a single conversion it is the source's own). A new mod
                 // retargets the source's entries and adds them to whatever the result holds.
                 var container = result.GetContainer(original.Address);
-                if ((keepUnrelated ? container.Manipulations : original.Manipulations) is not { } manipulations) continue;
-                var output = new JsonArray();
-                if (!keepUnrelated && container.Manipulations is { } earlier)
-                    foreach (var node in earlier)
-                        output.Add(node?.DeepClone());
-                var retargeted = new List<JsonObject>();
-                foreach (var node in manipulations)
-                {
-                    if (node is not JsonObject manipulation) continue;
-                    var outcome = GearManipulations.Retarget(manipulation, _src, _tgt, _sourceVariant, TargetVariants);
-                    switch (outcome.Kind)
-                    {
-                        case RetargetKind.Unrelated:
-                            if (keepUnrelated) output.Add(manipulation.DeepClone());
-                            break;
-                        case RetargetKind.OtherVariant:
-                            if (keepUnrelated) output.Add(manipulation.DeepClone());
-                            else _plan.Changes.Add(new GearPlanChange("Metadata", original.Label,
-                                GearManipulations.Describe(manipulation), "dropped (other source variant)"));
-                            break;
-                        case RetargetKind.NotTransferable:
-                            // A lost extra skeleton can stop physics; the other entries mean nothing in the new slot.
-                            Warn(Json.StringEquals(manipulation["Type"], "Est") ? "est_not_transferable" : "metadata_not_transferable",
-                                $"{original.Label}: {outcome.Reason}");
-                            if (keepUnrelated) output.Add(manipulation.DeepClone());
-                            break;
-                        case RetargetKind.Retargeted:
-                            if (keepSource) output.Add(manipulation.DeepClone());
-                            retargeted.AddRange(outcome.Results);
-                            foreach (var item in outcome.Results)
-                                _plan.Changes.Add(new GearPlanChange("Metadata", original.Label,
-                                    GearManipulations.Describe(manipulation), GearManipulations.Describe(item)));
-                            break;
-                    }
-                }
+                var input = keepUnrelated ? container : original;
+                if (input.Manipulations == null) continue;
+                var kept = new List<JsonNode?>();
+                if (!keepUnrelated && container.Manipulations is { } earlier) kept.AddRange(earlier);
+                var converted = new List<JsonObject>();
+                foreach (var manipulation in input.ManipulationEntries())
+                    sort(original, manipulation, kept, converted);
 
-                // A converted source entry wins over an existing entry for the same target identity.
-                var identities = retargeted.Select(GearManipulations.Identity).ToHashSet(StringComparer.Ordinal);
+                var identities = converted.Select(GearManipulations.Identity).ToHashSet(StringComparer.Ordinal);
                 var merged = new JsonArray();
-                foreach (var node in output)
+                foreach (var node in kept)
                     if (node is JsonObject existing && identities.Contains(GearManipulations.Identity(existing)))
-                        Warn("metadata_replaced", $"{original.Label}: {GearManipulations.Describe(existing)} is replaced by the converted item's entry.");
+                        Warn("metadata_replaced",
+                            $"{original.Label}: {GearManipulations.Describe(existing)} is replaced by the converted {convertedBy}'s entry.");
                     else merged.Add(node?.DeepClone());
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var item in retargeted)
-                    if (seen.Add(GearManipulations.Identity(item))) merged.Add(item);
+                foreach (var item in converted) merged.Add(item);
 
                 if (merged.Count > 0) container.Node["Manipulations"] = merged;
                 else container.Node.Remove("Manipulations");
@@ -1610,9 +1595,15 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
 
             var defaults = result.Default;
-            var existing = (defaults.Manipulations?.OfType<JsonObject>() ?? [])
-                .Select(GearManipulations.Identity).ToHashSet(StringComparer.Ordinal);
+            var existing = defaults.ManipulationEntries().Select(GearManipulations.Identity).ToHashSet(StringComparer.Ordinal);
             var added = new List<JsonObject>();
+            InjectEqdp(result, Add);
+            InjectEqpAndGmp(Add);
+            InjectEst(Add);
+            InjectImc(Add);
+            if (added.Count == 0) return;
+            var manipulations = defaults.GetOrCreateManipulations();
+            foreach (var manipulation in added) manipulations.Add(manipulation);
 
             void Add(JsonObject manipulation, string note)
             {
@@ -1620,38 +1611,43 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 added.Add(manipulation);
                 _plan.Changes.Add(new GearPlanChange("Metadata", "Default", note, GearManipulations.Describe(manipulation)));
             }
+        }
 
-            // EQDP: which races have their own model and material for the slot. Races the output
-            // ships a model for are marked as having one, or the game never asks for the file and
-            // loads the model of the race it falls back to instead (an item with no female model
-            // shows the male one). A race the source had no model for saw the mod that way, through
-            // its fallback; where the target has a model of its own for it, that is switched off so
-            // the race keeps falling back to the converted one. Every other race keeps the target's.
+        /// <summary>
+        /// EQDP: which races have their own model and material for the slot. Races the output
+        /// ships a model for are marked as having one, or the game never asks for the file and
+        /// loads the model of the race it falls back to instead (an item with no female model
+        /// shows the male one). A race the source had no model for saw the mod that way, through
+        /// its fallback; where the target has a model of its own for it, that is switched off so
+        /// the race keeps falling back to the converted one. Every other race keeps the target's.
+        /// </summary>
+        /// <param name="add">Adds an entry to the default container; one for a model only options hold goes to those instead.</param>
+        private void InjectEqdp(PenumbraMod result, Action<JsonObject, string> add)
+        {
+            var shipped = TargetHolders(result);
             foreach (var race in GenderRaces.Playable)
             {
-                var model = GamePath.Normalize(GearSlots.ModelPath(_tgt, race));
-                var holders = result.Containers.Where(c => Redirects(c, model)).ToList();
+                var holders = shipped.GetValueOrDefault(GamePath.Normalize(GearSlots.ModelPath(_tgt, race)));
                 ushort bits;
                 string note;
-                if (holders.Count > 0)
+                if (holders != null)
                 {
                     // The source's own entry says whether its materials are per race; without a
                     // model bit it says nothing, so the shipped files decide.
                     bits = SourceEqdp(race) is { } source &&
                            GameMetadata.EqdpHasModel(GameMetadata.RepositionEqdp(source, _src.Slot, _tgt.Slot), _tgt.Slot)
                         ? GameMetadata.EqdpBits(GameMetadata.RepositionEqdp(source, _src.Slot, _tgt.Slot), _tgt.Slot)
-                        : (ushort)(2 | (ShipsRaceMaterial(result, race) ? 1 : 0));
+                        : (ushort)(2 | (ShipsRaceMaterial(shipped.Keys, race) ? 1 : 0));
                     note = $"{RaceNames.Name(race)} model shipped by the mod";
                 }
                 else if (SourceModelRace(race) is { } shown && shown != race &&
-                         result.Containers.Where(c => Redirects(c, GamePath.Normalize(GearSlots.ModelPath(_tgt, shown)))).ToList()
-                             is { Count: > 0 } fallbackHolders)
+                         shipped.TryGetValue(GamePath.Normalize(GearSlots.ModelPath(_tgt, shown)), out var fallbackHolders))
                 {
                     // A material of the race's own is only looked for when the output ships one.
                     holders = fallbackHolders;
                     bits = (ushort)(SourceEqdp(race) is { } source &&
                                     (GameMetadata.EqdpBits(GameMetadata.RepositionEqdp(source, _src.Slot, _tgt.Slot), _tgt.Slot) & 1) != 0 &&
-                                    ShipsRaceMaterial(result, race) ? 1 : 0);
+                                    ShipsRaceMaterial(shipped.Keys, race) ? 1 : 0);
                     note = $"{RaceNames.Name(race)} shows the mod's {RaceNames.Name(shown)} model";
                 }
                 else continue;
@@ -1664,7 +1660,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 var entry = GearManipulations.Eqdp(_tgt, race, (ushort)(bits << _tgt.Slot.EqdpShift()));
                 if (holders.Any(c => c.Address.IsDefault))
                 {
-                    Add(entry, note);
+                    add(entry, note);
                     continue;
                 }
 
@@ -1679,13 +1675,16 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     _plan.Changes.Add(new GearPlanChange("Metadata", holder.Label, note, GearManipulations.Describe(entry)));
                 }
             }
+        }
 
-            // EQP / GMP: visibility of other slots and the visor, only meaningful for the same slot.
+        /// <summary>EQP / GMP: visibility of other slots and the visor, only meaningful for the same slot.</summary>
+        private void InjectEqpAndGmp(Action<JsonObject, string> add)
+        {
             if (_src.Slot.HasEqp() && _tgt.Slot == _src.Slot && Game(GameMetadata.EqpFile) is { } eqp)
             {
                 var source = GameMetadata.ReadExpandedEntry(eqp, _src.SetId, GameMetadata.DefaultEqpEntry);
                 if (source != GameMetadata.ReadExpandedEntry(eqp, _tgt.SetId, GameMetadata.DefaultEqpEntry))
-                    Add(GearManipulations.Eqp(_tgt, source), "source visibility flags");
+                    add(GearManipulations.Eqp(_tgt, source), "source visibility flags");
             }
             else if (_src.Slot.HasEqp() && _tgt.Slot != _src.Slot)
                 Warn("eqp_not_transferable",
@@ -1695,10 +1694,13 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             {
                 var source = GameMetadata.ReadExpandedEntry(gmp, _src.SetId, 0);
                 if (source != GameMetadata.ReadExpandedEntry(gmp, _tgt.SetId, 0))
-                    Add(GearManipulations.Gmp(_tgt, source), "source visor settings");
+                    add(GearManipulations.Gmp(_tgt, source), "source visor settings");
             }
+        }
 
-            // EST: extra skeletons (physics bones) for heads and bodies.
+        /// <summary>EST: extra skeletons (physics bones) for heads and bodies.</summary>
+        private void InjectEst(Action<JsonObject, string> add)
+        {
             if (_src.Slot.EstFile() is { } estFile && Game(estFile) is { } est)
             {
                 var transferable = _tgt.Slot.EstType() == _src.Slot.EstType();
@@ -1719,22 +1721,21 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                             $"The source uses an extra skeleton that the {_tgt.Slot} slot cannot load; physics bones may not move.");
                         break;
                     }
-                    Add(GearManipulations.Est(_tgt, race, source), "source extra skeleton");
+                    add(GearManipulations.Est(_tgt, race, source), "source extra skeleton");
                 }
             }
+        }
 
-            // IMC: every target variant shows the source variant's material set and attributes.
+        /// <summary>IMC: every target variant shows the source variant's material set and attributes.</summary>
+        private void InjectImc(Action<JsonObject, string> add)
+        {
             foreach (var variant in TargetVariants)
             {
                 var vanilla = _targetImc.TryGetValue(variant, out var entry) ? entry : (ImcEntry?)null;
                 var wanted = _sourceEntry with { SoundId = vanilla?.SoundId ?? _sourceEntry.SoundId };
                 if (vanilla == wanted) continue;
-                Add(GearManipulations.Imc(_tgt, variant, wanted), $"source variant {_sourceVariant}");
+                add(GearManipulations.Imc(_tgt, variant, wanted), $"source variant {_sourceVariant}");
             }
-
-            if (added.Count == 0) return;
-            var manipulations = defaults.GetOrCreateManipulations();
-            foreach (var manipulation in added) manipulations.Add(manipulation);
         }
 
         private void RetargetImcGroups(PenumbraMod result)
@@ -1768,7 +1769,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     // With OnlyAttributes the group would now give the target the game's entry of its
                     // own, whose folder holds none of the converted materials, so it sets them all
                     // (but the sound, which stays the target's as in InjectDefaults).
-                    if (Json.TryGetBool(node["OnlyAttributes"], out var only) && only && SourceGroupEntry(node) is { } look)
+                    if (Json.TryGetBool(node["OnlyAttributes"], out var only) && only && GearLook.GroupEntry(node, _sourceVanilla) is { } look)
                     {
                         node["OnlyAttributes"] = false;
                         node["DefaultEntry"] = (_targetImc.TryGetValue(TargetVariant, out var own) ? look with { SoundId = own.SoundId } : look).ToJson();
@@ -1798,7 +1799,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         {
             var priority = Json.GetInt(copy["Priority"], 0);
             var rivals = result.Groups.Where(g => !g.IsImc && Json.GetInt(g.Node["Priority"], 0) == priority &&
-                g.Containers.Any(c => (c.Manipulations?.OfType<JsonObject>() ?? []).Any(m => GearManipulations.ImcGroupCovers(copy, m)))).ToList();
+                g.Containers.Any(c => c.ManipulationEntries().Any(m => GearManipulations.ImcGroupCovers(copy, m)))).ToList();
             if (rivals.All(g => g.Index < original.Index)) return;
             if (rivals.Any(g => g.Index < original.Index))
                 Warn("imc_group_order",
@@ -1946,7 +1947,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             // The mod's own entries for the source race go to the target race (see RaceManipulations).
             var skeletons = new SortedSet<ushort>();
             foreach (var container in _mod.Containers)
-            foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
+            foreach (var manipulation in container.ManipulationEntries())
                 if (GearManipulations.IsEstFor(manipulation, _src) && IsRaceEntry(manipulation, out var race) && race == from &&
                     Json.TryGetInt(manipulation["Manipulation"]!["Entry"], out var entry) && entry != 0)
                     skeletons.Add((ushort)entry);
@@ -2034,7 +2035,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         /// <summary>The extra skeleton a container's EST entry gives the item for <paramref name="race"/>, or null.</summary>
         private ushort? EstEntry(ModContainer container, ushort race)
         {
-            foreach (var manipulation in container.Manipulations?.OfType<JsonObject>() ?? [])
+            foreach (var manipulation in container.ManipulationEntries())
                 if (GearManipulations.IsEstFor(manipulation, _src) && IsRaceEntry(manipulation, out var own) && own == race &&
                     Json.TryGetInt(manipulation["Manipulation"]!["Entry"], out var entry))
                     return (ushort)entry;
@@ -2051,56 +2052,32 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private void RaceManipulations(PenumbraMod result, bool keepUnrelated)
         {
             var (from, to) = _race!.Value;
-            foreach (var original in _mod.Containers)
+            ReplaceManipulations(result, keepUnrelated, "model", (original, manipulation, kept, converted) =>
             {
-                // As in RetargetManipulations: the result holds what earlier conversions of a run made.
-                var container = result.GetContainer(original.Address);
-                if ((keepUnrelated ? container.Manipulations : original.Manipulations) is not { } manipulations) continue;
-                var output = new JsonArray();
-                if (!keepUnrelated && container.Manipulations is { } earlier)
-                    foreach (var node in earlier)
-                        output.Add(node?.DeepClone());
-                var converted = new List<JsonObject>();
-                foreach (var node in manipulations)
+                if (!IsRaceEntry(manipulation, out var race))
                 {
-                    if (node is not JsonObject manipulation) continue;
-                    if (!IsRaceEntry(manipulation, out var race))
-                    {
-                        if (keepUnrelated || GearManipulations.Retarget(manipulation, _src, _src, _sourceVariant, [_sourceVariant]).Kind
-                            != RetargetKind.Unrelated)
-                            output.Add(manipulation.DeepClone());
-                        continue;
-                    }
-                    if (race != from)
-                    {
-                        // A new mod is about the target race, whose own skeleton goes on applying to it.
-                        if (keepUnrelated || race == to && GearManipulations.IsEstFor(manipulation, _src))
-                            output.Add(manipulation.DeepClone());
-                        continue;
-                    }
-
-                    var copy = (JsonObject)manipulation.DeepClone();
-                    var (raceName, gender) = GenderRaces.Names(to);
-                    copy["Manipulation"]!["Race"] = raceName;
-                    copy["Manipulation"]!["Gender"] = gender;
-                    converted.Add(copy);
-                    if (keepUnrelated && KeepsSource) output.Add(manipulation.DeepClone());
-                    _plan.Changes.Add(new GearPlanChange("Metadata", original.Label, GearManipulations.Describe(manipulation),
-                        GearManipulations.Describe(copy) + (keepUnrelated && !KeepsSource ? " (moved with the model)" : string.Empty)));
+                    if (keepUnrelated || GearManipulations.Retarget(manipulation, _src, _src, _sourceVariant, [_sourceVariant]).Kind
+                        != RetargetKind.Unrelated)
+                        kept.Add(manipulation);
+                    return;
+                }
+                if (race != from)
+                {
+                    // A new mod is about the target race, whose own skeleton goes on applying to it.
+                    if (keepUnrelated || race == to && GearManipulations.IsEstFor(manipulation, _src))
+                        kept.Add(manipulation);
+                    return;
                 }
 
-                // A converted entry wins over the mod's own one for the target race.
-                var identities = converted.Select(GearManipulations.Identity).ToHashSet(StringComparer.Ordinal);
-                var merged = new JsonArray();
-                foreach (var node in output)
-                    if (node is JsonObject existing && identities.Contains(GearManipulations.Identity(existing)))
-                        Warn("metadata_replaced", $"{original.Label}: {GearManipulations.Describe(existing)} is replaced by the converted model's entry.");
-                    else merged.Add(node?.DeepClone());
-                foreach (var item in converted) merged.Add(item);
-
-                if (merged.Count > 0) container.Node["Manipulations"] = merged;
-                else container.Node.Remove("Manipulations");
-            }
+                var copy = (JsonObject)manipulation.DeepClone();
+                var (raceName, gender) = GenderRaces.Names(to);
+                copy["Manipulation"]!["Race"] = raceName;
+                copy["Manipulation"]!["Gender"] = gender;
+                converted.Add(copy);
+                if (keepUnrelated && KeepsSource) kept.Add(manipulation);
+                _plan.Changes.Add(new GearPlanChange("Metadata", original.Label, GearManipulations.Describe(manipulation),
+                    GearManipulations.Describe(copy) + (keepUnrelated && !KeepsSource ? " (moved with the model)" : string.Empty)));
+            });
         }
 
         /// <summary>
@@ -2123,7 +2100,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 : (ushort)0;
             foreach (var holder in holders)
             {
-                var own = holder.Manipulations?.OfType<JsonObject>().LastOrDefault(m => GearManipulations.IsEqdpFor(m, _src, to));
+                var own = holder.ManipulationEntries().LastOrDefault(m => GearManipulations.IsEqdpFor(m, _src, to));
                 if (own != null)
                 {
                     // The mod's entry, or the source race's given to the target, must still let it load its model.
@@ -2164,19 +2141,25 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
     /// <summary>Hands out unique mod-relative destinations (case-insensitive, like Windows).</summary>
     internal sealed class LocalAllocator
     {
-        private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase);
+        private readonly string? _root;
         private readonly bool _reuseReleased;
+        private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>Names of files that move away, which are still there while the conversion is planned.</summary>
+        private readonly HashSet<string> _released = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <param name="existingRoot">
+        /// The folder whose files keep their names, or null for a new one. It is asked about each name
+        /// wanted: listing it takes seconds for a mod with tens of thousands of folders.
+        /// </param>
         /// <param name="reuseReleased">
         /// False when several conversions share the allocator. A name one of them vacates must
         /// not be handed to another, or the second would write over a file the first still moves.
         /// </param>
         public LocalAllocator(string? existingRoot, bool reuseReleased = true)
         {
+            _root = existingRoot;
             _reuseReleased = reuseReleased;
-            if (existingRoot == null) return;
-            foreach (var file in System.IO.Directory.EnumerateFiles(existingRoot, "*", SearchOption.AllDirectories))
-                _taken.Add(Path.GetRelativePath(existingRoot, file));
         }
 
         /// <summary>Reserves <paramref name="wanted"/> (or a numbered variant). <paramref name="self"/> may be reused.</summary>
@@ -2184,8 +2167,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         {
             wanted = GamePath.ToLocal(wanted);
             var candidate = wanted;
-            for (var i = 2; _taken.Contains(candidate) &&
-                            !string.Equals(candidate, self, StringComparison.OrdinalIgnoreCase); i++)
+            for (var i = 2; !string.Equals(candidate, self, StringComparison.OrdinalIgnoreCase) && IsTaken(candidate); i++)
                 candidate = AppendNumber(wanted, i);
             _taken.Add(candidate);
             return candidate;
@@ -2193,8 +2175,13 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         public void Release(string path)
         {
-            if (_reuseReleased) _taken.Remove(path);
+            if (!_reuseReleased) return;
+            _taken.Remove(path);
+            _released.Add(path);
         }
+
+        private bool IsTaken(string path)
+            => _taken.Contains(path) || _root != null && !_released.Contains(path) && File.Exists(Path.Combine(_root, path));
 
         private static string AppendNumber(string path, int number)
             => Path.Combine(Path.GetDirectoryName(path) ?? string.Empty,

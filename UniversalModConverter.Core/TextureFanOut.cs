@@ -62,10 +62,11 @@ public sealed class TextureFanOutPlan : ModFilePlan
     public IReadOnlyList<string> Verify(string modDirectory)
     {
         var missing = new List<string>();
+        var folder = new ModFolder(modDirectory);
         foreach (var output in Outputs.Where(o => o.Local != null))
         {
             string full;
-            try { full = PathSafety.ResolveRelative(modDirectory, GamePath.ToLocal(output.Local!)); }
+            try { full = folder.Resolve(GamePath.ToLocal(output.Local!)); }
             catch (InvalidDataException ex)
             {
                 missing.Add($"{output.Scope}: {output.GamePath} → {output.Local}: {ex.Message}");
@@ -96,6 +97,9 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
     /// <summary>Penumbra stores a multi-select group's setting as a bit per option.</summary>
     private const int MaxMultiOptions = 32;
 
+    /// <summary>Why a texture fan-out, which only adds paths, cannot be written in place.</summary>
+    private const string FanOutInPlace = "A fan-out keeps its source; it adds to this mod or to a new one.";
+
     private readonly IGameFileProvider _game = game;
 
     private sealed record Entry(ModContainer Container, string Key, string Value, bool IsSwap);
@@ -103,7 +107,7 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
     public TextureFanOutPlan Plan(string modDirectory, TextureFanOutRequest request)
     {
         if (request.Mode == ConversionOutputMode.InPlace)
-            throw new ArgumentException(OutputModeRules.FanOutInPlace, nameof(request));
+            throw new ArgumentException(FanOutInPlace, nameof(request));
         // A new mod is a copy of the whole of this one, so either way the plan edits all of it.
         return new Session(this, new ModPlanContext(modDirectory, ConversionOutputMode.AddToMod), request).Run();
     }
@@ -342,9 +346,7 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
             }
         }
 
-        private static bool IsCopyable(ModGroup group)
-            => group.Type.Equals("Single", StringComparison.OrdinalIgnoreCase) ||
-               group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase);
+        private static bool IsCopyable(ModGroup group) => group.IsSingle || group.IsMulti;
 
         /// <summary>The source's paths in Default: one option per ID of the race, all switched on.</summary>
         private void AddToggleGroup(ushort race, List<CustomizationPathEndpoint> targets, List<Entry> entries)
@@ -382,11 +384,10 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
         private void AddMirroredGroup(ModGroup source, ushort race, List<CustomizationPathEndpoint> targets, List<Entry> entries)
         {
             var raceName = RaceNames.Name(race);
-            var isMulti = source.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase);
+            var isMulti = source.IsMulti;
             var name = ModGroupBuilder.UniqueName(Result, $"{source.Name} · {raceName}");
             var options = new JsonArray();
-            if (!isMulti)
-                options.Add(ModGroupBuilder.Option(ModGroup.OffOptionName, string.Empty, new JsonObject()));
+            if (!isMulti) options.Add(ModGroupBuilder.OffOption());
 
             var positions = new Dictionary<int, int>();
             foreach (var option in entries.GroupBy(e => e.Container.Address.Index).OrderBy(g => g.Key))

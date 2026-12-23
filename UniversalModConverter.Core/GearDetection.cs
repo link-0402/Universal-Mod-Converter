@@ -38,7 +38,7 @@ public static partial class GearDetection
             {
                 foreach (var material in index.ModelMaterials(redirect.Local))
                 {
-                    if (!material.TrimStart('/').Contains('/')) continue;
+                    if (ResourceReferences.IsShortName(material)) continue;
                     var path = GamePath.Normalize(material);
                     loaded.Add(path);
                     if (index.LocalOf(path) is { } local) loaded.UnionWith(index.MaterialTextures(local));

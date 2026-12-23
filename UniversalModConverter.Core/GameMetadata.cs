@@ -110,7 +110,10 @@ public static class GameMetadata
 
     /// <summary>Moves the two EQDP bits of one slot to another slot's position.</summary>
     public static ushort RepositionEqdp(ushort entry, GearSlot source, GearSlot target)
-        => MetadataTransforms.RepositionEqdp(entry, source.EqdpShift(), target.EqdpShift());
+    {
+        var (from, to) = (source.EqdpShift(), target.EqdpShift());
+        return from == to ? entry : (ushort)(entry & ~(3 << from | 3 << to) | EqdpBits(entry, source) << to);
+    }
 
     public static bool EqdpHasModel(ushort entry, GearSlot slot) => ((entry >> slot.EqdpShift()) & 2) != 0;
 

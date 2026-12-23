@@ -3,10 +3,6 @@ namespace UniversalModConverter.Core;
 /// <summary>What a mod replaces for one root, for telling the user what converting it touches.</summary>
 public static class ModContents
 {
-    /// <inheritdoc cref="Of(ModIndex, Func{string, bool})"/>
-    public static AssetContents Of(PenumbraMod mod, string modDirectory, Func<string, bool> owns)
-        => Of(new ModIndex(mod, modDirectory), owns);
-
     /// <summary>
     /// Every kind of file among the game paths <paramref name="owns"/> accepts, plus textures a
     /// replaced material loads that the mod also replaces. Converting or fanning out the material

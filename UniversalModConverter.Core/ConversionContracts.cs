@@ -30,17 +30,6 @@ public enum ConversionOutputMode
 }
 
 /// <summary>
-/// The output modes a conversion cannot be written with, and why. The window offers a mode only
-/// when these allow it and the planners refuse it when they do not, both from here, so what is
-/// offered and what is refused cannot drift apart.
-/// </summary>
-public static class OutputModeRules
-{
-    /// <summary>A texture fan-out keeps its source and only adds paths.</summary>
-    public const string FanOutInPlace = "A fan-out keeps its source; it adds to this mod or to a new one.";
-}
-
-/// <summary>
 /// The questions the planners actually ask about an output mode. Comparing against a single
 /// member is how a third mode silently takes the wrong branch, so ask these instead.
 /// </summary>
@@ -130,7 +119,6 @@ public sealed record PlanDiagnostic(string Code, string Message, bool IsBlocker)
 public sealed record ConversionOperation(
     string Category,
     string SourcePath,
-    string TargetPath,
-    bool Required = true);
+    string TargetPath);
 
 

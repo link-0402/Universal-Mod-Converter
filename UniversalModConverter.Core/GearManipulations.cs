@@ -133,6 +133,10 @@ public static class GearManipulations
            ImcIdentifierMatches(m, item) &&
            (variant == null || Json.GetInt(m["Variant"], -1) == variant);
 
+    /// <summary>The entry an IMC manipulation gives the item's variant (null: any of them), or null for any other manipulation.</summary>
+    public static ImcEntry? ImcEntryFor(JsonObject manipulation, GearItem item, ushort? variant)
+        => IsImcFor(manipulation, item, variant) ? ImcEntry.FromJson(manipulation["Manipulation"]?["Entry"]) : null;
+
     /// <summary>True when an EST entry gives the item's set an extra skeleton.</summary>
     public static bool IsEstFor(JsonObject manipulation, GearItem item)
         => Json.StringEquals(manipulation["Type"], "Est") &&

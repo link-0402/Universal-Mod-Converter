@@ -22,10 +22,6 @@ public static partial class GearPaths
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RootRegex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9])chara(?<s1>[/\\])common(?<s2>[/\\])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex CommonRootRegex();
-
     [GeneratedRegex(@"(?<![A-Za-z0-9])(?<race>c\d{4})(?<token>[ea]\d{4})(?<slot>_[a-z]{3})?(?![A-Za-z0-9])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RacialFileTokenRegex();
@@ -34,27 +30,11 @@ public static partial class GearPaths
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ItemTokenRegex();
 
-    public static bool IsRootPath(string value, GearPathEndpoint endpoint)
-        => RootRegex().Matches(value).Any(match => IsSourceRoot(match, endpoint));
-
-    /// <summary>
-    /// Rewrites a complete game path. Dependencies below chara/common are moved
-    /// into the destination root's common folder just as TexTools does.
-    /// </summary>
-    public static string RewriteGamePath(string value, GearPathEndpoint source,
-        GearPathEndpoint target, bool relocateCommon = false)
+    /// <summary>Rewrites a complete game path.</summary>
+    public static string RewriteGamePath(string value, GearPathEndpoint source, GearPathEndpoint target)
     {
         if (string.IsNullOrEmpty(value)) return value;
-        var rewritten = value;
-        if (relocateCommon)
-            rewritten = CommonRootRegex().Replace(rewritten, match =>
-            {
-                var separator = match.Groups["s1"].Value;
-                return $"chara{separator}{target.Category}{separator}{target.Token}{separator}" +
-                       $"common{match.Groups["s2"].Value}";
-            });
-
-        rewritten = RootRegex().Replace(rewritten, match =>
+        var rewritten = RootRegex().Replace(value, match =>
         {
             if (!IsSourceRoot(match, source)) return match.Value;
             var s1 = match.Groups["s1"].Value;
