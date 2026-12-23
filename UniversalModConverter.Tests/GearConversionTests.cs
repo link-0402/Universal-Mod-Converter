@@ -899,17 +899,17 @@ internal static partial class GearConversionTests
     private static void BinaryRewriteWholeStrings()
     {
         // The same path in another casing is the same path to the game; the tail of a longer string is not it.
-        var input = Encoding.ASCII.GetBytes("chara/a/x.tex CHARA/A/X.TEX zchara/a/x.tex ");
+        var input = Encoding.ASCII.GetBytes("chara/a/x.tex\0CHARA/A/X.TEX\0zchara/a/x.tex\0");
         var output = BinaryPathRewriter.Rewrite(input,
             new Dictionary<string, string>(StringComparer.Ordinal) { ["chara/a/x.tex"] = "chara/b/x.tex" });
-        Assert.Equal("chara/b/x.tex chara/b/x.tex zchara/a/x.tex ", Encoding.ASCII.GetString(output));
+        Assert.Equal("chara/b/x.tex\0chara/b/x.tex\0zchara/a/x.tex\0", Encoding.ASCII.GetString(output));
     }
 
     private static void MalformedInputIsRefused()
     {
         using var mod = new TempDir();
         // A NUL in a mod-local path cannot name a file; callers that skip such paths catch InvalidDataException.
-        Assert.Throws<InvalidDataException>(() => PathSafety.ResolveRelative(mod.Path, "a b.tex"));
+        Assert.Throws<InvalidDataException>(() => PathSafety.ResolveRelative(mod.Path, "a\0b.tex"));
         // Digits of another script are no race code, so the path is not an animation path.
         Assert.True(!PapPath.TryParse("chara/human/c١٢٣٤/animation/a0001/bt_common/emote/pose01_loop.pap", out _),
             "Arabic-Indic digits are no race");

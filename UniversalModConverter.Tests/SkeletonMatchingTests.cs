@@ -233,19 +233,20 @@ internal static class SkeletonMatchingTests
     /// </summary>
     private static void InstalledDefinitions()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "umc-skeletons-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "umc-skeletons-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(root, "mod");
         try
         {
             Directory.CreateDirectory(Path.Combine(folder, "posing"));
             Directory.CreateDirectory(Path.Combine(folder, "anim"));
             foreach (var file in new[] { "base.sklb", "posing/c0801.sklb", "anim/c0801.sklb", "posing/c1401.sklb", "face.sklb" })
                 File.WriteAllBytes(Path.Combine(folder, file), [1]);
-            File.WriteAllBytes(Path.Combine(Path.GetTempPath(), "umc-outside.sklb"), [1]);
+            File.WriteAllBytes(Path.Combine(root, "outside.sklb"), [1]);
             string Skeleton(ushort race) => PapPath.BaseSkeletonPath(race);
             File.WriteAllText(Path.Combine(folder, "meta.json"), $$$"""
                 {"FileVersion":4,"Name":"Skeletons","Description":"skeleton mod",
                  "DefaultData":{"Files":{"{{{Skeleton(101)}}}":"base.sklb","chara/human/c0801/skeleton/face/f0001/skl_c0801f0001.sklb":"face.sklb",
-                   "{{{Skeleton(201)}}}":"..\\umc-outside.sklb","{{{Skeleton(301)}}}":"missing.sklb"}},
+                   "{{{Skeleton(201)}}}":"..\\outside.sklb","{{{Skeleton(301)}}}":"missing.sklb"}},
                  "Groups":[{"Name":"Use","Type":"Single","Options":[
                    {"Name":"Posing","Files":{"{{{Skeleton(801)}}}":"posing\\c0801.sklb","{{{Skeleton(1401)}}}":"posing\\c1401.sklb"}},
                    {"Name":"Animation","Files":{"{{{Skeleton(801)}}}":"anim\\c0801.sklb","{{{Skeleton(1401)}}}":"posing\\c1401.sklb"}}]}]}
@@ -278,8 +279,7 @@ internal static class SkeletonMatchingTests
         }
         finally
         {
-            Directory.Delete(folder, true);
-            File.Delete(Path.Combine(Path.GetTempPath(), "umc-outside.sklb"));
+            Directory.Delete(root, true);
         }
     }
 

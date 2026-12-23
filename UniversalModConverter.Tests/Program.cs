@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 using UniversalModConverter.Core;
@@ -95,12 +96,41 @@ var tests = new (string Name, Action Run)[]
     .Concat(DiagnosticNoteTests.All)
     .ToArray();
 
-var failures = 0;
-foreach (var test in tests)
+// Arguments pick the tests whose name contains them.
+var filter = string.Join(' ', args);
+tests = [.. tests.Where(t => t.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))];
+if (tests.Length == 0)
 {
-    try { test.Run(); Console.WriteLine($"PASS {test.Name}"); }
-    catch (Exception ex) { failures++; Console.Error.WriteLine($"FAIL {test.Name}: {ex.Message}"); }
+    Console.Error.WriteLine($"No test has \"{filter}\" in its name.");
+    return 1;
 }
+
+var results = new (Exception? Failure, TimeSpan Elapsed)[tests.Length];
+Parallel.For(0, tests.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Environment.ProcessorCount) }, i =>
+{
+    var watch = Stopwatch.StartNew();
+    Exception? failure = null;
+    try { tests[i].Run(); }
+    catch (Exception ex) { failure = ex; }
+    results[i] = (failure, watch.Elapsed);
+});
+
+for (var i = 0; i < tests.Length; i++)
+{
+    if (results[i].Failure is not { } failure)
+    {
+        Console.WriteLine($"PASS {tests[i].Name}");
+        continue;
+    }
+    Console.Error.WriteLine($"FAIL {tests[i].Name}: {failure.Message}");
+    var frames = new StackTrace(failure, true).GetFrames()
+        .Where(f => f.GetFileName() != null && f.GetMethod()?.DeclaringType != typeof(Assert));
+    foreach (var frame in frames.Take(5))
+        Console.Error.WriteLine($"    {Path.GetFileName(frame.GetFileName())}:{frame.GetFileLineNumber()}");
+}
+var slowest = results.Zip(tests).OrderByDescending(r => r.First.Elapsed).Take(5);
+Console.WriteLine($"Slowest: {string.Join(", ", slowest.Select(r => $"{r.Second.Name} ({r.First.Elapsed.TotalMilliseconds:F0} ms)"))}");
+var failures = results.Count(r => r.Failure != null);
 Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
 return failures == 0 ? 0 : 1;
 
@@ -766,10 +796,15 @@ static void TestFolderMoveWaitsForOpenFiles()
         var refused = false;
         try { Directory.Move(from, Path.Combine(root, "probe")); } catch (IOException) { refused = true; }
         Assert.True(refused, "an open file keeps the folder from moving");
-        var release = Task.Run(() => { Thread.Sleep(400); held.Dispose(); });
+        // Let go once the first refusal is logged, late enough for a second one.
+        Task? release = null;
         var said = new List<string>();
-        FolderMove.Move(from, to, said.Add, TimeSpan.FromSeconds(10));
-        release.Wait();
+        FolderMove.Move(from, to, message =>
+        {
+            said.Add(message);
+            release = Task.Run(() => { Thread.Sleep(150); held.Dispose(); });
+        }, TimeSpan.FromSeconds(10));
+        release!.Wait();
         Assert.True(Directory.Exists(to) && !Directory.Exists(from), "moved once the file was let go");
         Assert.Equal(1, said.Count);
 
