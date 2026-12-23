@@ -29,7 +29,7 @@ jobs:
           }
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
@@ -67,7 +67,7 @@ jobs:
           Copy-Item -LiteralPath $package -Destination (Join-Path $artifactDirectory 'latest.zip') -Force
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             release-assets/UniversalModConverter.zip
