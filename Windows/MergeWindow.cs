@@ -17,13 +17,14 @@ namespace UniversalModConverter.Windows;
 /// and textures and a second one with only upscaled models — and neither works on its own.
 /// State lives in <see cref="MergeSession"/>; this window only lays it out.
 /// </summary>
-public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
+public sealed class MergeWindow : LinkUi.ToolWindow
 {
     private readonly MergeSession _merge;
     private readonly ConverterSession _session;
 
     private string _firstFilter = string.Empty;
     private string _secondFilter = string.Empty;
+    private readonly ModFilter _filter = new();
     private string _firstPath = string.Empty;
     private string _secondPath = string.Empty;
     private string _name = string.Empty;
@@ -40,8 +41,6 @@ public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
     }
-
-    public void Dispose() { }
 
     public override void OnOpen() => _session.EnsureInitialized();
 
@@ -131,16 +130,13 @@ public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint($"{id}Filter", "Filter", ref filter, 128);
 
-        var text = filter;
-        var mods = _session.Mods
-            .Where(m => text.Length == 0 || m.Name.Contains(text, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var mods = _filter.Apply(_session.Mods, filter);
         if (mods.Count == 0) Widgets.Muted("No modpack matches.");
         Widgets.Clipped(mods.Count, ImGui.GetTextLineHeightWithSpacing(), i =>
         {
             var mod = mods[i];
-            var taken = ConverterSession.SamePath(mod.Directory, other);
-            if (ImGui.Selectable($"{mod.Name}##{mod.Directory}", ConverterSession.SamePath(mod.Directory, current),
+            var taken = PathSafety.SamePath(mod.Directory, other);
+            if (ImGui.Selectable($"{mod.Name}##{mod.Directory}", PathSafety.SamePath(mod.Directory, current),
                     taken ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
                 set(mod.Directory);
         });
@@ -190,9 +186,7 @@ public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
     {
         if (_merge.IsBusy)
         {
-            Widgets.Spinner(Theme.Accent);
-            ImGui.SameLine();
-            ImGui.TextUnformatted($"{_session.Runner.CurrentLabel} {_session.Runner.Elapsed.TotalSeconds:0}s");
+            Widgets.Busy(_session.Runner);
             return;
         }
 
@@ -235,38 +229,17 @@ public sealed class MergeWindow : LinkUi.ToolWindow, IDisposable
     {
         if (_merge.Result is not { } result) return;
 
-        var color = Theme.For(result.Kind);
-        ImGui.Spacing();
-        using var table = ImRaii.Table("##MergeResult", 1, ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX);
-        if (!table.Success) return;
-        ImGui.TableNextRow();
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(color.WithAlpha(0.12f)));
-        ImGui.TableNextColumn();
-        ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
-
-        Widgets.Icon(result.Kind switch
+        Widgets.ResultBanner(result, () => _merge.Result = null, () =>
         {
-            BannerKind.Success => FontAwesomeIcon.CheckCircle,
-            BannerKind.Warning => FontAwesomeIcon.ExclamationTriangle,
-            BannerKind.Error   => FontAwesomeIcon.TimesCircle,
-            _                  => FontAwesomeIcon.InfoCircle,
-        }, color);
-        ImGui.SameLine();
-        ImGui.TextColored(color, result.Title);
-        ImGui.SameLine();
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight());
-        if (Widgets.IconButton("##DismissMergeResult", FontAwesomeIcon.Times, "Dismiss"))
-            _merge.Result = null;
-
-        ImGui.TextWrapped(result.Message);
-        if (result.Path is { } path && _merge.PathExists(path))
-        {
-            if (Widgets.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder"))
-                ConverterSession.OpenFolder(path);
-            ImGui.SameLine();
-            Widgets.Muted("It can be removed again from History in the converter window.");
-        }
-        ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
+            if (result.Path is { } path && _merge.PathExists(path))
+            {
+                if (Widgets.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder"))
+                    ConverterSession.OpenFolder(path);
+                ImGui.SameLine();
+                Widgets.Muted("It can be removed again from History in the converter window.");
+            }
+            ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
+        });
     }
 
     // ── Plan ─────────────────────────────────────────────────────────────────

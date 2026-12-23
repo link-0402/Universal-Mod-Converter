@@ -7,11 +7,14 @@ namespace UniversalModConverter.Session;
 
 /// <summary>
 /// Runs one long operation (scan, preview, apply, revert) at a time off the framework thread.
-/// Completions and posted actions run on the framework thread when <see cref="Drain"/> is
-/// called from the window's Draw, so they may touch UI state and Penumbra IPC freely.
+/// Completions and posted actions run in <see cref="Drain"/>, which <see cref="ConverterSession.Tick"/>
+/// calls on the framework thread, so they may touch UI state and Penumbra IPC freely.
 /// </summary>
 public sealed class BackgroundRunner
 {
+    /// <summary>Why nothing else can start while an operation runs.</summary>
+    public const string BusyReason = "Wait for the current operation to finish.";
+
     private readonly ConcurrentQueue<Action> _pending = new();
     private readonly Stopwatch _elapsed = new();
 
@@ -84,7 +87,10 @@ public sealed class BackgroundRunner
     /// <summary>Queues <paramref name="action"/> for the framework thread. Thread-safe.</summary>
     public void Post(Action action) => _pending.Enqueue(action);
 
-    /// <summary>Runs everything queued so far. Call once per frame from Draw.</summary>
+    /// <summary>
+    /// Runs everything queued so far. On the framework thread: every tick from <see cref="ConverterSession.Tick"/>,
+    /// and while the plugin unloads.
+    /// </summary>
     public void Drain()
     {
         while (_pending.TryDequeue(out var action))

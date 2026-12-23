@@ -154,8 +154,8 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         var partsOut  = session.RemovedMeshPartCount(model, g);
         var mixed     = !isRemoved && partsOut > 0;
         var lastKept  = !isRemoved && removedInFamily == model.Groups.Count - 1;
-        var forced    = session.IsMeshGroupForced(model, g);
-        var byDefault = !forced && session.IsMeshGroupOffByDefault(model, g);
+        var forced    = model.IsForcedOff(g);
+        var byDefault = !forced && model.StartsOff(g);
         var text      = isRemoved ? Theme.Muted : Theme.Text;
 
         ImGui.TableNextRow();
@@ -236,7 +236,7 @@ internal sealed partial class MeshGroupsView(ConverterSession session, Plugin pl
         var keptParts = group.Parts - session.RemovedMeshPartCount(model, g);
         var lastKept  = !isRemoved && keptParts == 1 &&
                         !session.IsMeshGroupRemoved(model, g) && removedInFamily == model.Groups.Count - 1;
-        var forced    = session.IsMeshGroupForced(model, g);
+        var forced    = model.IsForcedOff(g);
         var text      = isRemoved ? Theme.Muted : Theme.Text;
 
         ImGui.TableNextRow();

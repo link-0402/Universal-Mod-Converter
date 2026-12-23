@@ -56,9 +56,6 @@ public class Configuration : IPluginConfiguration
     [Obsolete("Use OutputMode.")]
     public bool CreateNewMod { get; set; } = true;
 
-    /// <summary>Last-used new mod name (used as folder name and Penumbra display name).</summary>
-    public string LastNewModName { get; set; } = string.Empty;
-
     /// <summary>
     /// Ask for confirmation before changing an existing mod: converting it in place, or adding to
     /// it (retextures included). The name predates adding to a mod and is kept for saved settings.

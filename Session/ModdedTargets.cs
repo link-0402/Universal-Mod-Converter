@@ -48,6 +48,7 @@ public sealed class ModdedTargets
     private readonly Dictionary<string, string> _itemNotes = new(StringComparer.Ordinal);
     private readonly Dictionary<ChangedCustomization, string?> _customizationNotes = new();
     private readonly Dictionary<(object Scope, object Target), IReadOnlyList<string>> _paths = new();
+    private readonly Dictionary<(object Scope, object Target), string?> _pathNotes = new();
 
     private bool _loaded;
     private long _loadedAt;
@@ -128,7 +129,12 @@ public sealed class ModdedTargets
     /// time they are asked for.
     /// </summary>
     public string? Paths(object scope, object target, Func<IEnumerable<string>> gamePaths)
-        => PathMods(scope, target, gamePaths) is { Count: > 0 } mods ? DescribeMods(mods) : null;
+    {
+        Update();
+        if (_pathNotes.TryGetValue((scope, target), out var note)) return note;
+        note = PathMods(scope, target, gamePaths) is { Count: > 0 } mods ? DescribeMods(mods) : null;
+        return _pathNotes[(scope, target)] = note;
+    }
 
     /// <summary>The mods that already change any of a target's game paths, as <see cref="Paths"/> looks them up; empty for none.</summary>
     public IReadOnlyList<string> PathMods(object scope, object target, Func<IEnumerable<string>> gamePaths)
@@ -194,6 +200,7 @@ public sealed class ModdedTargets
         _itemNotes.Clear();
         _customizationNotes.Clear();
         _paths.Clear();
+        _pathNotes.Clear();
         foreach (var key in keys)
         {
             if (!ChangedItemKeys.TryParseCustomization(key, out var customization)) continue;

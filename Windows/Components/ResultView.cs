@@ -1,11 +1,9 @@
 using System.IO;
-using System.Numerics;
 using UniversalModConverter.Core;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Ui;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
-using Dalamud.Interface.Utility.Raii;
 
 namespace UniversalModConverter.Windows.Components;
 
@@ -17,33 +15,12 @@ internal sealed class ResultView(ConverterSession session, ConfirmDialog confirm
 {
     public void Draw()
     {
-        if (session.Result is not { } result) return;
+        if (session.Result is { } result)
+            Widgets.ResultBanner(result, () => session.Result = null, () => DrawActions(result));
+    }
 
-        var color = Theme.For(result.Kind);
-        ImGui.Spacing();
-        using var table = ImRaii.Table("##Result", 1, ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX);
-        if (!table.Success) return;
-        ImGui.TableNextRow();
-        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(color.WithAlpha(0.12f)));
-        ImGui.TableNextColumn();
-        ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
-
-        Widgets.Icon(result.Kind switch
-        {
-            BannerKind.Success => FontAwesomeIcon.CheckCircle,
-            BannerKind.Warning => FontAwesomeIcon.ExclamationTriangle,
-            BannerKind.Error   => FontAwesomeIcon.TimesCircle,
-            _                  => FontAwesomeIcon.InfoCircle,
-        }, color);
-        ImGui.SameLine();
-        ImGui.TextColored(color, result.Title);
-        ImGui.SameLine();
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight());
-        if (Widgets.IconButton("##DismissResult", FontAwesomeIcon.Times, "Dismiss"))
-            session.Result = null;
-
-        ImGui.TextWrapped(result.Message);
-
+    private void DrawActions(ResultBanner result)
+    {
         if (result.Path is { } path && session.PathExists(path))
         {
             if (Widgets.IconTextButton(FontAwesomeIcon.FolderOpen, "Open folder"))

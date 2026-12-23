@@ -82,9 +82,7 @@ internal sealed class PlanView(ConverterSession session)
     {
         if (session.Runner.CurrentLabel == "Planning")
         {
-            Widgets.Spinner(Theme.Accent);
-            ImGui.SameLine();
-            Widgets.Muted("Planning the conversion");
+            Widgets.Loading("Planning the conversion");
             return;
         }
 

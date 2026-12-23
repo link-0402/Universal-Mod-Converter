@@ -83,11 +83,7 @@ internal sealed class ConversionCards(ConverterSession session)
         if (session.DetectedItems.Count == 0)
         {
             if (session.Runner.CurrentLabel?.StartsWith("Scanning") == true)
-            {
-                Widgets.Spinner(Theme.Accent);
-                ImGui.SameLine();
-                Widgets.Muted("Scanning the mod");
-            }
+                Widgets.Loading("Scanning the mod");
             else
                 Widgets.MutedWrapped("No gear, facewear, hair, face, tail, Viera ear, skin or animation was found in this mod.");
             return;
@@ -138,7 +134,7 @@ internal sealed class ConversionCards(ConverterSession session)
             .Select((item, index) => (Item: item, Index: index))
             .Where(e => filter.Length == 0 ||
                         e.Item.ItemName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                        IdLabel(e.Item).Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        ConverterSession.IdLabel(e.Item).Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                         KindLabel(e.Item).Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                         e.Item.Contents.Tags().Any(t => t.Name().Contains(filter, StringComparison.OrdinalIgnoreCase)))
             .ToList();
@@ -167,7 +163,7 @@ internal sealed class ConversionCards(ConverterSession session)
             // A narrow list cuts the name short before it runs into the tags and the ID, and
             // drops the tags once not even a few letters of the name would fit beside them.
             var gap     = ImGui.GetStyle().ItemSpacing.X;
-            var idText  = $"{KindLabel(item)} · {IdLabel(item)}";
+            var idText  = $"{KindLabel(item)} · {ConverterSession.IdLabel(item)}";
             var idWidth = ImGui.CalcTextSize(idText).X;
             var idX     = ImGui.GetContentRegionMax().X - idWidth;
             var nameX   = start.X + rowHeight + gap;
@@ -239,27 +235,11 @@ internal sealed class ConversionCards(ConverterSession session)
         _ => SlotInfo.DisplayLabelMap[item.Slot],
     };
 
-    private static string IdLabel(DetectedItem item) => item switch
-    {
-        { Animation: { } animation } => animation.Races.Length == 1
-            ? ConverterSession.RaceLabel(animation.Races[0])
-            : $"{animation.Races.Length} races",
-        { IsCustomization: true } => ConverterSession.RaceLabel(item.GenderRace ?? 0),
-        _ => $"{(item.IsAccessory ? 'a' : 'e')}{item.ModelIdDisplay}",
-    };
-
     /// <summary>The game icon, or a glyph standing in for a root the game has no icon for.</summary>
     private static void DrawKindIcon(DetectedItem item, float size)
     {
-        if (!item.IsCustomization && (item.Animation == null || item.Icon != 0))
-        {
-            Widgets.GameIcon(item.Icon, size);
-            return;
-        }
-
-        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Muted))
-        using (ImRaii.PushFont(UiBuilder.IconFont))
-            ImGui.Button(ConversionRow.Glyph(item.Kind).ToIconString() + "##kind", new Vector2(size));
+        if (!item.IsCustomization && (item.Animation == null || item.Icon != 0)) Widgets.GameIcon(item.Icon, size);
+        else Widgets.GlyphBox(ConversionRow.Glyph(item.Kind), size);
     }
 
     private static void DrawItemSummary(DetectedItem source)
@@ -272,7 +252,7 @@ internal sealed class ConversionCards(ConverterSession session)
             ImGui.TextWrapped(source.ItemName);
             Widgets.Badge(KindLabel(source), Theme.Accent);
             ImGui.SameLine();
-            Widgets.Badge(IdLabel(source), Theme.Info);
+            Widgets.Badge(ConverterSession.IdLabel(source), Theme.Info);
             if (source.Contents.Tags().Any())
             {
                 ImGui.SameLine();
@@ -393,9 +373,7 @@ internal sealed class ConversionCards(ConverterSession session)
 
         if (!session.GameData.ItemsReady)
         {
-            Widgets.Spinner(Theme.Accent);
-            ImGui.SameLine();
-            Widgets.Muted("Loading the item list");
+            Widgets.Loading("Loading the item list");
             return;
         }
 
@@ -525,9 +503,7 @@ internal sealed class ConversionCards(ConverterSession session)
 
         if (kind != AssetKind.Body && races.Any(r => session.GameData.TryGetCustomizationOptions(kind, r) == null))
         {
-            Widgets.Spinner(Theme.Accent);
-            ImGui.SameLine();
-            Widgets.Muted("Loading the options players can choose");
+            Widgets.Loading("Loading the options players can choose");
             return;
         }
 
@@ -554,7 +530,7 @@ internal sealed class ConversionCards(ConverterSession session)
             if (bodies.Count == 1) return DrawTextureTargetCheckbox(SkinLabel(race), $"{race}", race, bodies[0]);
             var drawn = false;
             foreach (var body in bodies)
-                drawn |= DrawTextureTargetCheckbox($"{SkinLabel(race)} ({SkinClan(body)})", $"{race}_{body}", race, body);
+                drawn |= DrawTextureTargetCheckbox($"{SkinLabel(race)} ({CustomizationPaths.SkinClan(body)})", $"{race}_{body}", race, body);
             return drawn;
         }
 
@@ -610,9 +586,6 @@ internal sealed class ConversionCards(ConverterSession session)
         Widgets.Tooltip(tooltip, modded);
         return true;
     }
-
-    /// <summary>Which Au Ra wear a skin: Raen body 1, Xaela body 101.</summary>
-    internal static string SkinClan(ushort body) => body == CustomizationPaths.XaelaBody ? "Xaela" : "Raen";
 
     /// <summary>"Midlander Female — also Elezen, Miqo'te": every race that wears this skin.</summary>
     private static string SkinLabel(ushort race)
@@ -679,9 +652,7 @@ internal sealed class ConversionCards(ConverterSession session)
         var options = session.GameData.TryGetCustomizationOptions(session.TargetCustomizationKind, session.TargetRace);
         if (options == null)
         {
-            Widgets.Spinner(Theme.Accent);
-            ImGui.SameLine();
-            Widgets.Muted("Loading the options players can choose");
+            Widgets.Loading("Loading the options players can choose");
             return;
         }
 

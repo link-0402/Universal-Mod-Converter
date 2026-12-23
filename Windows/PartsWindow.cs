@@ -11,7 +11,7 @@ using Dalamud.Interface.Windowing;
 namespace UniversalModConverter.Windows;
 
 /// <summary>The parts of one planned conversion's models, opened with the Parts button on its plan row.</summary>
-public sealed class PartsWindow : LinkUi.ToolWindow, IDisposable
+public sealed class PartsWindow : LinkUi.ToolWindow
 {
     private readonly ConverterSession _session;
     private readonly MeshGroupsView   _meshes;
@@ -29,8 +29,6 @@ public sealed class PartsWindow : LinkUi.ToolWindow, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
     }
-
-    public void Dispose() { }
 
     /// <summary>Whether the conversion has models whose parts can be listed.</summary>
     internal bool HasModels(QueuedConversion entry) => _meshes.HasModels(entry);

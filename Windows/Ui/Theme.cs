@@ -34,7 +34,6 @@ internal static class Theme
     public static Vector4 CardBackground => P.Panel;
 
     public static float Scale => ImGuiHelpers.GlobalScale;
-    public static float Gap => 8f * Scale;
     public static float Rounding => LinkUi.Theme.Current.Metrics.FrameRounding;
 
     public static Vector4 For(LogLevel level) => level switch

@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Ui;
 using Dalamud.Bindings.ImGui;
@@ -72,15 +72,18 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
                 _                             => "A separate mod with only what you convert. This mod isn't changed.",
             });
         }
+        var contents = session.OutputContents;
         if (ImGui.IsItemHovered())
             Widgets.Tooltip(mode switch
             {
-                ConversionOutputMode.AddToMod => AddToModDescription(),
-                ConversionOutputMode.InPlace  => InPlaceDescription(),
-                _                             => NewModDescription(),
+                ConversionOutputMode.AddToMod => OutputDescriptions.AddToMod(contents, session.OutputCustomizationName,
+                    session.AddToModOwnOption && session.OwnOptionApplies, session.AddsExpressionGroup),
+                ConversionOutputMode.InPlace  => OutputDescriptions.InPlace(contents, session.OutputCustomizationName),
+                _ when session.NewModKeepsWholeMod
+                                              => OutputDescriptions.WholeMod(contents, session.OutputCustomizationName),
+                _                             => OutputDescriptions.NewMod(contents),
             }, session.PlanIsCurrent ? PlanSummaryView.GroupChanges(session.Task) : null);
 
-        var contents = session.OutputContents;
         if ((contents & PlanContents.AnimationGroups) != 0)
             Widgets.ColoredWrapped(Theme.Info, "Afterwards, choose in Penumbra what each new option group plays: they all start on \"-\".");
         if (session.AddsExpressionGroup)
@@ -113,159 +116,6 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
                         $"in Default goes into a '{ConvertedOption.GroupName}' group instead. The target's paths to files " +
                         "the mod already has are still added beside the original's. Unticked, everything is added " +
                         "beside the original's, in the same options.");
-    }
-
-    // What each output mode does depends on what the plan converts. A run can mix gear and
-    // animations, so each kind it holds says its own sentence.
-
-    private string NewModDescription()
-    {
-        var contents = session.OutputContents;
-        if (session.NewModKeepsWholeMod) return WholeModDescription(contents, session.OutputCustomizationName);
-
-        var text = "Creates a new mod holding only what the plan converts, in the options it is in; everything else " +
-                   "in this mod is left out. This mod is not modified.";
-        if (EmoteGroupsSentence(contents) is { } groups) text += " " + groups;
-        if ((contents & (PlanContents.AnimationSwap | EmoteGroupContents)) != 0)
-            text += " While this mod stays enabled, the animation also keeps playing where it was.";
-        if (contents.HasFlag(PlanContents.AnimationSlotGroups))
-            text += " " + SlotGroupsSentence;
-        if (contents.HasFlag(PlanContents.AnimationRetarget))
-            text += " A retarget brings the source race's animation along, unless that race is unticked.";
-        if (contents.HasFlag(PlanContents.AnimationExpression))
-            text += " Both mods then replace the same animation, so disable this one (or give the new one the higher " +
-                    "priority) to see the expression.";
-        return text;
-    }
-
-    /// <summary>What slot groups are, for every output mode.</summary>
-    private const string SlotGroupsSentence =
-        "An idle ticked in several slots goes into a single-select option group per race instead, with an option for " +
-        "each slot; its own files move out of the options they were in, into the option for its own slot, and a " +
-        "retarget's source race keeps a group too. A looped emote ticked in several slots gets the same groups. Every " +
-        "group starts on \"-\", so choose the slots in Penumbra.";
-
-    /// <summary>What becomes of an idle in slot groups until slots are chosen, in a mod it was in.</summary>
-    private const string SlotGroupsUntilChosen = SlotGroupsSentence + " Until then an idle plays nowhere, not even where it was.";
-
-    private const PlanContents EmoteGroupContents =
-        PlanContents.AnimationEmoteChoice | PlanContents.AnimationVersionsPerEmote | PlanContents.AnimationEmotesPerVersion;
-
-    /// <summary>The option groups an emote's swaps go into, for every output mode; null when the plan makes none.</summary>
-    private static string? EmoteGroupsSentence(PlanContents contents)
-    {
-        if ((contents & EmoteGroupContents) == 0) return null;
-        var parts = new List<string>();
-        if (contents.HasFlag(PlanContents.AnimationEmoteChoice))
-            parts.Add("An emote added for several emotes gets one single-select option group with an option for each of them, " +
-                      "so one of them plays it at a time.");
-        if (contents.HasFlag(PlanContents.AnimationVersionsPerEmote))
-            parts.Add("Each emote added gets a single-select option group with an option for every version of the animation.");
-        if (contents.HasFlag(PlanContents.AnimationEmotesPerVersion))
-            parts.Add("Every version of the animation gets a single-select option group with an option for the emote it is for " +
-                      "now and one for each emote added.");
-        parts.Add("Every new group starts on \"-\", so choose in Penumbra.");
-        return string.Join(" ", parts);
-    }
-
-    /// <summary><see cref="EmoteGroupsSentence"/>, and what becomes of the animation where it is now when the mod itself is converted.</summary>
-    private static IEnumerable<string> EmoteGroupsInPlace(PlanContents contents)
-    {
-        if (EmoteGroupsSentence(contents) is not { } groups) yield break;
-        yield return groups;
-        if (contents.HasFlag(PlanContents.AnimationEmoteChoice))
-            yield return "The animation leaves the emote it was for, so until you choose it plays nowhere.";
-        if (contents.HasFlag(PlanContents.AnimationVersionsPerEmote))
-            yield return "The versions also stay in their options, so the emote they are for still plays them.";
-        if (contents.HasFlag(PlanContents.AnimationEmotesPerVersion))
-            yield return "The versions leave their options for these groups, so until you choose they play nowhere. A version " +
-                         "already alone in a group of its own stays there, and that group gets the emotes as options.";
-    }
-
-    /// <summary>A new mod keeping the whole mod is this mod converted as in place, written elsewhere.</summary>
-    private static string WholeModDescription(PlanContents contents, string? customization)
-    {
-        var parts = new List<string> { "Creates a copy of this whole mod, everything else included, with the conversion " +
-                                       "made in it as converting in place would." };
-        if (contents.HasFlag(PlanContents.Gear))
-            parts.Add("The item moves to the target: the new mod no longer changes the original item, apart from files " +
-                      "other items still use.");
-        if (contents.HasFlag(PlanContents.Customization) && customization is { } kind)
-            parts.Add($"The {kind} moves to the target: the new mod no longer changes the original {kind}.");
-        if (contents.HasFlag(PlanContents.AnimationSwap))
-            parts.Add("The animation moves to its destination and stops playing where it was; an idle stays in its " +
-                      "current slot too while that slot is ticked.");
-        parts.AddRange(EmoteGroupsInPlace(contents));
-        if (contents.HasFlag(PlanContents.AnimationSlotGroups))
-            parts.Add(SlotGroupsUntilChosen);
-        if (contents.HasFlag(PlanContents.AnimationRetarget))
-            parts.Add("Retargeting moves the animation from the source race to the ticked races.");
-        if (contents.HasFlag(PlanContents.AnimationExpression))
-            parts.Add("The expression is attached to the animation itself, which then always plays with it.");
-        parts.Add("This mod is not modified. Both mods then change the same things, so disable this one (or give the " +
-                  "new one the higher priority).");
-        return string.Join(" ", parts);
-    }
-
-    private string AddToModDescription()
-    {
-        var contents = session.OutputContents;
-        var parts = new List<string>();
-        var own = session.AddToModOwnOption && session.OwnOptionApplies;
-        if (contents.HasFlag(PlanContents.Gear))
-            parts.Add(own
-                ? "The original item keeps working: the converted one's new files and metadata go into an option of " +
-                  "its own beside the original's, switched on, and its paths to files the mod already has are added " +
-                  "beside the original's paths."
-                : "The original item keeps working: the converted one is added beside it, in the same options, so " +
-                  "the toggles this mod already has control both.");
-        if (contents.HasFlag(PlanContents.Customization) && session.OutputCustomizationName is { } kind)
-            parts.Add(own
-                ? $"The original {kind} keeps working: the converted one loads the same textures, and only the files " +
-                  "the conversion changes are copied. Those copies (its model, say) and its metadata go into an " +
-                  "option of its own beside the original's, switched on; its other paths are added beside the " +
-                  "original's paths."
-                : $"The original {kind} keeps working: the converted one is added beside it, in the same options, " +
-                  "and loads the same textures; only the files the conversion changes are copied.");
-        if (contents.HasFlag(PlanContents.AnimationSwap))
-            parts.Add("The animation keeps playing where it is and also plays at every destination, switched by the " +
-                      "same options.");
-        if (EmoteGroupsSentence(contents) is { } groups)
-            parts.Add(groups + " The emote it is for now keeps playing it as before.");
-        if (contents.HasFlag(PlanContents.AnimationSlotGroups))
-            parts.Add(SlotGroupsUntilChosen);
-        if (contents.HasFlag(PlanContents.AnimationRetarget))
-            parts.Add("The source race keeps its animation, and the other races' versions are added in the same options.");
-        if (session.AddsExpressionGroup)
-            parts.Add($"Adds an option group, '{AnimationConversionPlanner.ExpressionGroupName}', that plays the " +
-                      "animation with the expression; its first option, \"-\", plays it without. The animation itself " +
-                      "stays as it is.");
-        parts.Add("The mod as it is now is kept as a backup.");
-        return string.Join(" ", parts);
-    }
-
-    private string InPlaceDescription()
-    {
-        var contents = session.OutputContents;
-        var parts = new List<string>();
-        if (contents.HasFlag(PlanContents.Gear))
-            parts.Add("The item moves to the target: this mod stops changing the original item, apart from files other " +
-                      "items still use.");
-        if (contents.HasFlag(PlanContents.Customization) && session.OutputCustomizationName is { } kind)
-            parts.Add($"The {kind} is converted inside this mod, which then no longer changes the original {kind}.");
-        if (contents.HasFlag(PlanContents.AnimationSwap))
-            parts.Add("The animation moves to its destination and stops playing where it was; an idle stays in its " +
-                      "current slot too while that slot is ticked.");
-        parts.AddRange(EmoteGroupsInPlace(contents));
-        if (contents.HasFlag(PlanContents.AnimationSlotGroups))
-            parts.Add(SlotGroupsUntilChosen);
-        if (contents.HasFlag(PlanContents.AnimationRetarget))
-            parts.Add("Retargeting moves the animation from the source race to the ticked races; add to this mod to keep " +
-                      "the source race's too.");
-        if (contents.HasFlag(PlanContents.AnimationExpression))
-            parts.Add("The expression is attached to the animation itself, which then always plays with it.");
-        parts.Add("The original is kept as a backup, so the conversion can be reverted from the result or from History.");
-        return string.Join(" ", parts);
     }
 
     /// <summary>The new mod's name; hovering it says where its folder goes.</summary>
@@ -393,9 +243,7 @@ internal sealed class ActionPanels(ConverterSession session, Configuration confi
         var task = session.Task;
         if (session.IsBusy)
         {
-            Widgets.Spinner(Theme.Accent);
-            ImGui.SameLine();
-            ImGui.TextUnformatted($"{session.Runner.CurrentLabel} {session.Runner.Elapsed.TotalSeconds:0}s");
+            Widgets.Busy(session.Runner);
             return;
         }
 

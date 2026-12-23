@@ -45,8 +45,10 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
             session.ClearQueue();
 
         Guid? remove = null;
-        foreach (var entry in session.Queue)
+        var rowHeight = iconSize + ImGui.GetStyle().ItemSpacing.Y;
+        Widgets.Clipped(session.Queue.Count, rowHeight, i =>
         {
+            var entry = session.Queue[i];
             using var id = ImRaii.PushId(entry.Id.ToString());
             var rowStart = ImGui.GetCursorPosY();
 
@@ -79,24 +81,30 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 Widgets.Badge("Every version", Theme.Accent);
-                var targets = string.Join(", ", session.SwapChoiceGroup(entry).Select(e => e.Task.AnimationRequest!.Variants[0].Label));
-                Widgets.Tooltip(every.GroupPerVersion
-                    ? $"Each version of {entry.Source.Name} in the mod's options gets a single-select option group whose options " +
-                      $"are {entry.Source.Name} itself and {targets}, so you pick the emote each version plays as; a version " +
-                      "alone in a group of its own gets them as new options there. Each new group starts on \"-\"; choose in " +
-                      "Penumbra. Where two versions pick the same emote, Penumbra takes each file from the group lower in the list."
-                    : $"{targets} {(session.SwapChoiceGroup(entry).Count == 1 ? "gets" : "each get")} a single-select option group " +
-                      $"whose options are the versions of {entry.Source.Name} in the mod's options, so each emote plays the " +
-                      "version picked there. Each group starts on \"-\"; choose one in Penumbra.");
+                // The text names every emote of the group, so it is only put together to be shown.
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                {
+                    var together = session.SwapChoiceGroup(entry);
+                    var targets = string.Join(", ", together.Select(e => e.Task.AnimationRequest!.Variants[0].Label));
+                    Widgets.Tooltip(every.GroupPerVersion
+                        ? $"Each version of {entry.Source.Name} in the mod's options gets a single-select option group whose options " +
+                          $"are {entry.Source.Name} itself and {targets}, so you pick the emote each version plays as; a version " +
+                          "alone in a group of its own gets them as new options there. Each new group starts on \"-\"; choose in " +
+                          "Penumbra. Where two versions pick the same emote, Penumbra takes each file from the group lower in the list."
+                        : $"{targets} {(together.Count == 1 ? "gets" : "each get")} a single-select option group " +
+                          $"whose options are the versions of {entry.Source.Name} in the mod's options, so each emote plays the " +
+                          "version picked there. Each group starts on \"-\"; choose one in Penumbra.");
+                }
             }
             else if (session.SwapChoiceGroup(entry) is { Count: > 1 } group)
             {
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 Widgets.Badge("Emote choice", Theme.Accent);
-                Widgets.Tooltip($"{entry.Source.Name} goes to {string.Join(", ", group.Select(e => e.Task.AnimationRequest!.Variants[0].Label))} as the options of " +
-                                "a single-select option group, so one of them plays it at a time. The group starts " +
-                                "on \"-\"; choose one in Penumbra.");
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    Widgets.Tooltip($"{entry.Source.Name} goes to {string.Join(", ", group.Select(e => e.Task.AnimationRequest!.Variants[0].Label))} as the options of " +
+                                    "a single-select option group, so one of them plays it at a time. The group starts " +
+                                    "on \"-\"; choose one in Penumbra.");
             }
 
             if (session.NeedsSourceChoice(entry))
@@ -113,8 +121,9 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
             if (Widgets.IconButton("##remove", FontAwesomeIcon.Times, "Remove from the plan"))
                 remove = entry.Id;
 
-            ImGui.SetCursorPosY(rowStart + iconSize + ImGui.GetStyle().ItemSpacing.Y);
-        }
+            // Every row takes the same height, which the clipper counts on.
+            ImGui.SetCursorPosY(rowStart + rowHeight);
+        });
 
         if (remove is { } removed) session.RemoveFromQueue(removed);
     }
@@ -209,14 +218,8 @@ internal static class ConversionRow
 
     private static void DrawSide(ConversionSide side, float iconSize, float nameWidth, Vector4 detailColor)
     {
-        if (side.Icon != 0)
-            Widgets.GameIcon(side.Icon, iconSize);
-        else
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, Theme.Muted))
-            using (ImRaii.PushFont(UiBuilder.IconFont))
-                ImGui.Button(Glyph(side.Kind).ToIconString() + "##kind", new Vector2(iconSize));
-        }
+        if (side.Icon != 0) Widgets.GameIcon(side.Icon, iconSize);
+        else Widgets.GlyphBox(Glyph(side.Kind), iconSize);
 
         ImGui.SameLine();
         using (ImRaii.Group())

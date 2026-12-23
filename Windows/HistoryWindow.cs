@@ -1,4 +1,3 @@
-using System;
 using System.Numerics;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Components;
@@ -9,7 +8,7 @@ using Dalamud.Interface.Windowing;
 namespace UniversalModConverter.Windows;
 
 /// <summary>Past conversions, each with its folder and a Revert button.</summary>
-public sealed class HistoryWindow : LinkUi.ToolWindow, IDisposable
+public sealed class HistoryWindow : LinkUi.ToolWindow
 {
     private readonly ConverterSession _session;
     private readonly ConfirmDialog    _confirm = new();
@@ -36,8 +35,6 @@ public sealed class HistoryWindow : LinkUi.ToolWindow, IDisposable
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
     }
-
-    public void Dispose() { }
 
     public override void OnOpen()
     {

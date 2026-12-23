@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Ui;
@@ -13,13 +11,9 @@ namespace UniversalModConverter.Windows.Components;
 /// <summary>Left pane: Penumbra's mod list, or a folder path when Penumbra is unavailable.</summary>
 internal sealed class ModBrowserPanel(ConverterSession session)
 {
-    private const string BusyNote = "Wait for the current operation to finish.";
-
     private string _filter = string.Empty;
     private string _manualPath = string.Empty;
-    private IReadOnlyList<ModEntry>? _filteredSource;
-    private string _filteredFor = string.Empty;
-    private List<ModEntry> _filtered = new();
+    private readonly ModFilter _filtered = new(folders: true);
 
     public void Draw()
     {
@@ -38,7 +32,7 @@ internal sealed class ModBrowserPanel(ConverterSession session)
         if (Widgets.IconButton("##RefreshMods", FontAwesomeIcon.SyncAlt, "Reload the mod list from Penumbra"))
             session.RefreshMods();
 
-        var mods = FilteredMods();
+        var mods = _filtered.Apply(session.Mods, _filter);
         var footer = ImGui.GetFrameHeightWithSpacing() * 2 + ImGui.GetStyle().ItemSpacing.Y;
         using (var list = ImRaii.Child("##ModList", new Vector2(-1, -footer), true))
         {
@@ -62,7 +56,7 @@ internal sealed class ModBrowserPanel(ConverterSession session)
                     if (ImGui.Selectable(mod.Name, selected) && !selected && !busy)
                         session.SelectMod(mod.Directory);
                     var tip = string.Equals(mod.Folder, mod.Name, StringComparison.Ordinal) ? null : mod.Folder;
-                    if (!selected && (busy ? BusyNote : clears) is { } note) tip = tip == null ? note : $"{tip}\n{note}";
+                    if (!selected && (busy ? BackgroundRunner.BusyReason : clears) is { } note) tip = tip == null ? note : $"{tip}\n{note}";
                     Widgets.Tooltip(tip);
                 });
             }
@@ -90,7 +84,7 @@ internal sealed class ModBrowserPanel(ConverterSession session)
         var submitted = ImGui.InputTextWithHint("##ManualPath", "Path to a mod folder", ref _manualPath, 512,
             ImGuiInputTextFlags.EnterReturnsTrue);
         ImGui.SameLine();
-        var reason = session.IsBusy ? "Wait for the current operation to finish."
+        var reason = session.IsBusy ? BackgroundRunner.BusyReason
             : string.IsNullOrWhiteSpace(_manualPath) ? "Enter a folder path first." : null;
         var tooltip = PlanClearedNote() is { } note ? $"Load this folder\n{note}" : "Load this folder";
         if ((Widgets.IconButton("##LoadPath", FontAwesomeIcon.FolderOpen, tooltip, reason) || submitted) && reason == null)
@@ -105,17 +99,4 @@ internal sealed class ModBrowserPanel(ConverterSession session)
             1 => "Choosing another mod clears the conversion plan (1 conversion).",
             var count => $"Choosing another mod clears the conversion plan ({count} conversions).",
         };
-
-    private List<ModEntry> FilteredMods()
-    {
-        if (ReferenceEquals(_filteredSource, session.Mods) && _filteredFor == _filter) return _filtered;
-        _filteredSource = session.Mods;
-        _filteredFor    = _filter;
-        var q = _filter.Trim();
-        _filtered = q.Length == 0
-            ? session.Mods.ToList()
-            : session.Mods.Where(m => m.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                                      m.Folder.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-        return _filtered;
-    }
 }

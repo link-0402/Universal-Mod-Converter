@@ -229,11 +229,6 @@ public sealed class Plugin : IDalamudPlugin
         PenumbraIpc.Dispose();
 
         WindowSystem.RemoveAllWindows();
-        ConfigWindow.Dispose();
-        MainWindow.Dispose();
-        MergeWindow.Dispose();
-        HistoryWindow.Dispose();
-        PartsWindow.Dispose();
 
         CommandManager.RemoveHandler(CommandName);
         CommandManager.RemoveHandler(CommandConfig);

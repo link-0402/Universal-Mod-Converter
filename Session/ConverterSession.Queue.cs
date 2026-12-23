@@ -112,6 +112,9 @@ public sealed partial class ConverterSession
 
     private (int Version, ConversionOutputMode Mode, List<List<QueuedConversion>> Groups)? _runSwapGroups;
 
+    /// <summary>What <see cref="_runSwapGroups"/> convert together, once asked for (see <see cref="OutputContents"/>).</summary>
+    private PlanContents? _runContents;
+
     /// <summary>
     /// The ticked entries grouped as they are planned (see <see cref="SwapChoiceGroup"/>), kept until
     /// the plan or the output mode changes: every plan row asks each frame, and a queue of a swap to
@@ -120,7 +123,10 @@ public sealed partial class ConverterSession
     private List<List<QueuedConversion>> RunSwapGroups()
     {
         if (_runSwapGroups is not { } cached || cached.Version != _planVersion || cached.Mode != PlanOutputMode)
+        {
             _runSwapGroups = cached = (_planVersion, PlanOutputMode, ModConverterService.SwapChoiceGroups([.. RunEntries], PlanOutputMode));
+            _runContents = null;
+        }
         return cached.Groups;
     }
 
@@ -177,7 +183,7 @@ public sealed partial class ConverterSession
     /// </summary>
     public string? EnqueueTickedBlockReason
         => _tickedEmotes.Count == 0 ? "Tick the emotes to add first."
-            : Runner.IsBusy ? "Wait for the current operation to finish."
+            : Runner.IsBusy ? BackgroundRunner.BusyReason
             : ModError ?? ExpressionBlockReason();
 
     /// <summary>
@@ -256,11 +262,7 @@ public sealed partial class ConverterSession
         Icon   = source.Icon,
         Kind   = source.Kind,
         Name   = source.ItemName,
-        Detail = source.Animation is { } animation
-            ? animation.Races.Length == 1 ? RaceLabel(animation.Races[0]) : $"{animation.Races.Length} races"
-            : source.IsCustomization
-                ? RaceLabel(source.GenderRace ?? 0)
-                : $"{(source.IsAccessory ? 'a' : 'e')}{source.ModelIdDisplay}",
+        Detail = IdLabel(source),
     };
 
     /// <summary>What the current inputs would convert the source into, as the summary shows it.</summary>

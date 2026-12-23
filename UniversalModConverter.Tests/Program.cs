@@ -93,6 +93,7 @@ var tests = new (string Name, Action Run)[]
     .Concat(ConvertedOptionRunTests.All)
     .Concat(FreeSetTests.All)
     .Concat(GearLookTests.All)
+    .Concat(OutputDescriptionTests.All)
     .Concat(HairRaceConversionTests.All)
     .Concat(DiagnosticNoteTests.All)
     .Concat(ModFolderTests.All)

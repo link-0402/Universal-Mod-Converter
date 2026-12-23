@@ -17,7 +17,7 @@ namespace UniversalModConverter.Windows;
 /// "Show technical details" adds Details and Log tabs at the bottom.
 /// All state lives in <see cref="ConverterSession"/>; this class only lays things out.
 /// </summary>
-public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
+public sealed class MainWindow : LinkUi.ToolWindow
 {
     private const float MinBrowserWidth = 160f;
     private const float MaxBrowserWidth = 520f;
@@ -67,8 +67,6 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Cog, "Settings", plugin.ToggleConfigUi));
     }
 
-    public void Dispose() { }
-
     private static void OpenPage(string url, string name)
     {
         try
@@ -105,7 +103,8 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         }
 
         ImGui.SameLine(0, 0);
-        DrawSplitter(bodyHeight, browserWidth);
+        if (DrawSplitter("##Splitter", new Vector2(8f * Theme.Scale, bodyHeight), true, browserWidth) is { } browser)
+            config.ModBrowserWidth = browser;
         ImGui.SameLine(0, 0);
 
         using (var right = ImRaii.Child("##Workspace", new Vector2(-1, bodyHeight)))
@@ -139,47 +138,31 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         ImGui.Spacing();
     }
 
-    /// <summary>A draggable divider between the mod browser and the workspace.</summary>
-    private void DrawSplitter(float height, float browserWidth)
-    {
-        var width = 8f * Theme.Scale;
-        ImGui.InvisibleButton("##Splitter", new Vector2(width, height));
-        var active  = ImGui.IsItemActive();
-        var hovered = ImGui.IsItemHovered();
-        if (hovered || active) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeEw);
-
-        var min  = ImGui.GetItemRectMin();
-        var x    = min.X + width / 2;
-        var line = hovered || active ? ImGuiCol.SeparatorHovered : ImGuiCol.Separator;
-        ImGui.GetWindowDrawList().AddLine(new Vector2(x, min.Y), new Vector2(x, min.Y + height), ImGui.GetColorU32(line));
-
-        if (active && ImGui.GetIO().MouseDelta.X != 0)
-            _plugin.Configuration.ModBrowserWidth = (browserWidth + ImGui.GetIO().MouseDelta.X) / Theme.Scale;
-        if (ImGui.IsItemDeactivated())
-            _plugin.Configuration.Save();
-    }
+    /// <summary>A <see cref="DrawSplitter"/> below a panel <paramref name="height"/> tall, or above it when <paramref name="above"/> is set.</summary>
+    private float? DrawHeightSplitter(string id, float height, float minHeight, bool above = false)
+        => DrawSplitter(id, new Vector2(ImGui.GetContentRegionAvail().X, 8f * Theme.Scale), false, height, minHeight, above);
 
     /// <summary>
-    /// A draggable divider below a panel <paramref name="height"/> tall, or above it when
-    /// <paramref name="above"/> is set; returns the panel's new unscaled height while it is
+    /// A draggable divider right of (<paramref name="vertical"/>) or below a panel <paramref name="extent"/> wide or
+    /// tall, or before it when <paramref name="before"/> is set; returns the panel's new unscaled extent while it is
     /// dragged, and saves the configuration when the drag ends.
     /// </summary>
-    private float? DrawHeightSplitter(string id, float height, float minHeight, bool above = false)
+    private float? DrawSplitter(string id, Vector2 size, bool vertical, float extent, float minExtent = float.MinValue,
+        bool before = false)
     {
-        var size = new Vector2(ImGui.GetContentRegionAvail().X, 8f * Theme.Scale);
         ImGui.InvisibleButton(id, size);
         var active  = ImGui.IsItemActive();
         var hovered = ImGui.IsItemHovered();
-        if (hovered || active) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNs);
+        if (hovered || active) ImGui.SetMouseCursor(vertical ? ImGuiMouseCursor.ResizeEw : ImGuiMouseCursor.ResizeNs);
 
-        var min  = ImGui.GetItemRectMin();
-        var y    = min.Y + size.Y / 2;
-        var line = hovered || active ? ImGuiCol.SeparatorHovered : ImGuiCol.Separator;
-        ImGui.GetWindowDrawList().AddLine(new Vector2(min.X, y), new Vector2(min.X + size.X, y), ImGui.GetColorU32(line));
+        var along = vertical ? new Vector2(0, size.Y) : new Vector2(size.X, 0);
+        var start = ImGui.GetItemRectMin() + (size - along) / 2;
+        var line  = hovered || active ? ImGuiCol.SeparatorHovered : ImGuiCol.Separator;
+        ImGui.GetWindowDrawList().AddLine(start, start + along, ImGui.GetColorU32(line));
 
         if (ImGui.IsItemDeactivated()) _plugin.Configuration.Save();
-        var delta = above ? -ImGui.GetIO().MouseDelta.Y : ImGui.GetIO().MouseDelta.Y;
-        return active && delta != 0 ? Math.Max(minHeight, (height + delta) / Theme.Scale) : null;
+        var delta = vertical ? ImGui.GetIO().MouseDelta.X : ImGui.GetIO().MouseDelta.Y;
+        return active && delta != 0 ? Math.Max(minExtent, (before ? extent - delta : extent + delta) / Theme.Scale) : null;
     }
 
     private void DrawWorkspace()
@@ -247,7 +230,7 @@ public sealed class MainWindow : LinkUi.ToolWindow, IDisposable
         var buttons = ImGui.GetFrameHeight() * 2 + ImGui.GetStyle().ItemSpacing.X;
         ImGui.SameLine(ImGui.GetContentRegionMax().X - buttons);
         if (Widgets.IconButton("##Rescan", FontAwesomeIcon.SyncAlt, "Scan the mod again",
-                _session.IsBusy ? "Wait for the current operation to finish." : null))
+                _session.IsBusy ? BackgroundRunner.BusyReason : null))
             _session.Rescan();
         ImGui.SameLine();
         if (Widgets.IconButton("##OpenMod", FontAwesomeIcon.FolderOpen, "Open the mod folder"))

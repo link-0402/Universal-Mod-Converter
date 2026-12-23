@@ -62,7 +62,7 @@ public sealed class MergeSession(Plugin plugin)
             _namesFor = Main.Mods;
         }
         if (_names.TryGetValue(directory, out var name)) return name;
-        return _names[directory] = Main.Mods.FirstOrDefault(m => ConverterSession.SamePath(m.Directory, directory))?.Name
+        return _names[directory] = Main.Mods.FirstOrDefault(m => PathSafety.SamePath(m.Directory, directory))?.Name
                                    ?? Path.GetFileName(directory.TrimEnd('\\', '/'));
     }
 
@@ -71,7 +71,7 @@ public sealed class MergeSession(Plugin plugin)
     public void SetFirst(string directory)
     {
         directory = directory.Trim().Trim('"');
-        if (ConverterSession.SamePath(FirstDirectory, directory)) return;
+        if (PathSafety.SamePath(FirstDirectory, directory)) return;
         FirstDirectory = directory;
         Changed();
         UpdateDefaultName();
@@ -80,7 +80,7 @@ public sealed class MergeSession(Plugin plugin)
     public void SetSecond(string directory)
     {
         directory = directory.Trim().Trim('"');
-        if (ConverterSession.SamePath(SecondDirectory, directory)) return;
+        if (PathSafety.SamePath(SecondDirectory, directory)) return;
         SecondDirectory = directory;
         Changed();
         UpdateDefaultName();
@@ -150,7 +150,7 @@ public sealed class MergeSession(Plugin plugin)
         get
         {
             if (FirstDirectory.Length == 0 || SecondDirectory.Length == 0) return "Choose the two modpacks to merge.";
-            if (ConverterSession.SamePath(FirstDirectory, SecondDirectory)) return "Choose two different modpacks.";
+            if (PathSafety.SamePath(FirstDirectory, SecondDirectory)) return "Choose two different modpacks.";
             if (DirectoryError() is { } error) return error;
             if (Winner == null) return "Choose which modpack wins when both change the same file.";
             return null;
@@ -161,7 +161,7 @@ public sealed class MergeSession(Plugin plugin)
     {
         get
         {
-            if (Runner.IsBusy) return "Wait for the current operation to finish.";
+            if (Runner.IsBusy) return BackgroundRunner.BusyReason;
             if (PlanBlockReason is { } reason) return reason;
             if (!PlanIsCurrent) return "Planning the merge";
             if (PlanError != null) return PlanError;
@@ -173,7 +173,7 @@ public sealed class MergeSession(Plugin plugin)
     }
 
     /// <summary>Whether <paramref name="path"/> is the folder the last merge created and the inputs have not changed since.</summary>
-    public bool IsJustCreated(string path) => _createdPath != null && ConverterSession.SamePath(_createdPath, path);
+    public bool IsJustCreated(string path) => _createdPath != null && PathSafety.SamePath(_createdPath, path);
 
     /// <summary>Why one of the two folders is not a mod, or null; checked at most once a second.</summary>
     private string? DirectoryError()

@@ -4,6 +4,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility.Raii;
+using UniversalModConverter.Session;
 
 namespace UniversalModConverter.Windows.Ui;
 
@@ -39,6 +40,14 @@ internal static class Widgets
             }
         }
         ImGui.Dummy(new Vector2(size));
+    }
+
+    /// <summary>A box with a glyph in it, standing in for a game icon of that size.</summary>
+    public static void GlyphBox(FontAwesomeIcon icon, float size)
+    {
+        using (ImRaii.PushColor(ImGuiCol.Text, Theme.Muted))
+        using (ImRaii.PushFont(UiBuilder.IconFont))
+            ImGui.Button(icon.ToIconString() + "##kind", new Vector2(size));
     }
 
     public static void Muted(string text) => Lu.Muted(text);
@@ -99,7 +108,6 @@ internal static class Widgets
         Tooltip(note);
     }
 
-    /// <summary>A button that is disabled with an explanation instead of silently doing nothing.</summary>
     /// <summary>
     /// A button that is disabled with an explanation instead of silently doing nothing. A primary
     /// button is LinkUi's accent button, as wide as <paramref name="size"/>.X at least.
@@ -328,6 +336,54 @@ internal static class Widgets
         draw.PathArcTo(center, size * 0.38f, start, start + MathF.PI * 1.4f, 20);
         draw.PathStroke(ImGui.GetColorU32(color), ImDrawFlags.None, 2f * Theme.Scale);
         ImGui.Dummy(new Vector2(size, size));
+    }
+
+    /// <summary>A spinner with what is being waited for.</summary>
+    public static void Loading(string message)
+    {
+        Spinner(Theme.Accent);
+        ImGui.SameLine();
+        Muted(message);
+    }
+
+    /// <summary>A spinner with the running operation and the seconds it has taken so far.</summary>
+    public static void Busy(BackgroundRunner runner)
+    {
+        Spinner(Theme.Accent);
+        ImGui.SameLine();
+        ImGui.TextUnformatted($"{runner.CurrentLabel} {runner.Elapsed.TotalSeconds:0}s");
+    }
+
+    /// <summary>
+    /// The outcome of an operation in a box of its colour: icon, title, a button that dismisses it, and the message,
+    /// then whatever <paramref name="content"/> draws below them.
+    /// </summary>
+    public static void ResultBanner(ResultBanner banner, Action dismiss, Action content)
+    {
+        var color = Theme.For(banner.Kind);
+        ImGui.Spacing();
+        using var table = ImRaii.Table("##Result", 1, ImGuiTableFlags.BordersOuter | ImGuiTableFlags.PadOuterX);
+        if (!table.Success) return;
+        ImGui.TableNextRow();
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(color.WithAlpha(0.12f)));
+        ImGui.TableNextColumn();
+        ImGui.Dummy(new Vector2(0, 2f * Theme.Scale));
+
+        Icon(banner.Kind switch
+        {
+            BannerKind.Success => FontAwesomeIcon.CheckCircle,
+            BannerKind.Warning => FontAwesomeIcon.ExclamationTriangle,
+            BannerKind.Error   => FontAwesomeIcon.TimesCircle,
+            _                  => FontAwesomeIcon.InfoCircle,
+        }, color);
+        ImGui.SameLine();
+        ImGui.TextColored(color, banner.Title);
+        ImGui.SameLine();
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight());
+        if (IconButton("##DismissResult", FontAwesomeIcon.Times, "Dismiss")) dismiss();
+
+        ImGui.TextWrapped(banner.Message);
+        content();
     }
 
     /// <summary>Draws only the visible rows of a uniform-height list or table.</summary>

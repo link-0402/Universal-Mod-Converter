@@ -701,6 +701,9 @@ public static partial class CustomizationPaths
     /// <summary>The body ID of the Xaela skin.</summary>
     public const ushort XaelaBody = 101;
 
+    /// <summary>Which Au Ra wear a skin (one of <see cref="SkinBodies"/>): Raen body 1, Xaela body 101.</summary>
+    public static string SkinClan(ushort body) => body == XaelaBody ? "Xaela" : "Raen";
+
     /// <summary>Every playable race that wears <paramref name="skinGenderRace"/>'s skin, itself included.</summary>
     public static IReadOnlyList<ushort> SkinUsers(ushort skinGenderRace)
         => CustomizationKinds.Get(AssetKind.Body).AllowedGenderRaces

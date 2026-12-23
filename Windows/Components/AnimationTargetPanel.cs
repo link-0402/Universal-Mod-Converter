@@ -22,6 +22,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
     private EmoteFilter _emoteKind = EmoteFilter.All;
     private string _expressionFilter = string.Empty;
     private string _expressionModFilter = string.Empty;
+    private readonly ModFilter _expressionMods = new();
     private string _expressionSwapFilter = string.Empty;
 
     public void Draw(AnimationSource source)
@@ -278,7 +279,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var expressions = session.AnimationExpressions;
         if (expressions == null)
         {
-            Loading("Reading the expression list");
+            Widgets.Loading("Reading the expression list");
             return;
         }
 
@@ -312,8 +313,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             {
                 ImGui.SetNextItemWidth(-1);
                 ImGui.InputTextWithHint("##ExpressionModFilter", "Filter mods", ref _expressionModFilter, 64);
-                var filter = _expressionModFilter.Trim();
-                var matching = filter.Length == 0 ? mods : mods.Where(m => m.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+                var matching = _expressionMods.Apply(mods, _expressionModFilter);
                 Widgets.Clipped(matching.Count, ImGui.GetTextLineHeightWithSpacing(), i =>
                 {
                     // Two mods may share a name; the folder tells their rows apart.
@@ -330,7 +330,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var expressions = session.ModExpressions;
         if (expressions == null)
         {
-            Loading("Looking for facial animations in that mod");
+            Widgets.Loading("Looking for facial animations in that mod");
             return;
         }
         if (expressions.Count == 0)
@@ -390,7 +390,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var emotes = session.AnimationEmotes;
         if (emotes == null)
         {
-            Loading("Reading the emote list");
+            Widgets.Loading("Reading the emote list");
             return;
         }
 
@@ -422,13 +422,16 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         // An emote can go to several emotes at once, each its own entry of the plan.
         var ticks = !loopedOnly && source.Kind == AnimationSourceKind.Emote;
         var filter = _emoteFilter.Trim();
-        var candidates = emotes.Where(e => e.Id != source.EmoteId && (!loopedOnly || e.IsLooped)).ToList();
-        var missing = candidates.Count(e => e.Id != session.AnimationTargetEmote && !session.CanSwapToEmote(source, e));
-        var matching = candidates.Where(e => (e.Id == session.AnimationTargetEmote || session.CanSwapToEmote(source, e)) &&
-                                             EmoteGroups.Matches(_emoteKind, e.IsDance, e.Loops) &&
-                                             (filter.Length == 0 || e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                                              e.Timelines.Any(t => t.Key.Contains(filter, StringComparison.OrdinalIgnoreCase))))
-            .ToList();
+        var missing = 0;
+        var matching = new List<EmoteInfo>();
+        foreach (var emote in emotes.Where(e => e.Id != source.EmoteId && (!loopedOnly || e.IsLooped)))
+        {
+            if (emote.Id != session.AnimationTargetEmote && !session.CanSwapToEmote(source, emote)) missing++;
+            else if (EmoteGroups.Matches(_emoteKind, emote.IsDance, emote.Loops) &&
+                     (filter.Length == 0 || emote.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                      emote.Timelines.Any(t => t.Key.Contains(filter, StringComparison.OrdinalIgnoreCase))))
+                matching.Add(emote);
+        }
         var shown = matching.Where(e => session.ShowsTarget(session.HideModdedTargets ? session.ModdedEmote(source, e) : null,
                 e.Id == session.AnimationTargetEmote || ticks && session.AnimationTickedEmotes.Contains(e.Id)))
             .ToList();
@@ -532,7 +535,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         var expressions = session.AnimationExpressions;
         if (expressions == null)
         {
-            Loading("Reading the expression list");
+            Widgets.Loading("Reading the expression list");
             return;
         }
 
@@ -629,13 +632,6 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         Widgets.Muted($"{names.Count} modded {noun} hidden.");
         Widgets.Tooltip($"{string.Join(", ", names)}\n\n{reason} Turn off \"Hide modded\" to list " +
                         $"{(names.Count == 1 ? "it" : "them")}.");
-    }
-
-    private static void Loading(string message)
-    {
-        Widgets.Spinner(Theme.Accent);
-        ImGui.SameLine();
-        Widgets.Muted(message);
     }
 
     // ── Races ───────────────────────────────────────────────────────────────

@@ -19,40 +19,6 @@ public enum BannerKind
     Error,
 }
 
-/// <summary>What a plan converts, which decides what each output mode does with it.</summary>
-[Flags]
-public enum PlanContents
-{
-    None = 0,
-
-    /// <summary>Gear or facewear.</summary>
-    Gear = 1,
-
-    /// <summary>Hair, a face, a tail, Viera ears or a skin, converted rather than fanned out.</summary>
-    Customization = 2,
-
-    AnimationSwap = 4,
-    AnimationRetarget = 8,
-
-    /// <summary>An expression attached where the animation is: "Only add an expression", or an idle kept in its slot.</summary>
-    AnimationExpression = 16,
-
-    /// <summary>An idle or looped emote ticked in several slots: an option per slot, in a single-select group per race.</summary>
-    AnimationSlotGroups = 32,
-
-    /// <summary>An emote swapped to several emotes: an option per emote, in one single-select group.</summary>
-    AnimationEmoteChoice = 64,
-
-    /// <summary>Every version of an emote as an option, in a single-select group per destination emote.</summary>
-    AnimationVersionsPerEmote = 128,
-
-    /// <summary>Every version of an emote in a single-select group of its own, with an option per emote.</summary>
-    AnimationEmotesPerVersion = 256,
-
-    /// <summary>Everything that ends up in new option groups, which start on "-".</summary>
-    AnimationGroups = AnimationSlotGroups | AnimationEmoteChoice | AnimationVersionsPerEmote | AnimationEmotesPerVersion,
-}
-
 /// <summary>The outcome of the last conversion or revert, shown above the plan.</summary>
 public sealed record ResultBanner(
     BannerKind Kind,
@@ -86,15 +52,8 @@ public sealed partial class ConverterSession
 
     public ConverterSession(Plugin plugin)
     {
-        _plugin         = plugin;
-        OutputMode      = plugin.Configuration.OutputMode;
-        TextureLayout   = plugin.Configuration.TextureLayout;
-        TextureAsNewMod = plugin.Configuration.TextureAsNewMod;
-        NewModOnlyConverted = plugin.Configuration.NewModOnlyConverted;
-        AddToModOwnOption = plugin.Configuration.AddToModOwnOption;
-        HideModdedTargets = plugin.Configuration.HideModdedTargets;
-        OnlyFreeSetTargets = plugin.Configuration.OnlyFreeSetTargets;
-        Modded          = new ModdedTargets(plugin.PenumbraIpc,
+        _plugin = plugin;
+        Modded  = new ModdedTargets(plugin.PenumbraIpc,
             folder => Mods.FirstOrDefault(m => string.Equals(m.Folder, folder, StringComparison.OrdinalIgnoreCase))?.Name,
             () => PenumbraModDirectory);
         Runner.CompletionFailed += (label, ex) =>
@@ -137,7 +96,7 @@ public sealed partial class ConverterSession
 
     private void UpdateModName()
     {
-        var entry = Mods.FirstOrDefault(m => SamePath(m.Directory, ModDirectory));
+        var entry = Mods.FirstOrDefault(m => PathSafety.SamePath(m.Directory, ModDirectory));
         ModName = entry?.Name ?? Path.GetFileName(ModDirectory.TrimEnd('\\', '/'));
     }
 
@@ -150,12 +109,11 @@ public sealed partial class ConverterSession
     private bool _candidatesWaitForItems;
 
     /// <summary>Leave targets other mods already change (see <see cref="Modded"/>) out of the target lists.</summary>
-    public bool HideModdedTargets { get; private set; }
+    public bool HideModdedTargets => Config.HideModdedTargets;
 
     public void SetHideModdedTargets(bool hide)
     {
         if (hide == HideModdedTargets) return;
-        HideModdedTargets = hide;
         Config.HideModdedTargets = hide;
         Config.Save();
     }
@@ -171,12 +129,11 @@ public sealed partial class ConverterSession
     /// Gear targets: list only items of sets whose free slots are exactly the ones the mod fills
     /// (<see cref="FreeSetSlots"/>), every other slot already modded.
     /// </summary>
-    public bool OnlyFreeSetTargets { get; private set; }
+    public bool OnlyFreeSetTargets => Config.OnlyFreeSetTargets;
 
     public void SetOnlyFreeSetTargets(bool only)
     {
         if (only == OnlyFreeSetTargets) return;
-        OnlyFreeSetTargets = only;
         Config.OnlyFreeSetTargets = only;
         Config.Save();
     }
@@ -243,9 +200,7 @@ public sealed partial class ConverterSession
                 // A free set's target slot is free, so it hides nothing modded either.
                 var sets = free ? FreeSetIds() : null;
                 _shownCandidates = TargetCandidates
-                    .Where(i => sets != null
-                        ? ReferenceEquals(i, TargetItem) || sets.Contains(i.ModelId)
-                        : ShowsTarget(Modded.Item(i), ReferenceEquals(i, TargetItem)))
+                    .Where(i => ReferenceEquals(i, TargetItem) || (sets != null ? sets.Contains(i.ModelId) : !Modded.Changes(i)))
                     .ToList();
             }
             return _shownCandidates;
@@ -321,8 +276,6 @@ public sealed partial class ConverterSession
     /// </summary>
     private readonly HashSet<(ushort Race, ushort Id)> _textureTargets = new();
 
-    public IReadOnlyCollection<(ushort Race, ushort Id)> TextureTargets => _textureTargets;
-
     /// <summary>How many targets are checked for <paramref name="race"/>.</summary>
     public int TextureTargetCount(ushort race) => _textureTargets.Count(e => e.Race == race);
 
@@ -363,16 +316,16 @@ public sealed partial class ConverterSession
     // ── Output ───────────────────────────────────────────────────────────────
 
     /// <summary>Where gear, model and animation conversions write.</summary>
-    public ConversionOutputMode OutputMode { get; private set; }
+    public ConversionOutputMode OutputMode => Config.OutputMode;
 
     /// <summary>How a texture fan-out adds its paths; see <see cref="UsesTextureOutput"/>.</summary>
-    public TextureFanOutLayout TextureLayout { get; private set; }
+    public TextureFanOutLayout TextureLayout => Config.TextureLayout;
 
     /// <summary>
     /// Whether a texture fan-out is written to a new mod, a copy of this one with the paths added,
     /// instead of this mod. Either way the source keeps working, so only these two apply to it.
     /// </summary>
-    public bool TextureAsNewMod { get; private set; }
+    public bool TextureAsNewMod => Config.TextureAsNewMod;
 
     /// <summary>
     /// Whether the plan is a texture fan-out, which has output choices of its own. It runs on its
@@ -390,7 +343,7 @@ public sealed partial class ConverterSession
     /// Whether a new mod holds only what the plan converts, rather than a copy of the whole mod
     /// with it converted in it.
     /// </summary>
-    public bool NewModOnlyConverted { get; private set; }
+    public bool NewModOnlyConverted => Config.NewModOnlyConverted;
 
     /// <summary>
     /// Whether the new mod is a copy of the whole mod, converted the way converting in place
@@ -410,7 +363,7 @@ public sealed partial class ConverterSession
     /// Whether a conversion added to this mod puts the files it makes new (the converted model,
     /// copies it patched) into an option of their own, instead of beside the original's.
     /// </summary>
-    public bool AddToModOwnOption { get; private set; }
+    public bool AddToModOwnOption => Config.AddToModOwnOption;
 
     /// <summary>
     /// Whether <see cref="AddToModOwnOption"/> means anything for the plan: it is added to this
@@ -588,7 +541,7 @@ public sealed partial class ConverterSession
     {
         get
         {
-            if (Runner.IsBusy) return "Wait for the current operation to finish.";
+            if (Runner.IsBusy) return BackgroundRunner.BusyReason;
             if (!HasMod) return "Select a mod.";
             if (ModError != null) return ModError;
             if (_queue.Count == 0) return "Add a conversion to the plan first.";
@@ -601,7 +554,7 @@ public sealed partial class ConverterSession
     {
         get
         {
-            if (Runner.IsBusy) return "Wait for the current operation to finish.";
+            if (Runner.IsBusy) return BackgroundRunner.BusyReason;
             if (!HasMod) return "Select a mod.";
             if (ModError != null) return ModError;
             if (Source is not { } source) return DetectedItems.Count == 0 ? "No convertible item was found in this mod." : "Select a source item.";
@@ -637,7 +590,6 @@ public sealed partial class ConverterSession
             if (!PlanIsSettled) return "Updating the preview";
             if (Task.HasBlockers || !Task.IsPlanned) return "Fix what stops this conversion first; it is listed above this button.";
             if (Task.IsApplied) return "This plan was already applied.";
-            if (_queue.Count > 0 && _queue.All(e => !e.Enabled)) return "Enable at least one conversion in the plan.";
             if (EffectiveOutputMode.IsNewMod())
             {
                 if (string.IsNullOrWhiteSpace(NewModName)) return "Enter a name for the new mod.";
@@ -657,8 +609,8 @@ public sealed partial class ConverterSession
     {
         directory = directory.Trim().Trim('"');
         // Use Penumbra's spelling of the path so the browser can highlight it.
-        if (Mods.FirstOrDefault(m => SamePath(m.Directory, directory)) is { } known) directory = known.Directory;
-        if (SamePath(directory, ModDirectory) && ModError == null && DetectedItems.Count > 0) return;
+        if (Mods.FirstOrDefault(m => PathSafety.SamePath(m.Directory, directory)) is { } known) directory = known.Directory;
+        if (PathSafety.SamePath(directory, ModDirectory) && ModError == null && DetectedItems.Count > 0) return;
 
         ModDirectory  = directory;
         UpdateModName();
@@ -696,8 +648,8 @@ public sealed partial class ConverterSession
         RefreshMods();
         if (History.FollowRename(from, to) is > 0 and var followed)
             Log.Add($"'{ModFolder(from)}' is now '{ModFolder(to)}' in Penumbra; {followed} conversion(s) in the history follow it.");
-        if (SamePath(from, ModDirectory)) SelectMod(to);
-        else if (SamePath(from, Config.LastModDirectory))
+        if (PathSafety.SamePath(from, ModDirectory)) SelectMod(to);
+        else if (PathSafety.SamePath(from, Config.LastModDirectory))
         {
             // Not opened yet: the mod to start with.
             Config.LastModDirectory = to;
@@ -723,7 +675,7 @@ public sealed partial class ConverterSession
             return (Error: (string?)null, Items: GameData.ScanModForItems(directory));
         }, result =>
         {
-            if (!SamePath(directory, ModDirectory)) return; // another mod was selected meanwhile
+            if (!PathSafety.SamePath(directory, ModDirectory)) return; // another mod was selected meanwhile
             ModError      = result.Error;
             DetectedItems = result.Items;
             SourceIndex   = -1;
@@ -741,7 +693,7 @@ public sealed partial class ConverterSession
             if (result.Items.Count == 1) SelectSource(0);
         }, ex =>
         {
-            if (!SamePath(directory, ModDirectory)) return;
+            if (!PathSafety.SamePath(directory, ModDirectory)) return;
             ModError = $"The mod could not be scanned: {ex.Message}";
             Log.Add(LogLevel.Error, ModError);
         });
@@ -915,12 +867,17 @@ public sealed partial class ConverterSession
     /// output mode it follows the ticked entries, or the selection while nothing is planned.
     /// </summary>
     public PlanContents OutputContents
-        => _queue.Count > 0
-            ? RunSwapGroups()
-                .Aggregate(PlanContents.None, (all, g) => all | ContentsOf(g[0].Kind, RunRequest(g)))
-            : Source is { } source
-                ? source.Animation is { } animation ? SelectionContents(animation) : ContentsOf(source.Kind, null)
-                : PlanContents.None;
+    {
+        get
+        {
+            if (_queue.Count == 0)
+                return Source is { } source
+                    ? source.Animation is { } animation ? SelectionContents(animation) : ContentsOf(source.Kind, null)
+                    : PlanContents.None;
+            var groups = RunSwapGroups(); // Forgets what older groups held.
+            return _runContents ??= groups.Aggregate(PlanContents.None, (all, g) => all | ContentsOf(g[0].Kind, RunRequest(g)));
+        }
+    }
 
     private PlanContents ContentsOf(AssetKind kind, AnimationConversionRequest? request) => kind switch
     {
@@ -952,7 +909,6 @@ public sealed partial class ConverterSession
     public void SetOutputMode(ConversionOutputMode mode)
     {
         if (mode == OutputMode) return;
-        OutputMode = mode;
         Config.OutputMode = mode;
         Config.Save();
         MarkPlanDirty(); // The gear plan depends on the output mode.
@@ -961,7 +917,6 @@ public sealed partial class ConverterSession
     public void SetNewModOnlyConverted(bool onlyConverted)
     {
         if (onlyConverted == NewModOnlyConverted) return;
-        NewModOnlyConverted = onlyConverted;
         Config.NewModOnlyConverted = onlyConverted;
         Config.Save();
         MarkPlanDirty(); // Keeping the whole mod plans the conversions as in place.
@@ -970,7 +925,6 @@ public sealed partial class ConverterSession
     public void SetAddToModOwnOption(bool ownOption)
     {
         if (ownOption == AddToModOwnOption) return;
-        AddToModOwnOption = ownOption;
         Config.AddToModOwnOption = ownOption;
         Config.Save();
         MarkPlanDirty(); // Where the new files go is part of the plan.
@@ -979,7 +933,6 @@ public sealed partial class ConverterSession
     public void SetTextureLayout(TextureFanOutLayout layout)
     {
         if (layout == TextureLayout) return;
-        TextureLayout = layout;
         Config.TextureLayout = layout;
         Config.Save();
         MarkPlanDirty();
@@ -988,7 +941,6 @@ public sealed partial class ConverterSession
     public void SetTextureAsNewMod(bool asNewMod)
     {
         if (asNewMod == TextureAsNewMod) return;
-        TextureAsNewMod = asNewMod;
         Config.TextureAsNewMod = asNewMod;
         Config.Save();
         MarkPlanDirty();
@@ -1270,21 +1222,9 @@ public sealed partial class ConverterSession
 
     /// <summary>Why mesh groups cannot be edited right now, or null.</summary>
     public string? MeshEditBlockReason
-        => Runner.IsBusy ? "Wait for the current operation to finish."
+        => Runner.IsBusy ? BackgroundRunner.BusyReason
             : Task.IsApplied ? "This plan was already applied. Add a conversion to the plan to make another."
             : null;
-
-    /// <summary>
-    /// Whether <paramref name="group"/> can never be kept (see <see cref="GearOutputModel.IsForcedOff"/>).
-    /// Such groups are switched off when the plan is made and stay off.
-    /// </summary>
-    public bool IsMeshGroupForced(GearOutputModel model, int group) => model.IsForcedOff(group);
-
-    /// <summary>
-    /// Whether <paramref name="group"/> starts switched off (see <see cref="GearOutputModel.StartsOff"/>).
-    /// The user may tick it back on.
-    /// </summary>
-    public bool IsMeshGroupOffByDefault(GearOutputModel model, int group) => model.StartsOff(group);
 
     /// <summary>
     /// Switches off every group that cannot be kept, and, the first time a model is planned,
@@ -1401,20 +1341,21 @@ public sealed partial class ConverterSession
     private static void CarryOverMeshRemovals(ConversionTask previous, ConversionTask planned)
     {
         foreach (var (local, removal) in previous.MeshRemovals)
-        {
-            var before = previous.OutputModels.FirstOrDefault(m => string.Equals(m.Local, local, StringComparison.OrdinalIgnoreCase));
-            var after  = planned.OutputModels.FirstOrDefault(m => string.Equals(m.Local, local, StringComparison.OrdinalIgnoreCase));
-            if (before == null || after is not { Editable: true } || after.Groups.Count != removal.ExpectedGroupCount ||
-                !before.Groups.Select(g => (g.Material, g.Parts)).SequenceEqual(after.Groups.Select(g => (g.Material, g.Parts))))
-                continue;
-            planned.MeshRemovals[after.Local] = removal;
-        }
+            if (SameLayout(local) is { Editable: true } model && model.Groups.Count == removal.ExpectedGroupCount)
+                planned.MeshRemovals[model.Local] = removal;
         // A model whose layout survived keeps what the user made of its defaults.
         foreach (var local in previous.MeshDefaultsApplied)
-            if (planned.OutputModels.FirstOrDefault(m => string.Equals(m.Local, local, StringComparison.OrdinalIgnoreCase)) is { } after &&
-                previous.OutputModels.FirstOrDefault(m => string.Equals(m.Local, local, StringComparison.OrdinalIgnoreCase)) is { } before &&
-                before.Groups.Select(g => (g.Material, g.Parts)).SequenceEqual(after.Groups.Select(g => (g.Material, g.Parts))))
-                planned.MeshDefaultsApplied.Add(after.Local);
+            if (SameLayout(local) is { } model) planned.MeshDefaultsApplied.Add(model.Local);
+
+        // The planned model at the path, when the one there before had the same mesh groups.
+        GearOutputModel? SameLayout(string local)
+            => Find(previous, local) is { } before && Find(planned, local) is { } after &&
+               before.Groups.Select(g => (g.Material, g.Parts)).SequenceEqual(after.Groups.Select(g => (g.Material, g.Parts)))
+                ? after
+                : null;
+
+        static GearOutputModel? Find(ConversionTask task, string local)
+            => task.OutputModels.FirstOrDefault(m => string.Equals(m.Local, local, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Short description of the current conversion, e.g. "Body 0164-1 → Hands 0200-1".</summary>
@@ -1440,7 +1381,7 @@ public sealed partial class ConverterSession
         {
             var (race, id) = _textureTargets.First();
             return TargetCustomizationKind == AssetKind.Body
-                ? RaceLabel(race) + (CustomizationPaths.SkinBodies(race).Count > 1 ? $" ({(id == CustomizationPaths.XaelaBody ? "Xaela" : "Raen")})" : string.Empty)
+                ? RaceLabel(race) + (CustomizationPaths.SkinBodies(race).Count > 1 ? $" ({CustomizationPaths.SkinClan(id)})" : string.Empty)
                 : $"{RaceLabel(race)} {GameDataService.OptionLabel(TargetCustomizationKind, id)}";
         }
         var races = _textureTargets.Select(t => t.Race).Distinct().Count();
@@ -1457,7 +1398,6 @@ public sealed partial class ConverterSession
     {
         if (ApplyBlockReason != null) return;
         var enabledEntries = _queue.Where(e => e.Enabled).ToList();
-        if (enabledEntries.Count == 0) return;
 
         var task        = Task;
         var mode        = EffectiveOutputMode;
@@ -1523,7 +1463,6 @@ public sealed partial class ConverterSession
 
     private void FinishNewMod(ConversionTask task, string outputDir, string name, string sourceName, string description, int problems)
     {
-        Config.LastNewModName = name;
         var record = History.Record(task, description, sourceName);
         var folder = Path.GetFileName(outputDir);
         // The typed name is taken now; the next conversion suggests its own.
@@ -1576,10 +1515,10 @@ public sealed partial class ConverterSession
     {
         // A folder Penumbra does not manage (opened through "Other folder") has nothing to reload,
         // and Penumbra failing to reload it says nothing about the conversion.
-        var managed = PenumbraAvailable && Mods.Any(m => SamePath(m.Directory, task.ModDirectory));
+        var managed = PenumbraAvailable && Mods.Any(m => PathSafety.SamePath(m.Directory, task.ModDirectory));
         // Renamed in Penumbra since it was written: it goes on under its new folder.
         foreach (var (from, to) in _renames)
-            if (SamePath(from, task.ModDirectory)) task.ModDirectory = to;
+            if (PathSafety.SamePath(from, task.ModDirectory)) task.ModDirectory = to;
         var folder = kept.Folder = ModFolder(task.ModDirectory);
         if (managed)
         {
@@ -1672,7 +1611,7 @@ public sealed partial class ConverterSession
     // ─────────────────────────────────────────────────────────────────────────
 
     public string? RevertBlockReason(ConversionRecord record)
-        => Runner.IsBusy ? "Wait for the current operation to finish." : History.RevertBlockReason(record);
+        => Runner.IsBusy ? BackgroundRunner.BusyReason : History.RevertBlockReason(record);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Disk checks for drawing
@@ -1698,7 +1637,7 @@ public sealed partial class ConverterSession
     /// <summary><see cref="RevertBlockReason"/> for drawing; reverting itself always checks afresh.</summary>
     public string? DisplayedRevertBlockReason(ConversionRecord record)
     {
-        if (Runner.IsBusy) return "Wait for the current operation to finish.";
+        if (Runner.IsBusy) return BackgroundRunner.BusyReason;
         var now = DateTime.UtcNow;
         if (!_checkedReverts.TryGetValue(record.Id, out var known) || now - known.At >= RecheckAfter)
             _checkedReverts[record.Id] = known = (now, History.RevertBlockReason(record));
@@ -1750,9 +1689,9 @@ public sealed partial class ConverterSession
 
             Log.Add(LogLevel.Success, result.Message);
 
-            if (record.Mode.IsNewMod() && SamePath(record.PublishedPath, ModDirectory))
+            if (record.Mode.IsNewMod() && PathSafety.SamePath(record.PublishedPath, ModDirectory))
                 SelectMod(record.SourceModDirectory);
-            else if (SamePath(record.SourceModDirectory, ModDirectory))
+            else if (PathSafety.SamePath(record.SourceModDirectory, ModDirectory))
             {
                 // The mod changed under the plan, so the plan is previewed again after the rescan.
                 Task = new ConversionTask();
@@ -1773,6 +1712,14 @@ public sealed partial class ConverterSession
 
     public static string RaceLabel(ushort genderRace) => RaceNames.Name(genderRace);
 
+    /// <summary>What tells a source from others of its name: its race or races, or for gear its model ID.</summary>
+    public static string IdLabel(DetectedItem item) => item switch
+    {
+        { Animation: { } animation } => animation.Races.Length == 1 ? RaceLabel(animation.Races[0]) : $"{animation.Races.Length} races",
+        { IsCustomization: true } => RaceLabel(item.GenderRace ?? 0),
+        _ => $"{(item.IsAccessory ? 'a' : 'e')}{item.ModelIdDisplay}",
+    };
+
     /// <summary>How a conversion describes its destination in the log.</summary>
     public static string OutputModeLabel(ConversionOutputMode mode, string newModName) => mode switch
     {
@@ -1792,6 +1739,4 @@ public sealed partial class ConverterSession
             Plugin.Log.Warning(ex, "[UMC] Could not open {0}", path);
         }
     }
-
-    public static bool SamePath(string? a, string? b) => PathSafety.SamePath(a, b);
 }

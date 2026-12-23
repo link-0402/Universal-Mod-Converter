@@ -11,7 +11,7 @@ using Dalamud.Interface.Windowing;
 
 namespace UniversalModConverter.Windows;
 
-public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
+public sealed class ConfigWindow : LinkUi.ToolWindow
 {
     private readonly Plugin _plugin;
 
@@ -35,8 +35,6 @@ public sealed class ConfigWindow : LinkUi.ToolWindow, IDisposable
     {
         _plugin = plugin;
     }
-
-    public void Dispose() { }
 
     /// <summary>Backups come and go while the window is closed, so their usage is measured afresh.</summary>
     public override void OnOpen() => Invalidate();
