@@ -20,7 +20,7 @@ public sealed record PlannedFileOperation(
     LocalFileOperation Operation, string? Source, string Destination, byte[]? Content, string Reason);
 
 /// <summary>A human-readable line of the preview.</summary>
-public sealed record GearPlanChange(string Category, string Scope, string From, string To);
+public sealed record PlanChange(string Category, string Scope, string From, string To);
 
 /// <summary>A plan that is written as file operations plus a complete mod definition.</summary>
 public interface IModFilePlan
@@ -65,7 +65,7 @@ public abstract class ModFilePlan(PenumbraMod result) : IModFilePlan
     IReadOnlyList<PlannedFileOperation> IModFilePlan.Files => Files;
 
     /// <summary>The lines of the preview.</summary>
-    public List<GearPlanChange> Changes { get; } = [];
+    public List<PlanChange> Changes { get; } = [];
 
     public List<PlanDiagnostic> Diagnostics { get; } = [];
 

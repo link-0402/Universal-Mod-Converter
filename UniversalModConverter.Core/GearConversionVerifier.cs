@@ -114,14 +114,14 @@ public static class GearConversionVerifier
                     if (!checkedMaterials.Add(path)) continue;
                     if (!Exists(path))
                     {
-                        issues.Add(new VerificationIssue(true, $"{model} needs {path}, which exists neither in the mod nor in the game." + GearConversionExecutor.MergeHint));
+                        issues.Add(new VerificationIssue(true, $"{model} needs {path}, which exists neither in the mod nor in the game." + PlanDiagnostic.MergeHint));
                         continue;
                     }
 
                     foreach (var materialBytes in Contents(path))
                     foreach (var texture in SafeRead(path, materialBytes, issues))
                         if (!Exists(GamePath.Normalize(texture)))
-                            issues.Add(new VerificationIssue(true, $"{path} needs {texture}, which exists neither in the mod nor in the game." + GearConversionExecutor.MergeHint));
+                            issues.Add(new VerificationIssue(true, $"{path} needs {texture}, which exists neither in the mod nor in the game." + PlanDiagnostic.MergeHint));
                 }
             }
         }

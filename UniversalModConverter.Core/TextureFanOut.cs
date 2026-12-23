@@ -124,7 +124,7 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
         private readonly CustomizationPathEndpoint _source;
         private readonly PenumbraMod _mod;
         private readonly TextureFanOutPlan _plan;
-        private readonly GearConversionPlanner.LocalAllocator _locals;
+        private readonly LocalAllocator _locals;
         private readonly ModFolder _folder;
         private readonly Dictionary<CustomizationPathEndpoint, HashSet<string>> _targetKeys = new();
         private readonly Dictionary<(string Local, CustomizationPathEndpoint Target), string?> _materials = new();
@@ -467,7 +467,7 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
             dictionary[key] = value;
             Held(dictionary).Add(GamePath.Normalize(key));
             _plan.Outputs.Add(new TextureFanOutOutput(scope, GamePath.Normalize(key), entry.IsSwap ? null : value));
-            _plan.Changes.Add(new GearPlanChange(category, scope, GamePath.Normalize(entry.Key), GamePath.Normalize(key)));
+            _plan.Changes.Add(new PlanChange(category, scope, GamePath.Normalize(entry.Key), GamePath.Normalize(key)));
         }
 
         /// <summary>

@@ -429,7 +429,7 @@ internal static partial class GearConversionTests
         var model = MdlFile.Read(WrittenModel(plan));
         Assert.Equal(new[] { "/mt_c0201a0020_nek_a.mtrl" }, model.Materials.ToArray());
         Assert.Equal(new[] { 0, 0 }, model.Meshes.Select(m => (int)m.MaterialIndex).ToArray());
-        Assert.True(plan.Changes.Contains(new GearPlanChange("Model", "Default: top.mdl", "/mt_c0201a0020_nek_b.mtrl", "unused material dropped")),
+        Assert.True(plan.Changes.Contains(new PlanChange("Model", "Default: top.mdl", "/mt_c0201a0020_nek_b.mtrl", "unused material dropped")),
             string.Join("; ", plan.Changes));
         Says(plan, "unused_material_kept");
     }
@@ -546,7 +546,7 @@ internal static partial class GearConversionTests
         var copy = plan.Files.Single(f => f.Destination == GamePath.ToLocal(SharedMaterial));
         Assert.Equal($"game file {swapped}, references retargeted", copy.Reason);
         Assert.Equal(new[] { TopTexture.Replace("_top", "_glv") }, MtrlFile.ReadTexturePaths(copy.Content!).ToArray());
-        Assert.True(plan.Changes.Contains(new GearPlanChange("File swap", "Default", SharedMaterial, SharedMaterial)), string.Join("; ", plan.Changes));
+        Assert.True(plan.Changes.Contains(new PlanChange("File swap", "Default", SharedMaterial, SharedMaterial)), string.Join("; ", plan.Changes));
 
         plan = PlanItem(mod, game, Top, gloves, ConversionOutputMode.AddToMod);
         NothingBlocks(plan);
@@ -678,7 +678,7 @@ internal static partial class GearConversionTests
         const string effect = "chara/equipment/e0300/vfx/eff/ve0005.avfx";
         Assert.Equal(GamePath.ToLocal(effect), plan.Result.Default.FileEntries().Single(e => e.Key == effect).Local);
         Assert.True(plan.Files.Single(f => f.Destination == GamePath.ToLocal(effect)).Content is [1, 2, 3], "the game's effect is copied");
-        Assert.True(plan.Changes.Contains(new GearPlanChange("Game dependency", "Default", $"{TopRoot}/vfx/eff/ve0005.avfx", "copied from the game")),
+        Assert.True(plan.Changes.Contains(new PlanChange("Game dependency", "Default", $"{TopRoot}/vfx/eff/ve0005.avfx", "copied from the game")),
             string.Join("; ", plan.Changes));
         Says(plan, "material_animation", "The source variant uses material animation 2; animation files are not relocated.");
     }
@@ -958,7 +958,7 @@ internal static partial class GearConversionTests
         var plan = PlanRace(mod.Path, HatGame(), GearSlot.Head, 350, 101, 1401, ConversionOutputMode.InPlace);
         NothingBlocks(plan);
         Assert.Equal(new[] { "Eqdp AuRa Female Head 350 = 3" }, MetadataOf(plan.Result.Default, "Eqdp"));
-        Assert.True(plan.Changes.Contains(new GearPlanChange("Metadata", "Default", "Au Ra Female model shipped by the mod",
+        Assert.True(plan.Changes.Contains(new PlanChange("Metadata", "Default", "Au Ra Female model shipped by the mod",
             "Eqdp[Slot=Head, SetId=350, Race=AuRa, Gender=Female] 3")), string.Join("; ", plan.Changes));
     }
 

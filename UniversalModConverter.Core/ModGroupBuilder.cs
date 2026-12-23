@@ -25,7 +25,7 @@ public static class ModGroupBuilder
     public static JsonObject OffOption() => Option(ModGroup.OffOptionName, string.Empty, new JsonObject());
 
     /// <summary>Adds a new group to <paramref name="mod"/>; returns the line the preview shows for it.</summary>
-    public static GearPlanChange Add(PenumbraMod mod, string name, string description, int priority, string type,
+    public static PlanChange Add(PenumbraMod mod, string name, string description, int priority, string type,
         JsonNode defaults, JsonArray options)
     {
         var node = new JsonObject
@@ -39,7 +39,7 @@ public static class ModGroupBuilder
             ["Options"] = options,
         };
         mod.Groups.Add(new ModGroup(node, mod.Groups.Count));
-        return new GearPlanChange("Group", name, $"new {type.ToLowerInvariant()}-select group",
+        return new PlanChange("Group", name, $"new {type.ToLowerInvariant()}-select group",
             $"{options.Count} option(s): " +
             string.Join(", ", options.OfType<JsonObject>().Select(o => Json.GetString(o["Name"]))));
     }

@@ -1,15 +1,8 @@
 namespace UniversalModConverter.Core;
 
-/// <summary>Writes a <see cref="GearConversionPlan"/> (or any <see cref="IModFilePlan"/>) to disk.</summary>
-public static class GearConversionExecutor
+/// <summary>Writes a plan to disk, whatever it converts (<see cref="IModFilePlan"/>).</summary>
+public static class ModPlanWriter
 {
-    /// <summary>
-    /// Some mods come split into packs, the models in one and their materials and textures in
-    /// another; a file missing from both the mod and the game usually means exactly that.
-    /// </summary>
-    public const string MergeHint =
-        " If a separate modpack supplies it (a base mod this one builds on, for example), combine the two with Merge modpacks first.";
-
     /// <summary>Creates the converted mod in <paramref name="outputDirectory"/> (which must be empty or absent).</summary>
     public static void WriteNewMod(IModFilePlan plan, string sourceDirectory, string outputDirectory,
         string displayName, Action<string>? log = null)

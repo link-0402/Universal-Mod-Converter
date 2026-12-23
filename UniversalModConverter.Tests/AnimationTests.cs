@@ -761,7 +761,7 @@ internal static partial class AnimationTests
             $"the face goes into a copy of its own, not the original: {edited.Local}");
         Assert.Equal(["cfxf_smile"], TmbTimeline.Parse(new PapFile(write.Content!).Timeline(0)).Faces);
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
         Assert.True(File.Exists(Path.Combine(mod.Path, "joy.pap")), "the original stays for \"-\"");
     }
@@ -862,7 +862,7 @@ internal static partial class AnimationTests
 
         var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
 
         var result = PenumbraMod.Load(output.Path);
         Assert.Equal(0, result.Groups.Count);
@@ -1929,8 +1929,8 @@ internal static partial class AnimationTests
 
         using var output = new TempDir(create: false);
         var written = mod.Path;
-        if (plan.Mode == ConversionOutputMode.NewMod) GearConversionExecutor.WriteNewMod(plan, mod.Path, written = output.Path, "Written");
-        else GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        if (plan.Mode == ConversionOutputMode.NewMod) ModPlanWriter.WriteNewMod(plan, mod.Path, written = output.Path, "Written");
+        else ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(written, plan).Count);
         foreach (var container in PenumbraMod.Load(written).Containers)
         foreach (var (key, local) in container.FileEntries())
@@ -2359,7 +2359,7 @@ internal static partial class AnimationTests
         var original = File.ReadAllBytes(Path.Combine(mod.Path, "walk.pap"));
         var plan = Planner(game).Plan(mod.Path, Smile(plain));
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
         Assert.True(original.SequenceEqual(File.ReadAllBytes(Path.Combine(mod.Path, "walk.pap"))), "the file the other keys play stays byte for byte");
         var result = PenumbraMod.Load(mod.Path);
@@ -2376,7 +2376,7 @@ internal static partial class AnimationTests
         var whole = Planner(game).Plan(all.Path, Smile(plain, sword, axe));
         Assert.True(!whole.HasBlockers, string.Join(" ", whole.Diagnostics.Select(d => d.Message)));
         Assert.Equal("walk.pap", GamePath.NormalizeLocal(whole.Files.Single().Destination));
-        GearConversionExecutor.ApplyInPlace(whole, all.Path);
+        ModPlanWriter.ApplyInPlace(whole, all.Path);
         Assert.Equal(["cfxf_smile"], Faces(all, "walk.pap"));
     }
     /// <summary>
@@ -2437,7 +2437,7 @@ internal static partial class AnimationTests
 
         var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
 
         var result = PenumbraMod.Load(output.Path);
         Assert.Equal(new[] { Loop5, Start5 }, result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
@@ -2465,7 +2465,7 @@ internal static partial class AnimationTests
         var request = SlotRequest(ConversionOutputMode.InPlace, ("Standing idle 5", Loop5, Start5));
         var plan = Planner(game).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         Assert.Equal(new[] { Loop5, Start5 }, files.Keys.Order().ToArray());
@@ -2482,7 +2482,7 @@ internal static partial class AnimationTests
                 .Add(toIdle.SourceLocations[0].Replace("pose03", "pose05"), toIdle.Variants[0].Locations.Values.Single()))] };
         plan = Planner(game).Plan(mod.Path, toIdle);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(new[] { Idle0 }, PenumbraMod.Load(mod.Path).Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToArray());
     }
 
@@ -2541,7 +2541,7 @@ internal static partial class AnimationTests
         };
         var plan = Planner(Game()).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Idle (slots)");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle (slots)");
 
         var result = PenumbraMod.Load(output.Path);
         Assert.Equal(0, result.Groups.Count);
@@ -2583,7 +2583,7 @@ internal static partial class AnimationTests
             Mirrored(Idle0),
         }.Order().ToArray(), written);
         Assert.True(plan.Files.All(f => f.Operation != LocalFileOperation.Delete), "The unchanged slot keeps using the source files.");
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
 
         // A file named with a suffix is not laid out like its game path, but its emote\ folder
@@ -2643,7 +2643,7 @@ internal static partial class AnimationTests
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
         Assert.Equal(new[] { Loop3, Loop5 }.Order().ToArray(),
             plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.True(File.Exists(Path.Combine(mod.Path, "a.pap")), "the original file stays");
 
         Definition(mod, """{"Files":{}}""",
@@ -2873,7 +2873,7 @@ internal static partial class AnimationTests
             "the default idle has no start, so the start is left out of that option");
         Assert.True(plan.Files.All(f => f.Operation != LocalFileOperation.Delete), "the idle's own files play in its own option");
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
     }
 
@@ -2901,7 +2901,7 @@ internal static partial class AnimationTests
 
         var plan = new AnimationConversionPlanner(game, _ => null, new FakeRetargeter()).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join(" ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Idle (slots)");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle (slots)");
 
         var result = PenumbraMod.Load(output.Path);
         Assert.Equal(0, result.Default.FileEntries().Count());
@@ -2961,7 +2961,7 @@ internal static partial class AnimationTests
         Assert.Equal(new[] { "-", "Standing idle 3" }, SlotOptions(lalafell).Keys.ToArray());
         Assert.Equal(0, Json.GetInt(lalafell.Node["DefaultSettings"], -1));
         Assert.True(plan.Files.All(f => f.Operation != LocalFileOperation.Delete), "the original file plays in its own slot's option");
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, AnimationConversionVerifier.Verify(mod.Path, plan).Count);
         Definition(mod, $$$"""{"Files":{"{{{Loop3}}}":"c0101\\loop.pap"}}""");
 
@@ -3148,7 +3148,7 @@ internal static partial class AnimationTests
         Assert.Equal(new[] { Loop3, target }, Keys(added));
 
         // Converting in place moves the animation from the source race to the target races.
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         Assert.Equal(new[] { target }, files.Keys.ToArray());
         Assert.Equal(@"c1101\loop.pap", files[target]);
@@ -3540,7 +3540,7 @@ internal static partial class AnimationTests
     private static int AnimationConversionVerifierIssues(TempDir mod, AnimationConversionPlan plan)
     {
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Verified");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Verified");
         return AnimationConversionVerifier.Verify(output.Path, plan).Count;
     }
 

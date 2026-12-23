@@ -92,7 +92,7 @@ public sealed class AnimationConversionPlanner(
         private readonly AnimationConversionRequest _request;
         private readonly PenumbraMod _mod;
         private readonly AnimationConversionPlan _plan;
-        private readonly GearConversionPlanner.LocalAllocator _locals;
+        private readonly LocalAllocator _locals;
         private readonly HashSet<string> _sources;
         private readonly PlanFiles _files;
         private readonly Dictionary<(string File, string Destination), (string Local, string Hash)> _written = new();
@@ -246,7 +246,7 @@ public sealed class AnimationConversionPlanner(
                 _context.AddFinalizerOnce("new-mod", mod =>
                 {
                     ModGroupPruning.Prune(mod, _mod, group => _plan.Changes.Add(
-                        new GearPlanChange("Group", group.Name, "option group", "not included (no converted animation)")),
+                        new PlanChange("Group", group.Name, "option group", "not included (no converted animation)")),
                         _context.KeptGroups());
                     mod.Meta.Remove("DefaultPreferredItems");
                     mod.Meta["Identifier"] = Guid.NewGuid().ToString();
@@ -516,7 +516,7 @@ public sealed class AnimationConversionPlanner(
 
             var container = Result.GetContainer(provider.Container.Address);
             MapFile(container, destination.GamePath, local, warn: !_sources.Contains(destination.Location));
-            _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Game path" : "Retarget", container.Label,
+            _plan.Changes.Add(new PlanChange(provider.RetargetedFrom == null ? "Game path" : "Retarget", container.Label,
                 GamePath.Normalize(provider.Key), destination.GamePath));
             return true;
         }
@@ -807,7 +807,7 @@ public sealed class AnimationConversionPlanner(
                 _placedVersions.Add((provider.Container.Address, GamePath.Normalize(provider.Key)));
             }
             fill.Files[destination.GamePath] = GamePath.ToLocal(local);
-            _plan.Changes.Add(new GearPlanChange(provider.RetargetedFrom == null ? "Option" : "Retarget",
+            _plan.Changes.Add(new PlanChange(provider.RetargetedFrom == null ? "Option" : "Retarget",
                 fill.Name, GamePath.Normalize(provider.Key), destination.GamePath));
             return true;
         }
@@ -1012,7 +1012,7 @@ public sealed class AnimationConversionPlanner(
             // A group lists its options as it was built: rebuilt, the result sees the new ones.
             Result.Groups[Result.Groups.IndexOf(group)] = new ModGroup(group.Node, group.Index);
             _context.AddFinalizer(mod => SortAddedOptions(mod, group.Node, options));
-            _plan.Changes.Add(new GearPlanChange("Group", group.Name, "option group",
+            _plan.Changes.Add(new PlanChange("Group", group.Name, "option group",
                 $"{options.Count} option(s) added: {string.Join(", ", options.Select(o => Json.GetString(o["Name"])))}"));
         }
 
@@ -1113,7 +1113,7 @@ public sealed class AnimationConversionPlanner(
             }
             if (files.Count > 0)
             {
-                _plan.Changes.Add(new GearPlanChange("Option", option, $"{files.Count} file(s)", "kept as they are"));
+                _plan.Changes.Add(new PlanChange("Option", option, $"{files.Count} file(s)", "kept as they are"));
                 _followerChanges++; // nothing written for the destinations
             }
             return files;
@@ -1201,7 +1201,7 @@ public sealed class AnimationConversionPlanner(
                 if (moves && !companion.From.Address.IsDefault) _movedCompanions.Add(companion);
             }
             if (added == 0) return;
-            _plan.Changes.Add(new GearPlanChange("Reference", scope,
+            _plan.Changes.Add(new PlanChange("Reference", scope,
                 $"{added} file(s) of {string.Join(", ", held.Select(c => $"'{c.From.Label}'").Distinct())}",
                 "kept beside the animation in each option: it plays them"));
             _followerChanges++; // nothing written for the destinations
@@ -1403,9 +1403,9 @@ public sealed class AnimationConversionPlanner(
                     _context.AddFinalizer(mod =>
                     {
                         if (ModGroupPruning.RemoveEmptied(mod, source) is { } removed)
-                            _plan.Changes.Add(new GearPlanChange("Group", removed, "option group", "removed (every version moved to the new groups)"));
+                            _plan.Changes.Add(new PlanChange("Group", removed, "option group", "removed (every version moved to the new groups)"));
                         else if (mod.Groups.FirstOrDefault(g => ReferenceEquals(g.Node, source)) is { } stays)
-                            _plan.Changes.Add(new GearPlanChange("Group", stays.Name, "option group",
+                            _plan.Changes.Add(new PlanChange("Group", stays.Name, "option group",
                                 "stays as it is: it holds more than the versions that moved"));
                     });
                 return;
@@ -1419,7 +1419,7 @@ public sealed class AnimationConversionPlanner(
             _context.AddFinalizer(mod =>
             {
                 if (NameAsSourceChoice(mod, sources[0], wanted, added) is { } changed)
-                    _plan.Changes.Add(new GearPlanChange("Group", changed.From, "option group", changed.Change));
+                    _plan.Changes.Add(new PlanChange("Group", changed.From, "option group", changed.Change));
             });
         }
 
@@ -1980,7 +1980,7 @@ public sealed class AnimationConversionPlanner(
                     if (!_request.KeepOriginal && output.Files is { } files && GamePath.FindKey(files, sourcePath) is { } old)
                         files.Remove(old);
                     _plan.Outputs.Add(new AnimationOutput(container.Label, destinationPath, written, AnimationConversionPlan.Hash(content)));
-                    _plan.Changes.Add(new GearPlanChange("Game path", container.Label, sourcePath, destinationPath));
+                    _plan.Changes.Add(new PlanChange("Game path", container.Label, sourcePath, destinationPath));
                 }
                 if (!moved)
                     Note("no_face_timeline",
@@ -2259,8 +2259,8 @@ public sealed class AnimationConversionPlanner(
                 _written[(provider.FullPath, provider.Path.GamePath)] = (local, hash);
                 _plan.Outputs.Add(new AnimationOutput(provider.Container.Label, provider.Path.GamePath, local, hash));
                 _plan.Changes.Add(label == null
-                    ? new GearPlanChange("Game path", provider.Container.Label, GamePath.Normalize(provider.Key), provider.Path.GamePath)
-                    : new GearPlanChange("Expression", provider.Container.Label, GamePath.Normalize(provider.Key), label));
+                    ? new PlanChange("Game path", provider.Container.Label, GamePath.Normalize(provider.Key), provider.Path.GamePath)
+                    : new PlanChange("Expression", provider.Container.Label, GamePath.Normalize(provider.Key), label));
             }
         }
 
@@ -2303,7 +2303,7 @@ public sealed class AnimationConversionPlanner(
                             : $"{RebuiltReason(provider, destination.Race)}, expression {label} attached");
                 files[destination.GamePath] = GamePath.ToLocal(local);
                 _plan.Outputs.Add(new AnimationOutput(scope, destination.GamePath, local, hash));
-                _plan.Changes.Add(new GearPlanChange("Expression", scope, GamePath.Normalize(provider.Key), label));
+                _plan.Changes.Add(new PlanChange("Expression", scope, GamePath.Normalize(provider.Key), label));
             }
             if (files.Count == 0) return;
 
@@ -2419,7 +2419,7 @@ public sealed class AnimationConversionPlanner(
             // The source's own key gives way to its copy without a word: it would have gone anyway.
             MapFile(container, destination.GamePath, local, warn: destination.GamePath != GamePath.Normalize(provider.Key));
             _plan.Outputs.Add(new AnimationOutput(container.Label, destination.GamePath, local, hash));
-            _plan.Changes.Add(new GearPlanChange("Retarget", container.Label, GamePath.Normalize(provider.Key), destination.GamePath));
+            _plan.Changes.Add(new PlanChange("Retarget", container.Label, GamePath.Normalize(provider.Key), destination.GamePath));
         }
 
         /// <summary>
@@ -2483,7 +2483,7 @@ public sealed class AnimationConversionPlanner(
                 if (GamePath.FindKey((companion.Swap ? output.FileSwaps : output.Files) ?? [], companion.Path) != null ||
                     (companion.Swap ? companion.Target : OutputLocal(companion)) is not { } target) continue;
                 (companion.Swap ? output.GetOrCreateFileSwaps() : output.GetOrCreateFiles())[companion.Path] = target;
-                _plan.Changes.Add(new GearPlanChange("Reference", companion.From.Label, companion.Path, "kept: the animation plays it"));
+                _plan.Changes.Add(new PlanChange("Reference", companion.From.Label, companion.Path, "kept: the animation plays it"));
             }
         }
 

@@ -252,7 +252,7 @@ internal static partial class GearConversionTests
             Assert.True(keys.Contains("chara/equipment/e0300/material/v0001/mt_c0201e0300_top_a.mtrl"),
                 $"the original colour's material is copied from the game: {string.Join(", ", keys)}");
             using var output = new TempDir(create: false);
-            GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Colours");
+            ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Colours");
             var issues = GearConversionVerifier.Verify(output.Path, request.Target, request.Source, game);
             Assert.True(issues.Count == 0, string.Join("; ", issues.Select(i => i.Message)));
         }
@@ -297,8 +297,8 @@ internal static partial class GearConversionTests
                 Assert.Equal(source, PenumbraMod.Serialize(plan.Result.Groups[0].Node));
 
             using var output = new TempDir(create: false);
-            if (mode.IsNewMod()) GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Toggles");
-            else GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+            if (mode.IsNewMod()) ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Toggles");
+            else ModPlanWriter.ApplyInPlace(plan, mod.Path);
             var issues = GearConversionVerifier.Verify(mode.IsNewMod() ? output.Path : mod.Path, request.Target, null, game);
             Assert.True(issues.Count == 0, $"{mode}: " + string.Join("; ", issues.Select(i => i.Message)));
         }
@@ -449,8 +449,8 @@ internal static partial class GearConversionTests
             var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
             Assert.True(!plan.HasBlockers, $"{mode}: " + string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
             using var output = new TempDir(create: false);
-            if (mode.IsNewMod()) GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Swapped");
-            else GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+            if (mode.IsNewMod()) ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Swapped");
+            else ModPlanWriter.ApplyInPlace(plan, mod.Path);
             var written = mode.IsNewMod() ? output.Path : mod.Path;
 
             var result = PenumbraMod.Load(written).Default;
@@ -619,7 +619,7 @@ internal static partial class GearConversionTests
 
             if (!mode.IsNewMod()) continue;
             using var output = new TempDir(create: false);
-            GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Crown Earrings");
+            ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Crown Earrings");
             var written = PenumbraMod.Load(output.Path).Groups.Single(g => g.Name == "VFX").Containers
                 .Single(c => c.Label.EndsWith("Blue", StringComparison.Ordinal)).FileEntries()
                 .Single(e => GamePath.Normalize(e.Key) == effect).Local;
@@ -708,7 +708,7 @@ internal static partial class GearConversionTests
         Assert.True(models.All(m => m.GenderRace != 101), "no vanilla model is added for a race the mod does not cover");
 
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Converted");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Converted");
         GearOutputModels.ApplyRemovals(output.Path,
             new Dictionary<string, MeshRemoval> { [converted.Local] = new([1], converted.Groups.Count) });
 
@@ -1320,7 +1320,7 @@ internal static partial class GearConversionTests
         Assert.Equal(plan.Fingerprint(), plan.Fingerprint());
 
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Converted");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Converted");
         var meta = Read(output.Path, "meta.json");
         Assert.Equal(4, meta["FileVersion"]!.GetValue<int>());
         Assert.Equal("Converted", meta["Name"]!.GetValue<string>());
@@ -1413,7 +1413,7 @@ internal static partial class GearConversionTests
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => e.Key, e => e.Local);
         Assert.True(!files.ContainsKey($"{root}/texture/v01_c0201e0100_lining_n_123.tex"), "the untagged texture's source path is gone");
@@ -1459,7 +1459,7 @@ internal static partial class GearConversionTests
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => e.Key, e => e.Local);
         Assert.Equal("ring.mtrl", files[$"{root}/material/v0001/mt_c0201a0100_rir_a.mtrl"]);
@@ -1509,7 +1509,7 @@ internal static partial class GearConversionTests
             ConversionOutputMode.InPlace);
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var result = PenumbraMod.Load(mod.Path);
         var files = result.Default.FileEntries().ToDictionary(e => e.Key, e => e.Local);
@@ -1606,7 +1606,7 @@ internal static partial class GearConversionTests
         Assert.True(merged.Fingerprint() != Plan(bodyFirst: false).Fingerprint(),
             "reordering the run must invalidate its fingerprint");
 
-        GearConversionExecutor.ApplyInPlace(merged, mod.Path);
+        ModPlanWriter.ApplyInPlace(merged, mod.Path);
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries()
             .ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         Assert.True(files.ContainsKey("chara/equipment/e0300/model/c0201e0300_top.mdl"), "the first conversion survived");
@@ -1878,7 +1878,7 @@ internal static partial class GearConversionTests
         // Each slot's conversion found the other still loading what they share; with both gone, nothing does.
         var changes = merged.Entries.SelectMany(e => ((GearConversionPlan)e.Plan!).Changes).Select(c => c.To).ToList();
         Assert.True(changes.All(c => !c.Contains("stays as well")), string.Join("; ", changes));
-        GearConversionExecutor.ApplyInPlace(merged, mod.Path);
+        ModPlanWriter.ApplyInPlace(merged, mod.Path);
         var files = PenumbraMod.Load(mod.Path).Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         Assert.True(files.Keys.All(k => !k.StartsWith("chara/equipment/e0100/", StringComparison.Ordinal)),
             $"nothing of the source is left: {string.Join(", ", files.Keys)}");
@@ -1964,7 +1964,7 @@ internal static partial class GearConversionTests
         Assert.True(plan.Files.All(f => f.Operation == LocalFileOperation.Write),
             string.Join("; ", plan.Files.Select(f => $"{f.Operation} {f.Destination}")));
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         var result = PenumbraMod.Load(mod.Path);
         var files  = result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
 
@@ -2025,7 +2025,7 @@ internal static partial class GearConversionTests
         Assert.Equal("chara/equipment/e0060/model/c0101e0060_met.mdl",
             plan.GamePathMap["chara/accessory/a0050/model/c0101a0050_rir.mdl"]);
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Ring Hat");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Ring Hat");
         var converted = PenumbraMod.Load(output.Path);
         var imc = converted.Default.Manipulations!.OfType<JsonObject>().Single(m => m["Type"]!.GetValue<string>() == "Imc");
         Assert.Equal("Equipment", imc["Manipulation"]!["ObjectType"]!.GetValue<string>());
@@ -2083,7 +2083,7 @@ internal static partial class GearConversionTests
         Assert.True(note.Contains("atr_nv_b, atr_nv_c, atr_nv_d") && !note.Contains("atr_nv_a") &&
                     note.Contains("Enable Custom Shape and Attribute Support"), note);
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         var result = PenumbraMod.Load(mod.Path);
         var files = result.Default.FileEntries().ToDictionary(e => GamePath.Normalize(e.Key), e => e.Local);
         var model = MdlFile.Read(File.ReadAllBytes(Path.Combine(mod.Path,
@@ -2159,7 +2159,7 @@ internal static partial class GearConversionTests
             plan.Changes.Where(c => c.Category == "Part tag").Select(c => $"{c.From}>{c.To}").ToArray());
 
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Earring Top");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Earring Top");
         var converted = PenumbraMod.Load(output.Path);
         var model = MdlFile.Read(File.ReadAllBytes(Path.Combine(output.Path, GamePath.ToLocal(converted.Default.FileEntries()
             .Single(e => GamePath.Normalize(e.Key) == "chara/equipment/e0300/model/c0201e0300_top.mdl").Local))));
@@ -2226,7 +2226,7 @@ internal static partial class GearConversionTests
         Assert.True(plan.Diagnostics.Single(d => d.Code == "accessory_part_tags").Message.Contains("atr_nv_b"));
 
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Both Necklace");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Both Necklace");
         var converted = PenumbraMod.Load(output.Path);
         var merged = MdlFile.Read(File.ReadAllBytes(Path.Combine(output.Path, GamePath.ToLocal(converted.Default.FileEntries()
             .Single(e => GamePath.Normalize(e.Key) == "chara/accessory/a0060/model/c0201a0060_nek.mdl").Local))));
@@ -2434,7 +2434,7 @@ internal static partial class GearConversionTests
         var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
         Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
         Assert.True(plan.Diagnostics.Any(d => d.Code == "missing_local_file"), "missing files are reported");
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
 
         var meta = Read(mod.Path, "meta.json");
         Assert.Equal(4, meta["FileVersion"]!.GetValue<int>());
@@ -2519,7 +2519,7 @@ internal static partial class GearConversionTests
         Assert.Equal(new ConvertedOptionPlacement("Body", "Target body", TurnedMulti: true, NewGroup: false), plan.ConvertedPlacement);
         Assert.True(output.SourceFile != null, "the model's source file follows it into the option");
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         var result = PenumbraMod.Load(mod.Path);
         Assert.True(result.Groups.All(g => g.Name != ConvertedOption.GroupName), "the option goes beside the original's");
         var group = result.Groups.Single(g => g.Name == "Body");
@@ -2575,7 +2575,7 @@ internal static partial class GearConversionTests
         Assert.True(!plan.HasBlockers, string.Join("; ", plan.Diagnostics.Select(d => d.Message)));
         Assert.True(plan.Diagnostics.Any(d => d.Code == "converted_option_refused"), "the plan says why nothing moved");
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         var result = PenumbraMod.Load(mod.Path);
         Assert.True(result.Groups.All(g => g.Name != ConvertedOption.GroupName), "no group for files that stay");
         foreach (var option in result.Groups.Single().Containers)

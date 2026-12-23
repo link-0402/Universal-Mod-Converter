@@ -603,7 +603,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     }
                     else if (!_files.ContainsKey(path) && !_swaps.ContainsKey(path))
                         Warn("missing_material",
-                            $"{origin} uses '{material}', but {path} exists neither in the mod nor in the game." + GearConversionExecutor.MergeHint);
+                            $"{origin} uses '{material}', but {path} exists neither in the mod nor in the game." + PlanDiagnostic.MergeHint);
                 }
                 _modelMaterials.Add(path);
                 Enqueue(path);
@@ -648,7 +648,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private void Generate(string path, byte[] bytes)
         {
             _generated[path] = bytes;
-            _plan.Changes.Add(new GearPlanChange("Game dependency", "Default", path, "copied from the game"));
+            _plan.Changes.Add(new PlanChange("Game dependency", "Default", path, "copied from the game"));
             // A path visited before its vanilla copy existed must be traced again.
             _visited.Remove(path);
             Enqueue(path);
@@ -755,7 +755,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     }
                     var output = replacements.Count > 0 ? ResourceReferences.Rewrite(path, bytes, replacements) : bytes;
                     foreach (var (from, to) in replacements)
-                        _plan.Changes.Add(new GearPlanChange("Reference", origin, from, to));
+                        _plan.Changes.Add(new PlanChange("Reference", origin, from, to));
                     if (path.EndsWith(".mdl", StringComparison.Ordinal) && _race != null)
                         output = Reshape(origin, output);
                     else if (path.EndsWith(".mdl", StringComparison.Ordinal))
@@ -816,7 +816,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             }
 
             foreach (var (from, to) in renames)
-                _plan.Changes.Add(new GearPlanChange("Part tag", origin, from,
+                _plan.Changes.Add(new PlanChange("Part tag", origin, from,
                     merged.Contains(to) ? $"{to} (merged with the {to} the model already had)" : to));
             if (_tgt.IsAccessory && !_src.IsAccessory)
                 _accessoryTags.UnionWith(renames.Values.Where(t => !t.EndsWith("_a", StringComparison.Ordinal)));
@@ -864,7 +864,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             try
             {
                 var rebuilt = model.WriteRebuilt();
-                _plan.Changes.Add(new GearPlanChange("Model", origin, string.Join(", ", unused), "unused material dropped"));
+                _plan.Changes.Add(new PlanChange("Model", origin, string.Join(", ", unused), "unused material dropped"));
                 return rebuilt;
             }
             catch (InvalidDataException ex)
@@ -1010,7 +1010,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var newLocal = InPlaceLocal(provider, usage, rewritten, locals, localTargets);
                     if (Place(container.GetOrCreateFiles(), target, GamePath.ToLocal(newLocal), GamePath.NormalizeLocal, original.Label)
                         is not { } placed) continue;
-                    _plan.Changes.Add(new GearPlanChange("Game path", original.Label, key,
+                    _plan.Changes.Add(new PlanChange("Game path", original.Label, key,
                         Moves(path) ? placed
                         : KeepsSource ? $"{placed} (added; the original stays)"
                         : placed + KeptNote));
@@ -1030,7 +1030,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var placed = copy != null
                         ? Place(container.GetOrCreateFiles(), target, copy, GamePath.NormalizeLocal, original.Label)
                         : Place(container.GetOrCreateFileSwaps(), target, value, GamePath.Normalize, original.Label);
-                    if (placed != null) _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, placed));
+                    if (placed != null) _plan.Changes.Add(new PlanChange("File swap", original.Label, key, placed));
                 }
             }
 
@@ -1114,7 +1114,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 if (_plan.ModelSources.Remove((from, path), out var model))
                     _plan.ModelSources.TryAdd((outcome.Option, path), model);
             _plan.ConvertedPlacement = outcome.Placement;
-            _plan.Changes.Add(new GearPlanChange("Group", outcome.Label!,
+            _plan.Changes.Add(new PlanChange("Group", outcome.Label!,
                 $"{Plural(outcome.MovedFiles.Select(f => f.GamePath).Distinct().Count(), "new file")}" +
                 (outcome.Manipulations > 0 ? $", {Plural(outcome.Manipulations, "metadata entry", "metadata entries")}" : string.Empty),
                 "in the converted item's own option, switched on" +
@@ -1322,7 +1322,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var newLocal = NewModLocal(provider, rename: converted, useRewritten: owned);
                     if (Place(container.GetOrCreateFiles(), newKey, GamePath.ToLocal(newLocal), GamePath.NormalizeLocal, original.Label)
                         is { } placed && converted)
-                        _plan.Changes.Add(new GearPlanChange("Game path", original.Label, key, placed));
+                        _plan.Changes.Add(new PlanChange("Game path", original.Label, key, placed));
                 }
 
                 foreach (var (key, value) in original.SwapEntries())
@@ -1334,7 +1334,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var placed = owned && SwapCopy(path, new SwapProvider(original, key, value), newKey, rewritten) is { } copy
                         ? Place(container.GetOrCreateFiles(), newKey, copy, GamePath.NormalizeLocal, original.Label)
                         : Place(container.GetOrCreateFileSwaps(), newKey, value, GamePath.Normalize, original.Label);
-                    if (placed != null && newKey != path) _plan.Changes.Add(new GearPlanChange("File swap", original.Label, key, placed));
+                    if (placed != null && newKey != path) _plan.Changes.Add(new PlanChange("File swap", original.Label, key, placed));
                 }
             }
 
@@ -1461,7 +1461,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                         break;
                     case RetargetKind.OtherVariant:
                         if (keepUnrelated) kept.Add(manipulation);
-                        else _plan.Changes.Add(new GearPlanChange("Metadata", original.Label,
+                        else _plan.Changes.Add(new PlanChange("Metadata", original.Label,
                             GearManipulations.Describe(manipulation), "dropped (other source variant)"));
                         break;
                     case RetargetKind.NotTransferable:
@@ -1476,7 +1476,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                         {
                             // Of several entries that come to the same identity, the first counts.
                             if (seen.Add((original.Address, GearManipulations.Identity(item)))) converted.Add(item);
-                            _plan.Changes.Add(new GearPlanChange("Metadata", original.Label,
+                            _plan.Changes.Add(new PlanChange("Metadata", original.Label,
                                 GearManipulations.Describe(manipulation), GearManipulations.Describe(item)));
                         }
                         break;
@@ -1549,7 +1549,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             {
                 if (!existing.Add(GearManipulations.Identity(manipulation))) return;
                 added.Add(manipulation);
-                _plan.Changes.Add(new GearPlanChange("Metadata", "Default", note, GearManipulations.Describe(manipulation)));
+                _plan.Changes.Add(new PlanChange("Metadata", "Default", note, GearManipulations.Describe(manipulation)));
             }
         }
 
@@ -1612,7 +1612,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     var identity = GearManipulations.Identity(entry);
                     if (own.OfType<JsonObject>().Any(m => GearManipulations.Identity(m) == identity)) continue;
                     own.Add(entry.DeepClone());
-                    _plan.Changes.Add(new GearPlanChange("Metadata", holder.Label, note, GearManipulations.Describe(entry)));
+                    _plan.Changes.Add(new PlanChange("Metadata", holder.Label, note, GearManipulations.Describe(entry)));
                 }
             }
         }
@@ -1714,7 +1714,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                         node["OnlyAttributes"] = false;
                         node["DefaultEntry"] = (_targetImc.TryGetValue(TargetVariant, out var own) ? look with { SoundId = own.SoundId } : look).ToJson();
                     }
-                    _plan.Changes.Add(new GearPlanChange("IMC group", group.Name, Describe(_src), Describe(_tgt with { Variant = TargetVariant })));
+                    _plan.Changes.Add(new PlanChange("IMC group", group.Name, Describe(_src), Describe(_tgt with { Variant = TargetVariant })));
                     if (KeepsSource)
                     {
                         KeepOrder(group, node, result);
@@ -1771,7 +1771,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         private void PruneGroups(PenumbraMod result)
             => ModGroupPruning.Prune(result, _mod, group => _plan.Changes.Add(
-                new GearPlanChange("Group", group.Name, "option group", "not included (no converted content)")), _context.KeptGroups());
+                new PlanChange("Group", group.Name, "option group", "not included (no converted content)")), _context.KeptGroups());
 
         // ── Race conversion ─────────────────────────────────────────────────
 
@@ -1824,7 +1824,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 var model = MdlFile.Read(data);
                 var report = MdlRaceConverter.Convert(model, _route!.Materialize(model.Bones));
                 var output = model.Write();
-                _plan.Changes.Add(new GearPlanChange("Model", origin, RaceNames.Name(from),
+                _plan.Changes.Add(new PlanChange("Model", origin, RaceNames.Name(from),
                     $"reshaped for {RaceNames.Name(to)} ({report.VertexCount} vertices)"));
                 var unresolved = report.BoneResolutions.Where(r => r.Strategy == BoneResolutionStrategy.Identity)
                     .Select(r => r.Bone).Distinct().Order(StringComparer.Ordinal).ToList();
@@ -1948,7 +1948,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     $"{RaceNames.Name(from)} or {RaceNames.Name(to)}; the model may not show for {RaceNames.Name(to)}.");
                 return;
             }
-            _plan.Changes.Add(new GearPlanChange("Extra skeleton", "Default", $"{RaceNames.Name(from)} {name}",
+            _plan.Changes.Add(new PlanChange("Extra skeleton", "Default", $"{RaceNames.Name(from)} {name}",
                 $"copied for {RaceNames.Name(to)}, who has none"));
             Warn("race_skeleton_copied",
                 $"{RaceNames.Name(to)} has no extra skeleton {name} of its own, so the {RaceNames.Name(from)} one is copied " +
@@ -2014,7 +2014,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                 copy["Manipulation"]!["Gender"] = gender;
                 converted.Add(copy);
                 if (keepUnrelated && KeepsSource) kept.Add(manipulation);
-                _plan.Changes.Add(new GearPlanChange("Metadata", original.Label, GearManipulations.Describe(manipulation),
+                _plan.Changes.Add(new PlanChange("Metadata", original.Label, GearManipulations.Describe(manipulation),
                     GearManipulations.Describe(copy) + (keepUnrelated && !KeepsSource ? " (moved with the model)" : string.Empty)));
             });
         }
@@ -2046,7 +2046,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     if (Json.TryGetInt(own["Manipulation"]!["Entry"], out var entry) && !GameMetadata.EqdpHasModel((ushort)entry, _src.Slot))
                     {
                         own["Manipulation"]!["Entry"] = Json.SameKindNumber(own["Manipulation"]!["Entry"], entry | 2 << shift);
-                        _plan.Changes.Add(new GearPlanChange("Metadata", holder.Label, $"{RaceNames.Name(to)} model shipped by the mod",
+                        _plan.Changes.Add(new PlanChange("Metadata", holder.Label, $"{RaceNames.Name(to)} model shipped by the mod",
                             GearManipulations.Describe(own)));
                     }
                 }
@@ -2060,7 +2060,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             void Add(ModContainer holder, JsonObject manipulation, string note)
             {
                 holder.GetOrCreateManipulations().Add(manipulation);
-                _plan.Changes.Add(new GearPlanChange("Metadata", holder.Label, note, GearManipulations.Describe(manipulation)));
+                _plan.Changes.Add(new PlanChange("Metadata", holder.Label, note, GearManipulations.Describe(manipulation)));
             }
         }
 
@@ -2075,55 +2075,5 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private void Block(string code, string message) => _plan.Report(code, message, true);
 
         private static string Describe(GearItem item) => $"{item.Slot} {item.PathEndpoint.Token} (variant {item.Variant})";
-    }
-
-    /// <summary>Hands out unique mod-relative destinations (case-insensitive, like Windows).</summary>
-    internal sealed class LocalAllocator
-    {
-        private readonly string? _root;
-        private readonly bool _reuseReleased;
-        private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>Names of files that move away, which are still there while the conversion is planned.</summary>
-        private readonly HashSet<string> _released = new(StringComparer.OrdinalIgnoreCase);
-
-        /// <param name="existingRoot">
-        /// The folder whose files keep their names, or null for a new one. It is asked about each name
-        /// wanted: listing it takes seconds for a mod with tens of thousands of folders.
-        /// </param>
-        /// <param name="reuseReleased">
-        /// False when several conversions share the allocator. A name one of them vacates must
-        /// not be handed to another, or the second would write over a file the first still moves.
-        /// </param>
-        public LocalAllocator(string? existingRoot, bool reuseReleased = true)
-        {
-            _root = existingRoot;
-            _reuseReleased = reuseReleased;
-        }
-
-        /// <summary>Reserves <paramref name="wanted"/> (or a numbered variant). <paramref name="self"/> may be reused.</summary>
-        public string Reserve(string wanted, string? self)
-        {
-            wanted = GamePath.ToLocal(wanted);
-            var candidate = wanted;
-            for (var i = 2; !string.Equals(candidate, self, StringComparison.OrdinalIgnoreCase) && IsTaken(candidate); i++)
-                candidate = AppendNumber(wanted, i);
-            _taken.Add(candidate);
-            return candidate;
-        }
-
-        public void Release(string path)
-        {
-            if (!_reuseReleased) return;
-            _taken.Remove(path);
-            _released.Add(path);
-        }
-
-        private bool IsTaken(string path)
-            => _taken.Contains(path) || _root != null && !_released.Contains(path) && File.Exists(Path.Combine(_root, path));
-
-        private static string AppendNumber(string path, int number)
-            => Path.Combine(Path.GetDirectoryName(path) ?? string.Empty,
-                $"{Path.GetFileNameWithoutExtension(path)}_{number}{Path.GetExtension(path)}");
     }
 }

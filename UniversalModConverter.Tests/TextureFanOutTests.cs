@@ -219,7 +219,7 @@ internal static class TextureFanOutTests
         Assert.Equal("gen3/norm.tex", Json.GetString(options[1].Files![SkinNorm.Replace("c0201", "c1801")]));
         Assert.Equal("gen3/norm.tex", Json.GetString(options[1].Files![SkinNorm]));
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         var applied = PenumbraMod.Load(mod.Path);
         Assert.Equal(3, applied.Groups[0].Containers[0].Files!.Count);
         Assert.Equal(0, plan.Verify(mod.Path).Count);
@@ -322,7 +322,7 @@ internal static class TextureFanOutTests
         Assert.Equal(1, plan.Result.Default.Files!.Count);
         Assert.Equal(3, plan.Result.Groups[0].Containers.Count);
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(8, PenumbraMod.Load(mod.Path).Groups.Count);
         Assert.Equal(0, plan.Verify(mod.Path).Count);
     }
@@ -370,7 +370,7 @@ internal static class TextureFanOutTests
             MtrlFile.ReadTexturePaths(plan.Files.Single(f => f.Destination == vieraLocal).Content!).ToArray());
         Assert.True(plan.Diagnostics.Any(d => d.Code == "material_texture_missing" && !d.IsBlocker), "the kept path is noted");
 
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(0, plan.Verify(mod.Path).Count);
         Assert.True(File.Exists(Path.Combine(mod.Path, auRaLocal)), "the material copy is written");
     }

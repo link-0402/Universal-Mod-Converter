@@ -62,7 +62,7 @@ public sealed partial class ModConverterService
             Log($"Staging complete mod shadow: {stageDir}");
             CopyDirectory(sourceDir, stageDir);
             if (task.FilePlan is { } plan)
-                GearConversionExecutor.ApplyInPlace(plan, stageDir, Log);
+                ModPlanWriter.ApplyInPlace(plan, stageDir, Log);
             else if (task.IsQueue)
                 // A customization run: each conversion added in turn, as its plan was checked.
                 foreach (var entry in task.Entries.Where(e => e.Enabled && !e.Rejected))
@@ -240,11 +240,11 @@ public sealed partial class ModConverterService
                 // A fan-out keeps its source, so the new mod is all of this one plus the added
                 // paths; a new mod keeping the whole mod is this one converted as in place.
                 CopyDirectory(task.ModDirectory, stageDir);
-                GearConversionExecutor.ApplyInPlace(copied, stageDir, Log);
+                ModPlanWriter.ApplyInPlace(copied, stageDir, Log);
                 UpdateMetaJsonName(stageDir, modDisplayName, Log);
             }
             else if (task.FilePlan is { } plan)
-                GearConversionExecutor.WriteNewMod(plan, task.ModDirectory, stageDir, modDisplayName, Log);
+                ModPlanWriter.WriteNewMod(plan, task.ModDirectory, stageDir, modDisplayName, Log);
             else if (task.IsQueue)
                 throw new InvalidOperationException("Several hair, face, tail, ear and skin conversions can only be added to this mod.");
             else

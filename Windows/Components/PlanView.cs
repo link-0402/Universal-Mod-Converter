@@ -301,7 +301,7 @@ internal sealed class PlanView(ConverterSession session)
     {
         if (task.Entries.Any(e => CustomizationKinds.IsCustomization(e.Kind))) return BuildCustomizationRun(task);
 
-        var changes = new List<GearPlanChange>();
+        var changes = new List<PlanChange>();
         var files   = new List<PlannedFileOperation>();
         var gear    = false;
         foreach (var entry in task.Entries.Where(e => !e.Rejected))
@@ -317,7 +317,7 @@ internal sealed class PlanView(ConverterSession session)
         return BuildGear(changes, files, gear ? GearSections : AnimationSections);
     }
 
-    private static List<Section> BuildGear(IReadOnlyList<GearPlanChange> changes, IReadOnlyList<PlannedFileOperation> files,
+    private static List<Section> BuildGear(IReadOnlyList<PlanChange> changes, IReadOnlyList<PlannedFileOperation> files,
         (string Category, string Title)[]? categories = null)
     {
         categories ??= GearSections;

@@ -114,7 +114,15 @@ public enum ConversionResultStatus
     Failed,
 }
 
-public sealed record PlanDiagnostic(string Code, string Message, bool IsBlocker);
+public sealed record PlanDiagnostic(string Code, string Message, bool IsBlocker)
+{
+    /// <summary>
+    /// Some mods come split into packs, the models in one and their materials and textures in
+    /// another; a file missing from both the mod and the game usually means exactly that.
+    /// </summary>
+    public const string MergeHint =
+        " If a separate modpack supplies it (a base mod this one builds on, for example), combine the two with Merge modpacks first.";
+}
 
 public sealed record ConversionOperation(
     string Category,

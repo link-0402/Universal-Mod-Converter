@@ -471,7 +471,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                             if (source.Kind == AssetKind.Hair && !material.Contains($"h{source.ModelId:D4}", StringComparison.OrdinalIgnoreCase)) continue;
                             task.Diagnostics.Add(new PlanDiagnostic("missing_material_dependency",
                                 $"Material '{sourcePath}' required by '{Path.GetFileName(file)}' could not be read." +
-                                GearConversionExecutor.MergeHint, true));
+                                PlanDiagnostic.MergeHint, true));
                             continue;
                         }
                         // Moving only the MDL reference would silently substitute a target game's

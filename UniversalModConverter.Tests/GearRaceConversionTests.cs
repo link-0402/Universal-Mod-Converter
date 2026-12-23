@@ -437,7 +437,7 @@ internal static partial class GearConversionTests
             $"the second variant's material comes along: {string.Join(", ", keys)}");
         Assert.True(!keys.Contains($"{HatRoot}/material/v0002/mt_c0101e0350_met_z.mtrl"), "a material the model does not name is left out");
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Hat");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Hat");
         var issues = GearConversionVerifier.Verify(output.Path, new GearItem(GearSlot.Head, 350, 1), null, game, 1401);
         Assert.True(issues.Count == 0, string.Join("; ", issues.Select(i => i.Message)));
     }

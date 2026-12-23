@@ -32,7 +32,7 @@ public sealed class ModPlanContext
         Mode = mode;
         Source = PenumbraMod.Load(ModDirectory);
         Result = mode.IsNewMod() ? Source.CloneStructure() : Source.Clone();
-        Locals = new GearConversionPlanner.LocalAllocator(mode.IsNewMod() ? null : ModDirectory, reuseReleased: !shared);
+        Locals = new LocalAllocator(mode.IsNewMod() ? null : ModDirectory, reuseReleased: !shared);
         foreach (var file in PenumbraMod.DefinitionFiles(ModDirectory).Where(File.Exists))
             InputFiles.Add(Path.GetFullPath(file));
     }
@@ -53,7 +53,7 @@ public sealed class ModPlanContext
     /// <summary>Absolute paths of every source file the run was derived from.</summary>
     public HashSet<string> InputFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    internal GearConversionPlanner.LocalAllocator Locals { get; }
+    internal LocalAllocator Locals { get; }
 
     /// <summary>
     /// Where the result already holds an unchanged copy of the mod file at

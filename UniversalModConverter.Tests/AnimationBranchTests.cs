@@ -285,7 +285,7 @@ internal static partial class AnimationTests
             Move(source, Pap(101, Box).GamePath, ConversionOutputMode.NewMod) with { SourceRace = 1101, TargetRaces = [801, 1001], IncludeSourceRace = false });
         Assert.True(!plan.HasBlockers, string.Join(" ", Said(plan)));
         Assert.Equal(new[] { Pap(101, Box).GamePath }, Keys(plan));
-        Assert.Equal(new[] { new GearPlanChange("Retarget", "Default", source, Pap(101, Box).GamePath) }, [.. plan.Changes]);
+        Assert.Equal(new[] { new PlanChange("Retarget", "Default", source, Pap(101, Box).GamePath) }, [.. plan.Changes]);
         Assert.Equal(1, plan.Outputs.Count);
         Assert.Equal(new[] { "Miqo'te Female plays the Midlander Male file for emote/loop_emot14_loop, so its animation goes there, built for Midlander Male." },
             plan.Diagnostics.Where(d => d.Code == "borrowed_file").Select(d => d.Message));
@@ -625,7 +625,7 @@ internal static partial class AnimationTests
             new AnimationConversionRequest([Pap(101, Cheer).Location, Pap(101, start).Location], AnimationOperation.Swap, ConversionOutputMode.InPlace, "test")
                 { Variants = CheerToDance(ConversionOutputMode.InPlace).Variants }.ForMode(ConversionOutputMode.InPlace));
         Assert.True(!plan.HasBlockers, string.Join(" ", Said(plan)));
-        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        ModPlanWriter.ApplyInPlace(plan, mod.Path);
         Assert.Equal(new[] { Pap(101, Dance).GamePath }, PenumbraMod.Load(mod.Path).Default.FileEntries().Select(e => GamePath.Normalize(e.Key)));
     }
 
@@ -847,7 +847,7 @@ internal static partial class AnimationTests
     private static string[] IssuesOf(TempDir mod, AnimationConversionPlan plan, Action<string> change)
     {
         using var output = new TempDir(create: false);
-        GearConversionExecutor.WriteNewMod(plan, mod.Path, output.Path, "Verified");
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Verified");
         Assert.Equal(0, AnimationConversionVerifier.Verify(output.Path, plan).Count);
         change(output.Path);
         var issues = AnimationConversionVerifier.Verify(output.Path, plan);
