@@ -7,14 +7,14 @@ namespace UniversalModConverter.Core;
 /// </summary>
 public sealed class ModIndex
 {
-    private readonly string _modDirectory;
+    private readonly ModFolder _folder;
     private readonly Dictionary<string, IReadOnlyList<string>> _materialTextures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyList<string>> _modelMaterials = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _local = new(StringComparer.Ordinal);
 
     public ModIndex(PenumbraMod mod, string modDirectory)
     {
-        _modDirectory = modDirectory;
+        _folder = new ModFolder(modDirectory);
         Redirects = RedirectsOf(mod).ToList();
         Redirected = Redirects.Select(r => r.GamePath).ToHashSet(StringComparer.Ordinal);
         foreach (var redirect in Redirects)
@@ -35,7 +35,7 @@ public sealed class ModIndex
         IReadOnlyList<string> materials = [];
         try
         {
-            var full = PathSafety.ResolveRelative(_modDirectory, GamePath.ToLocal(local));
+            var full = _folder.Resolve(GamePath.ToLocal(local));
             if (File.Exists(full)) materials = ResourceReferences.ReadMdlMaterials(File.ReadAllBytes(full));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -74,7 +74,7 @@ public sealed class ModIndex
         IReadOnlyList<string> textures = [];
         try
         {
-            var full = PathSafety.ResolveRelative(_modDirectory, GamePath.ToLocal(local));
+            var full = _folder.Resolve(GamePath.ToLocal(local));
             if (File.Exists(full))
                 textures = MtrlFile.ReadTexturePaths(File.ReadAllBytes(full)).Select(GamePath.Normalize).ToList();
         }

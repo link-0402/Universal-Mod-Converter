@@ -19,6 +19,9 @@ public static partial class ResourceReferences
     /// <summary>Skin materials (mt_cXXXXbYYYY) resolve to the character body, never to the gear root.</summary>
     public static bool IsSkinMaterial(string materialName) => SkinMaterialRegex().IsMatch(materialName);
 
+    /// <summary>Whether a model names a material by its file name alone, which the game looks up in the model's material folder.</summary>
+    public static bool IsShortName(string materialName) => !materialName.TrimStart('/').Contains('/');
+
     public static bool CanContainReferences(string path)
     {
         var extension = Path.GetExtension(path);

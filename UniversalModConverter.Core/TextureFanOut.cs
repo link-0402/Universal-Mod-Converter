@@ -116,12 +116,12 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
     private sealed class Session
     {
         private readonly TextureFanOutPlanner _owner;
-        private readonly string _root;
         private readonly TextureFanOutRequest _request;
         private readonly CustomizationPathEndpoint _source;
         private readonly PenumbraMod _mod;
         private readonly TextureFanOutPlan _plan;
         private readonly GearConversionPlanner.LocalAllocator _locals;
+        private readonly ModFolder _folder;
         private readonly Dictionary<CustomizationPathEndpoint, HashSet<string>> _targetKeys = new();
         private readonly Dictionary<(string Local, CustomizationPathEndpoint Target), string?> _materials = new();
 
@@ -135,7 +135,7 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
         public Session(TextureFanOutPlanner owner, ModPlanContext context, TextureFanOutRequest request)
         {
             _owner = owner;
-            _root = context.ModDirectory;
+            _folder = context.Folder;
             _request = request;
             _source = request.Source;
             _mod = context.Source;
@@ -483,7 +483,7 @@ public sealed class TextureFanOutPlanner(IGameFileProvider game, Func<Customizat
             string? result = null;
             try
             {
-                var full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(entry.Value));
+                var full = _folder.Resolve(GamePath.ToLocal(entry.Value));
                 if (!File.Exists(full))
                     Warn("material_missing", $"{entry.Value} does not exist, so its texture paths could not be moved for " +
                                              $"{RaceNames.Name(target.GenderRace)}.");

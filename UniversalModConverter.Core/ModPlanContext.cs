@@ -28,6 +28,7 @@ public sealed class ModPlanContext
     public ModPlanContext(string modDirectory, ConversionOutputMode mode, bool shared = false)
     {
         ModDirectory = Path.GetFullPath(modDirectory);
+        Folder = new ModFolder(ModDirectory);
         Mode = mode;
         Source = PenumbraMod.Load(ModDirectory);
         Result = mode.IsNewMod() ? Source.CloneStructure() : Source.Clone();
@@ -37,6 +38,9 @@ public sealed class ModPlanContext
     }
 
     public string ModDirectory { get; }
+
+    /// <summary>The mod's files as every entry of the run finds them.</summary>
+    internal ModFolder Folder { get; }
 
     public ConversionOutputMode Mode { get; }
 

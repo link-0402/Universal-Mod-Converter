@@ -77,6 +77,10 @@ public static class GameMetadata
         return result;
     }
 
+    /// <summary>The rows <see cref="ReadImc"/> finds for <paramref name="slot"/>, by variant; none when the game has no such file.</summary>
+    public static Dictionary<ushort, ImcEntry> ReadImcRows(byte[]? file, GearSlot slot)
+        => file == null ? [] : ReadImc(file, slot.ImcPartIndex()).ToDictionary(r => r.Variant, r => r.Entry);
+
     /// <summary>
     /// Reads an entry from the block-compressed EQP/GMP layout: a 64-bit control word
     /// marks which 160-entry blocks are stored; missing blocks use <paramref name="fallback"/>.

@@ -10,14 +10,14 @@ public sealed class ModFileUses
     private readonly Dictionary<string, List<(ModContainer Container, string Key)>> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<ModContainer>> _paths = new(StringComparer.Ordinal);
 
-    public ModFileUses(PenumbraMod mod, string root)
+    public ModFileUses(PenumbraMod mod, ModFolder folder)
     {
         foreach (var container in mod.Containers)
         {
             foreach (var (key, local) in container.FileEntries())
             {
                 Add(_paths, GamePath.Normalize(key), container);
-                try { Add(_files, Path.GetFullPath(PathSafety.ResolveRelative(root, GamePath.ToLocal(local))), (container, key)); }
+                try { Add(_files, folder.Resolve(GamePath.ToLocal(local)), (container, key)); }
                 catch (InvalidDataException) { /* a path outside the mod folder is no file of the mod's */ }
             }
             foreach (var (key, _) in container.SwapEntries()) Add(_paths, GamePath.Normalize(key), container);
@@ -53,7 +53,7 @@ public sealed class ModFileUses
 
     /// <summary>Whether every option of a single-select group redirects a game path: one of them is always chosen.</summary>
     public bool InEveryChoice(string gamePath)
-        => Supplying(gamePath).Where(c => c.Group is { } g && g.Type.Equals("Single", StringComparison.OrdinalIgnoreCase))
+        => Supplying(gamePath).Where(c => c.Group is { IsSingle: true })
             .GroupBy(c => c.Address.Group)
             .Any(g => g.Select(c => c.Address.Index).Distinct().Count() == g.First().Group!.Containers.Count);
 }

@@ -141,12 +141,7 @@ public static class GearSlots
         _ => null,
     };
 
-    public static string? EstFile(this GearSlot slot) => slot switch
-    {
-        GearSlot.Head => "chara/xls/charadb/extra_met.est",
-        GearSlot.Body => "chara/xls/charadb/extra_top.est",
-        _ => null,
-    };
+    public static string? EstFile(this GearSlot slot) => ExtraSkeletons.Of(slot)?.Table;
 
     /// <summary>GlobalEqp type that keeps this accessory visible, or null.</summary>
     public static string? GlobalEqpType(this GearSlot slot) => slot switch
@@ -183,12 +178,8 @@ public static class GearSlots
     /// The folder of the extra skeleton (and its physics) that an EST entry of
     /// <paramref name="slot"/> gives <paramref name="genderRace"/>, or null for a slot without one.
     /// </summary>
-    public static string? ExtraSkeletonFolder(GearSlot slot, ushort genderRace, int skeletonId) => slot switch
-    {
-        GearSlot.Head => $"chara/human/c{genderRace:D4}/skeleton/met/m{skeletonId:D4}/",
-        GearSlot.Body => $"chara/human/c{genderRace:D4}/skeleton/top/t{skeletonId:D4}/",
-        _ => null,
-    };
+    public static string? ExtraSkeletonFolder(GearSlot slot, ushort genderRace, int skeletonId)
+        => ExtraSkeletons.Of(slot)?.Directory(genderRace, skeletonId);
 }
 
 /// <summary>

@@ -305,6 +305,10 @@ public sealed class ModGroup
 
     public string Name => Json.GetString(Node["Name"]) ?? string.Empty;
 
+    public bool IsSingle => Type.Equals("Single", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsMulti => Type.Equals("Multi", StringComparison.OrdinalIgnoreCase);
+
     public bool IsImc => Type.Equals("Imc", StringComparison.OrdinalIgnoreCase);
 
     public bool IsCombining => Type.Equals("Combining", StringComparison.OrdinalIgnoreCase);
@@ -381,6 +385,9 @@ public sealed class ModContainer
             if (Json.GetString(value) is { Length: > 0 } target)
                 yield return (key, target);
     }
+
+    /// <summary>The manipulations, leaving out anything in the list that is no manipulation at all.</summary>
+    public IEnumerable<JsonObject> ManipulationEntries() => Manipulations?.OfType<JsonObject>() ?? [];
 
     private T GetOrCreate<T>(string property, Func<T> create) where T : JsonNode
     {

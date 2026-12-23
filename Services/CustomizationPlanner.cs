@@ -138,7 +138,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         }
         FreeNames(task);
 
-        var uses = new ModFileUses(mod, root);
+        var uses = new ModFileUses(mod, new ModFolder(root));
         var materialDependencies = PlanMaterialDependencies(task, source, target, resources, keys, mod, uses, out var fallbacks, out var swapCopies);
         if (!routeBlocked) PlanDeformation(task, sourceRace, targetRace, source, raceRoute);
         // Adding to the mod keeps the source working: what the conversion changes is changed in
@@ -1466,7 +1466,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         var definition = Path.Combine(root, PenumbraMod.MetaFileName);
         var changes = task.PlannedJsonChanges.FirstOrDefault(j => string.Equals(j.FilePath, definition, StringComparison.OrdinalIgnoreCase))?.Changes;
         if (CustomizationExecutor.ApplyJsonChanges(File.ReadAllText(definition), changes ?? [], out _) is not JsonObject after) return;
-        var uses = new ModFileUses(PenumbraMod.FromJson(after), root);
+        var uses = new ModFileUses(PenumbraMod.FromJson(after), new ModFolder(root));
 
         foreach (var model in models)
         {

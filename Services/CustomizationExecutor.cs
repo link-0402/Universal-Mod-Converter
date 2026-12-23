@@ -467,7 +467,7 @@ internal static class CustomizationExecutor
         bool OfOthers(string key) => !Moved(key) && !CustomizationPaths.Owns(key, target) && !CustomizationPaths.Owns(key, materials);
         var mod = PenumbraMod.Load(task.ModDirectory);
         VerifyFiles(mod, task.ModDirectory, planned, hits);
-        var uses = new ModFileUses(mod, task.ModDirectory);
+        var uses = new ModFileUses(mod, new ModFolder(task.ModDirectory));
         var kept = Directory.EnumerateFiles(task.ModDirectory, "*", SearchOption.AllDirectories)
             .Where(file => uses.Loading(file, OfOthers).Count > 0)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -386,8 +386,7 @@ public sealed class AnimationConversionPlanner(
         private readonly AnimationConversionPlan _plan;
         private readonly GearConversionPlanner.LocalAllocator _locals;
         private readonly HashSet<string> _sources;
-        private readonly Dictionary<string, byte[]?> _gameCache = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, byte[]?> _localCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly PlanFiles _files;
         private readonly Dictionary<(string File, string Destination), string> _written = new();
         private readonly Dictionary<string, string> _hashes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -450,6 +449,7 @@ public sealed class AnimationConversionPlanner(
             _request = request;
             _mod = context.Source;
             _plan = new AnimationConversionPlan(request, context.Result);
+            _files = new PlanFiles(_root, owner._game, _plan, missingBlocks: true);
             _locals = context.Locals;
             _sources = request.SourceLocations.ToHashSet(StringComparer.Ordinal);
         }
@@ -592,7 +592,7 @@ public sealed class AnimationConversionPlanner(
                 {
                     if (!PapPath.TryParse(key, out var path) || !_sources.Contains(path.Location)) continue;
                     if (_request.Operation == AnimationOperation.Retarget && path.Race != _request.SourceRace) continue;
-                    var full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(local));
+                    var full = _context.Folder.Resolve(GamePath.ToLocal(local));
                     providers.Add(new Provider(container, key, local, full, path));
                 }
                 foreach (var (key, _) in container.SwapEntries())
@@ -2196,7 +2196,7 @@ public sealed class AnimationConversionPlanner(
                 {
                     if (GamePath.Normalize(key) != sourcePath) continue;
                     moved = true;
-                    var full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(local));
+                    var full = _context.Folder.Resolve(GamePath.ToLocal(local));
                     if (Local(full) is not { } bytes) continue;
 
                     byte[] content;
@@ -2267,7 +2267,7 @@ public sealed class AnimationConversionPlanner(
             foreach (var container in _mod.Containers)
             foreach (var (key, local) in container.FileEntries())
                 if (GamePath.Normalize(key) == gamePath)
-                    return Local(PathSafety.ResolveRelative(_root, GamePath.ToLocal(local)));
+                    return Local(_context.Folder.Resolve(GamePath.ToLocal(local)));
             return null;
         }
 
@@ -2390,7 +2390,7 @@ public sealed class AnimationConversionPlanner(
             {
                 if (!PapPath.TryParseBaseSkeleton(key, out var race)) continue;
                 string full;
-                try { full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(local)); }
+                try { full = _context.Folder.Resolve(GamePath.ToLocal(local)); }
                 catch (InvalidDataException) { continue; }
                 if (File.Exists(full) && Local(full) is { } bytes) found.Add(new ModSkeleton(race, container.Label, bytes));
             }
@@ -2778,7 +2778,7 @@ public sealed class AnimationConversionPlanner(
         {
             if (_request.Mode.EditsSourceMod()) return companion.Target;
             string full;
-            try { full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(companion.Target)); }
+            try { full = _context.Folder.Resolve(GamePath.ToLocal(companion.Target)); }
             catch (InvalidDataException) { return null; }
             if (!File.Exists(full)) return null;
             _plan.InputFiles.Add(full);
@@ -2802,29 +2802,9 @@ public sealed class AnimationConversionPlanner(
             return null;
         }
 
-        private byte[]? Local(string fullPath)
-        {
-            if (_localCache.TryGetValue(fullPath, out var cached)) return cached;
-            byte[]? bytes = null;
-            if (File.Exists(fullPath))
-            {
-                PathSafety.EnsureContained(_root, fullPath, requireExisting: true);
-                bytes = File.ReadAllBytes(fullPath);
-                _plan.InputFiles.Add(fullPath);
-            }
-            else Block("missing_local_file", $"{Path.GetRelativePath(_root, fullPath)} is referenced by the mod but does not exist.");
-            _localCache[fullPath] = bytes;
-            return bytes;
-        }
+        private byte[]? Local(string fullPath) => _files.Local(fullPath);
 
-        private byte[]? Game(string path)
-        {
-            if (_gameCache.TryGetValue(path, out var cached)) return cached;
-            byte[]? bytes;
-            try { bytes = _owner._game.ReadFile(path); }
-            catch (Exception) { bytes = null; }
-            return _gameCache[path] = bytes;
-        }
+        private byte[]? Game(string path) => _files.Game(path);
 
         private void Note(string code, string message) => Warn(code, message);
 

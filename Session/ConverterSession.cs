@@ -1793,17 +1793,5 @@ public sealed partial class ConverterSession
         }
     }
 
-    public static bool SamePath(string? a, string? b)
-    {
-        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-        try
-        {
-            return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'),
-                StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception)
-        {
-            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    public static bool SamePath(string? a, string? b) => PathSafety.SamePath(a, b);
 }

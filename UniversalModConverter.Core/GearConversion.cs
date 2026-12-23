@@ -157,7 +157,6 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
     private sealed class Session
     {
-        private readonly IGameFileProvider _game;
         private readonly ModPlanContext _context;
         private readonly string _root;
         private readonly GearConversionRequest _request;
@@ -171,8 +170,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         private readonly Dictionary<string, List<FileProvider>> _files = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<SwapProvider>> _swaps = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, byte[]?> _localCache = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, byte[]?> _gameCache = new(StringComparer.Ordinal);
+        private readonly PlanFiles _contents;
 
         /// <summary>Source path → target path for resources under the source root.</summary>
         private readonly Dictionary<string, string> _map = new(StringComparer.Ordinal);
@@ -225,7 +223,6 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         public Session(IGameFileProvider game, ModPlanContext context, GearConversionRequest request)
         {
-            _game = game;
             _context = context;
             _root = context.ModDirectory;
             _request = request;
@@ -237,6 +234,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             _race = request.Race;
             _mod = context.Source;
             _plan = new GearConversionPlan(request, context.Result);
+            _contents = new PlanFiles(_root, game, _plan, missingBlocks: false);
             foreach (var file in context.InputFiles) _plan.InputFiles.Add(file);
         }
 
@@ -319,7 +317,7 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
                     string full;
                     try
                     {
-                        full = PathSafety.ResolveRelative(_root, GamePath.ToLocal(local));
+                        full = _context.Folder.Resolve(GamePath.ToLocal(local));
                     }
                     catch (Exception ex)
                     {
@@ -2154,31 +2152,9 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
 
         // ── Helpers ─────────────────────────────────────────────────────────
 
-        private byte[]? Local(string fullPath)
-        {
-            if (_localCache.TryGetValue(fullPath, out var cached)) return cached;
-            byte[]? bytes = null;
-            if (File.Exists(fullPath))
-            {
-                PathSafety.EnsureContained(_root, fullPath, requireExisting: true);
-                bytes = File.ReadAllBytes(fullPath);
-                _plan.InputFiles.Add(fullPath);
-            }
-            else Warn("missing_local_file", $"{Path.GetRelativePath(_root, fullPath)} is referenced by the mod but does not exist.");
-            _localCache[fullPath] = bytes;
-            return bytes;
-        }
+        private byte[]? Local(string fullPath) => _contents.Local(fullPath);
 
-        private byte[]? Game(string path)
-        {
-            path = GamePath.Normalize(path);
-            if (_gameCache.TryGetValue(path, out var cached)) return cached;
-            byte[]? bytes;
-            try { bytes = _game.ReadFile(path); }
-            catch (Exception) { bytes = null; }
-            _gameCache[path] = bytes;
-            return bytes;
-        }
+        private byte[]? Game(string path) => _contents.Game(path);
 
         private void Warn(string code, string message) => _plan.Report(code, message, false);
 

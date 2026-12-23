@@ -21,6 +21,9 @@ public static class ModGroupBuilder
         return option;
     }
 
+    /// <summary>The option that switches a single-select group off (see <see cref="ModGroup.OffOptionName"/>).</summary>
+    public static JsonObject OffOption() => Option(ModGroup.OffOptionName, string.Empty, new JsonObject());
+
     /// <summary>Adds a new group to <paramref name="mod"/>; returns the line the preview shows for it.</summary>
     public static GearPlanChange Add(PenumbraMod mod, string name, string description, int priority, string type,
         JsonNode defaults, JsonArray options)

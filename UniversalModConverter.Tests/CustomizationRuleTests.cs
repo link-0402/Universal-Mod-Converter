@@ -219,7 +219,7 @@ internal static class CustomizationRuleTests
     }
 
     private static ModFileUses Uses(string root, string meta, out PenumbraMod mod)
-        => new(mod = PenumbraMod.FromJson(System.Text.Json.Nodes.JsonNode.Parse(meta)!.AsObject()), root);
+        => new(mod = PenumbraMod.FromJson(System.Text.Json.Nodes.JsonNode.Parse(meta)!.AsObject()), new ModFolder(root));
 
     private static void SharedFileUses()
     {

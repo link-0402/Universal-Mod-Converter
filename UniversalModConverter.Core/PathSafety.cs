@@ -4,6 +4,24 @@ public static class PathSafety
 {
     public static string EnsureContained(string root, string candidate, bool requireExisting = false)
     {
+        var (canonicalRoot, canonical) = Locate(root, candidate);
+        RejectReparsePoints(canonicalRoot, canonical);
+        if (requireExisting && !File.Exists(canonical) && !Directory.Exists(canonical))
+            throw new FileNotFoundException("Required path does not exist.", canonical);
+        return canonical;
+    }
+
+    public static string ResolveRelative(string root, string relative) => EnsureContained(root, Combine(root, relative));
+
+    /// <summary>The path of <paramref name="relative"/> in <paramref name="root"/>, not checked beyond being relative.</summary>
+    internal static string Combine(string root, string relative)
+        => Path.IsPathRooted(relative)
+            ? throw new InvalidDataException($"Absolute mod-local path is not allowed: {relative}")
+            : Path.Combine(root, relative);
+
+    /// <summary>The full paths of both, refusing a candidate outside the root. Looks at the names only, not at the disk.</summary>
+    internal static (string Root, string Candidate) Locate(string root, string candidate)
+    {
         if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(candidate))
             throw new InvalidDataException("Root and candidate paths are required.");
 
@@ -22,18 +40,24 @@ public static class PathSafety
         if (!canonical.Equals(canonicalRoot, StringComparison.OrdinalIgnoreCase) &&
             !canonical.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Path escapes the authorized root: {candidate}");
-
-        RejectReparsePoints(canonicalRoot, canonical);
-        if (requireExisting && !File.Exists(canonical) && !Directory.Exists(canonical))
-            throw new FileNotFoundException("Required path does not exist.", canonical);
-        return canonical;
+        return (canonicalRoot, canonical);
     }
 
-    public static string ResolveRelative(string root, string relative)
+    /// <summary><paramref name="path"/> in full, without a separator at its end.</summary>
+    public static string FullPath(string path) => Path.GetFullPath(path).TrimEnd('\\', '/');
+
+    /// <summary>Whether two paths name the same file or folder; false when either is missing.</summary>
+    public static bool SamePath(string? a, string? b)
     {
-        if (Path.IsPathRooted(relative))
-            throw new InvalidDataException($"Absolute mod-local path is not allowed: {relative}");
-        return EnsureContained(root, Path.Combine(root, relative));
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        try
+        {
+            return string.Equals(FullPath(a), FullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     /// <summary>
@@ -88,21 +112,21 @@ public static class PathSafety
     {
         var relative = Path.GetRelativePath(root, candidate);
         var current = root;
-        Check(current);
+        RejectLink(current);
         foreach (var segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
                      StringSplitOptions.RemoveEmptyEntries))
         {
             if (segment == "..")
                 throw new InvalidDataException($"Path traversal is not allowed: {candidate}");
             current = Path.Combine(current, segment);
-            if (File.Exists(current) || Directory.Exists(current))
-                Check(current);
+            RejectLink(current);
         }
+    }
 
-        static void Check(string path)
-        {
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException($"Reparse points are not allowed in mod paths: {path}");
-        }
+    /// <summary>Refuses a file or folder that is a link to somewhere else; one that does not exist is none.</summary>
+    internal static void RejectLink(string path)
+    {
+        if ((File.Exists(path) || Directory.Exists(path)) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException($"Reparse points are not allowed in mod paths: {path}");
     }
 }
