@@ -103,9 +103,15 @@ internal static class Widgets
     {
         if (note == null) return;
         ImGui.SameLine();
-        Badge("modded", Theme.Danger);
+        Badge(ModdedLabel, Theme.Danger);
         Tooltip(note);
     }
+
+    private const string ModdedLabel = "modded";
+
+    /// <summary>The room <see cref="ModdedBadge"/> takes on its line, the gap before it included.</summary>
+    public static float ModdedBadgeWidth(string? note)
+        => note == null ? 0 : BadgeWidth(ModdedLabel) + ImGui.GetStyle().ItemSpacing.X;
 
     /// <summary>
     /// A button that is disabled with an explanation instead of silently doing nothing. A primary
@@ -150,13 +156,28 @@ internal static class Widgets
         return iconWidth + style.ItemInnerSpacing.X + ImGui.CalcTextSize(text).X + style.FramePadding.X * 2;
     }
 
+    /// <summary>Goes on with the last item's line, or starts a new one when an item <paramref name="width"/> wide has no room on it.</summary>
+    public static void SameLineIfRoom(float width, float gap)
+    {
+        if (ImGui.GetItemRectMax().X + gap + width <= ImGui.GetWindowPos().X + ImGui.GetContentRegionMax().X) ImGui.SameLine(0, gap);
+    }
+
+    /// <summary><see cref="SameLineIfRoom"/> for a radio button or checkbox, whose box is as wide as a frame is high.</summary>
+    private static void SameLineIfRoomForToggle(string label)
+        => SameLineIfRoom(ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X, 20f * Theme.Scale);
+
     /// <summary>A radio button on the last item's line, or on a new one when the line has no room for it.</summary>
     public static bool RadioButtonInRow(string label, bool active)
     {
-        var width = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
-        var gap   = 20f * Theme.Scale;
-        if (ImGui.GetItemRectMax().X + gap + width <= ImGui.GetWindowPos().X + ImGui.GetContentRegionMax().X) ImGui.SameLine(0, gap);
+        SameLineIfRoomForToggle(label);
         return ImGui.RadioButton(label, active);
+    }
+
+    /// <summary>A checkbox on the last item's line, or on a new one when the line has no room for it.</summary>
+    public static bool CheckboxInRow(string label, ref bool value)
+    {
+        SameLineIfRoomForToggle(label);
+        return ImGui.Checkbox(label, ref value);
     }
 
     /// <summary>The space <see cref="Badge"/> leaves around its text.</summary>

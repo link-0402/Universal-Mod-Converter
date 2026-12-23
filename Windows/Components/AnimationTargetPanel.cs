@@ -42,11 +42,10 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
             : "Play this animation for another emote, for the same race.");
         if (source.Kind == AnimationSourceKind.Emote)
         {
-            ImGui.SameLine(0, 20f * Theme.Scale);
             var looped = session.CanSwapAcrossKinds(source);
             using (ImRaii.Disabled(!looped))
             {
-                if (ImGui.RadioButton("Swap to idle slots", toSlots))
+                if (Widgets.RadioButtonInRow("Swap to idle slots", toSlots))
                 {
                     session.SetAnimationOperation(AnimationOperation.Swap);
                     session.SetAnimationAcrossKinds(true);
@@ -58,14 +57,12 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         }
         using (ImRaii.Disabled(facial))
         {
-            ImGui.SameLine(0, 20f * Theme.Scale);
-            if (ImGui.RadioButton("Retarget to other races", operation == AnimationOperation.Retarget))
+            if (Widgets.RadioButtonInRow("Retarget to other races", operation == AnimationOperation.Retarget))
                 session.SetAnimationOperation(AnimationOperation.Retarget);
             Widgets.Tooltip(facial
                 ? "Faces play on each race's own face skeleton, so there is nothing to retarget."
                 : "Rebuild the animation for other races' skeletons, rescaled to their proportions.");
-            ImGui.SameLine(0, 20f * Theme.Scale);
-            if (ImGui.RadioButton("Only add an expression", operation == AnimationOperation.Expression))
+            if (Widgets.RadioButtonInRow("Only add an expression", operation == AnimationOperation.Expression))
                 session.SetAnimationOperation(AnimationOperation.Expression);
             Widgets.Tooltip(facial
                 ? "This already is a facial expression."
@@ -159,8 +156,7 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         Widgets.Tooltip($"Play the animation in other slots of the {IdleSlots.GetFamily(source.Family ?? string.Empty)?.Label.ToLowerInvariant() ?? "idle"} " +
                         "family, or in slots of another family (chair or ground sitting, lying...): its loop goes to each " +
                         "ticked slot's loop and its start to the slot's start.");
-        ImGui.SameLine(0, 20f * Theme.Scale);
-        if (ImGui.RadioButton("To a looped emote", toEmote)) session.SetAnimationAcrossKinds(true);
+        if (Widgets.RadioButtonInRow("To a looped emote", toEmote)) session.SetAnimationAcrossKinds(true);
         Widgets.Tooltip("Play the animation for a looped emote instead (a dance, Box, a cheer...): its loop goes to the emote's " +
                         "loop and its start to the emote's start. Most looped emotes have no start of their own, and then the " +
                         "idle's start is left out.");
@@ -170,9 +166,8 @@ internal sealed class AnimationTargetPanel(ConverterSession session)
         Widgets.Tooltip("Also rebuild the animation for other races' skeletons, rescaled to their proportions, in every slot " +
                         "it plays in. Only races the game has a file of their own for there are listed: the others play " +
                         "their parent race's (the game's race tree) and never load one of their own.");
-        ImGui.SameLine(0, 20f * Theme.Scale);
         var attach = session.AttachExpression;
-        if (ImGui.Checkbox("Attach a facial expression", ref attach)) session.SetAttachExpression(attach);
+        if (Widgets.CheckboxInRow("Attach a facial expression", ref attach)) session.SetAttachExpression(attach);
         Widgets.Tooltip("The animation plays with the face of a game emote or of another mod, in every slot it plays in.");
         if (attach) _expressions.DrawExpressionPicker();
         if (session.NeedsAnimationSourceContainer) DrawSourceContainer(source);

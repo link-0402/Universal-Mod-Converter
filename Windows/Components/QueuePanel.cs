@@ -61,6 +61,9 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
             var width = ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X;
             if (partsLabel != null)
                 width -= Widgets.IconTextButtonWidth(FontAwesomeIcon.PuzzlePiece, partsLabel) + ImGui.GetStyle().ItemSpacing.X;
+            if (BadgeOf(entry) is { } badge) width -= Widgets.BadgeWidth(badge) + ImGui.GetStyle().ItemSpacing.X;
+            var needsChoice = session.NeedsSourceChoice(entry);
+            if (needsChoice) width -= ImGui.GetFrameHeight() * (MinChoiceFrames + 1) + ImGui.GetStyle().ItemSpacing.X * 3;
             using (ImRaii.PushStyle(ImGuiStyleVar.Alpha, enabled ? 1f : 0.45f))
                 ConversionRow.Draw(entry.Source, entry.Target, iconSize, width);
 
@@ -69,7 +72,7 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
                 // Left out for overlapping another conversion, or for a problem of its own.
-                Widgets.Badge(entry.Diagnostics.Any(d => d.Code == "queue_conflict") ? "Overlaps another" : "Left out", Theme.Danger);
+                Widgets.Badge(BadgeOf(entry)!, Theme.Danger);
                 if ((entry.Diagnostics.FirstOrDefault(d => d.IsBlocker) ?? entry.Diagnostics.FirstOrDefault()) is { } reason)
                     Widgets.Tooltip(reason.Message);
             }
@@ -77,7 +80,7 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
             {
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
-                Widgets.Badge("Every version", Theme.Accent);
+                Widgets.Badge(BadgeOf(entry)!, Theme.Accent);
                 // The text names every emote of the group, so it is only put together to be shown.
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 {
@@ -97,14 +100,14 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
             {
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
-                Widgets.Badge("Emote choice", Theme.Accent);
+                Widgets.Badge(BadgeOf(entry)!, Theme.Accent);
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                     Widgets.Tooltip($"{entry.Source.Name} goes to {string.Join(", ", group.Select(e => e.Task.AnimationRequest!.Variants[0].Label))} as the options of " +
                                     "a single-select option group, so one of them plays it at a time. The group starts " +
                                     "on \"-\"; choose one in Penumbra.");
             }
 
-            if (session.NeedsSourceChoice(entry))
+            if (needsChoice)
             {
                 ImGui.SameLine();
                 ImGui.SetCursorPosY(rowStart + (iconSize - ImGui.GetFrameHeight()) / 2);
@@ -124,6 +127,16 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
 
         if (remove is { } removed) session.RemoveFromQueue(removed);
     }
+
+    /// <summary>The narrowest the "Take it from" list gets, in frame heights.</summary>
+    private const float MinChoiceFrames = 4;
+
+    /// <summary>What the badge behind a row says, or null for a row without one.</summary>
+    private string? BadgeOf(QueuedConversion entry)
+        => entry.Rejected ? entry.Diagnostics.Any(d => d.Code == "queue_conflict") ? "Overlaps another" : "Left out"
+            : entry.Task.AnimationRequest is { EveryVersion: true } ? "Every version"
+            : session.SwapChoiceGroup(entry).Count > 1 ? "Emote choice"
+            : null;
 
     /// <summary>Says how many parts are left out, which can happen automatically.</summary>
     private static string PartsLabel(int off) => off > 0 ? $"Parts ({off} off)" : "Parts";
@@ -150,7 +163,7 @@ internal sealed class QueuePanel(ConverterSession session, PartsWindow parts)
         Widgets.Icon(FontAwesomeIcon.ExclamationTriangle, Theme.Warning);
         ImGui.SameLine();
         var room = ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight() - ImGui.GetStyle().ItemSpacing.X * 2;
-        ImGui.SetNextItemWidth(Math.Max(ImGui.GetFrameHeight() * 4, Math.Min(220f * Theme.Scale, room)));
+        ImGui.SetNextItemWidth(Math.Max(ImGui.GetFrameHeight() * MinChoiceFrames, Math.Min(220f * Theme.Scale, room)));
         using (var combo = ImRaii.Combo("##TakeFrom", "Take it from", ImGuiComboFlags.HeightLarge))
         {
             if (combo.Success)

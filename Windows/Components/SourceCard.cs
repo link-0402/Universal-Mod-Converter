@@ -207,7 +207,7 @@ internal sealed class SourceCard(ConverterSession session)
             Widgets.Badge(ConverterSession.IdLabel(source), Theme.Info);
             if (source.Contents.Tags().Any())
             {
-                ImGui.SameLine();
+                Widgets.SameLineIfRoom(ContentsTagsWidth(source), ImGui.GetStyle().ItemSpacing.X);
                 DrawContentsTags(source);
             }
         }

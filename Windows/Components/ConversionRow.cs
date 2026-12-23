@@ -18,21 +18,26 @@ internal static class ConversionRow
         using (ImRaii.PushFont(UiBuilder.IconFont))
             arrow = ImGui.CalcTextSize(FontAwesomeIcon.LongArrowAltRight.ToIconString()).X;
         var room       = Math.Max(0, width - iconSize * 2 - arrow - ImGui.GetStyle().ItemSpacing.X * 4);
-        var sourceRoom = Math.Max(room / 2, room - ImGui.CalcTextSize(target.Name).X);
-        var targetRoom = Math.Max(room / 2, room - ImGui.CalcTextSize(source.Name).X);
+        var sourceRoom = Math.Max(room / 2, room - TextWidth(target));
+        var targetRoom = Math.Max(room / 2, room - TextWidth(source));
+        var top        = ImGui.GetCursorPosY();
         using (ImRaii.Group())
         {
-            using (ImRaii.PushId("source")) DrawSide(source, iconSize, sourceRoom, Theme.Muted);
+            using (ImRaii.PushId("source")) DrawSide(source, iconSize, sourceRoom, Theme.Muted, top);
             ImGui.SameLine();
             using (ImRaii.PushFont(UiBuilder.IconFont))
             {
-                ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (iconSize - ImGui.GetTextLineHeight()) / 2);
+                ImGui.SetCursorPosY(top + (iconSize - ImGui.GetTextLineHeight()) / 2);
                 ImGui.TextColored(Theme.Accent, FontAwesomeIcon.LongArrowAltRight.ToIconString());
             }
             ImGui.SameLine();
-            using (ImRaii.PushId("target")) DrawSide(target, iconSize, targetRoom, Theme.Success);
+            using (ImRaii.PushId("target")) DrawSide(target, iconSize, targetRoom, Theme.Success, top);
         }
     }
+
+    /// <summary>How wide a side's text is: the wider of its name and the line below it.</summary>
+    private static float TextWidth(ConversionSide side)
+        => Math.Max(ImGui.CalcTextSize(side.Name).X, ImGui.CalcTextSize(side.Detail).X);
 
     /// <summary>The glyph standing in for a kind of root the game has no icon for.</summary>
     public static FontAwesomeIcon Glyph(AssetKind kind) => kind switch
@@ -45,18 +50,24 @@ internal static class ConversionRow
         _                                    => FontAwesomeIcon.Tshirt,
     };
 
-    private static void DrawSide(ConversionSide side, float iconSize, float nameWidth, Vector4 detailColor)
+    /// <summary>The icon and the text beside it, both from <paramref name="top"/> down: SameLine alone keeps the height of the item before.</summary>
+    private static void DrawSide(ConversionSide side, float iconSize, float textWidth, Vector4 detailColor, float top)
     {
+        ImGui.SetCursorPosY(top);
         if (side.Icon != 0) Widgets.GameIcon(side.Icon, iconSize);
         else Widgets.GlyphBox(Glyph(side.Kind), iconSize);
 
         ImGui.SameLine();
+        ImGui.SetCursorPosY(top);
         using (ImRaii.Group())
         {
-            var name = Widgets.Truncate(side.Name, nameWidth);
+            var name = Widgets.Truncate(side.Name, textWidth);
             ImGui.TextUnformatted(name);
             if (name != side.Name) Widgets.Tooltip(side.Name);
-            if (side.Detail.Length > 0) ImGui.TextColored(detailColor, side.Detail);
+            if (side.Detail.Length == 0) return;
+            var detail = Widgets.Truncate(side.Detail, textWidth);
+            ImGui.TextColored(detailColor, detail);
+            if (detail != side.Detail) Widgets.Tooltip(side.Detail);
         }
     }
 }

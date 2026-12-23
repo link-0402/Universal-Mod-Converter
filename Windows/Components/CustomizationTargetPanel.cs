@@ -217,11 +217,14 @@ internal sealed class CustomizationTargetPanel(ConverterSession session)
             .ToList();
         Widgets.Badge(chosen?.Label ?? $"{session.TargetOptionLabel} (not available)", chosen != null ? Theme.Success : Theme.Danger);
         ImGui.SameLine();
-        Widgets.Muted(shown.Count < options.Count
+        var chosenModded = chosen == null ? null : session.Modded.Customization(session.TargetCustomizationKind, session.TargetRace, chosen.Id);
+        var count = shown.Count < options.Count
             ? $"{options.Count} available, {options.Count - shown.Count} modded hidden"
-            : $"{options.Count} available");
-        if (chosen != null)
-            Widgets.ModdedBadge(session.Modded.Customization(session.TargetCustomizationKind, session.TargetRace, chosen.Id));
+            : $"{options.Count} available";
+        var shownCount = Widgets.Truncate(count, ImGui.GetContentRegionAvail().X - Widgets.ModdedBadgeWidth(chosenModded));
+        Widgets.Muted(shownCount);
+        if (shownCount != count) Widgets.Tooltip(count);
+        Widgets.ModdedBadge(chosenModded);
 
         var clanNote = ClanNote(source);
         var note = source.Kind is AssetKind.Tail or AssetKind.VieraEar
