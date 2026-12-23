@@ -1,21 +1,23 @@
 using System.Numerics;
 using UniversalModConverter.Windows.Ui;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 
 namespace UniversalModConverter.Windows;
 
 /// <summary>
 /// What changed in each release (<see cref="Changelog"/>), newest first. It opens by itself the first time a new
-/// version runs, and from the main window's header.
+/// version runs, and from the main window's header. Laid out like XIV Instant Edit's.
 /// </summary>
 public sealed class ChangelogWindow : LinkUi.ToolWindow
 {
+    private readonly string _version;
+
     /// <param name="freshInstall">The plugin has no saved configuration yet.</param>
-    public ChangelogWindow(Configuration config, bool freshInstall) : base("Changelog###UMCChangelog", ImGuiWindowFlags.NoCollapse)
+    public ChangelogWindow(Configuration config, bool freshInstall) : base("Universal Mod Converter Changelog###UMCChangelog")
     {
-        var version = Changelog.DisplayVersion(typeof(Plugin).Assembly.GetName().Version!);
-        Subtitle      = version;
+        _version      = Changelog.DisplayVersion(typeof(Plugin).Assembly.GetName().Version!);
         Size          = new Vector2(640, 520);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
@@ -24,17 +26,27 @@ public sealed class ChangelogWindow : LinkUi.ToolWindow
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
 
-        IsOpen = Changelog.OpensAtLoad(freshInstall, config.LastSeenChangelogVersion, version);
-        if (config.LastSeenChangelogVersion == version) return;
-        config.LastSeenChangelogVersion = version;
+        IsOpen = Changelog.OpensAtLoad(freshInstall, config.LastSeenChangelogVersion, _version);
+        if (config.LastSeenChangelogVersion == _version) return;
+        config.LastSeenChangelogVersion = _version;
         config.Save();
     }
 
     protected override void DrawContent()
     {
+        ImGui.TextColored(Theme.Accent, "UNIVERSAL MOD CONVERTER");
+        ImGui.SameLine();
+        Widgets.Muted("CHANGELOG");
+        Widgets.Muted($"Version {_version}");
+        ImGui.Separator();
+
+        using var content = ImRaii.Child("##Releases", Vector2.Zero, true);
+        if (!content.Success) return;
+
         foreach (var release in Changelog.Releases)
         {
-            Widgets.SectionTitle($"Version {release.Version}");
+            ImGui.TextColored(Theme.Accent, $"Version {release.Version}");
+            ImGui.Separator();
             foreach (var entry in release.Entries)
             {
                 var color = entry.IsHighlight ? Theme.Accent : Theme.Text;
