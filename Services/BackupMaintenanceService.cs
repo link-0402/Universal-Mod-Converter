@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using UniversalModConverter.Core;
 using Dalamud.Plugin.Services;
 
@@ -58,12 +57,12 @@ public sealed class BackupMaintenanceService(
         void Add(string? path)
         {
             if (string.IsNullOrWhiteSpace(path)) return;
-            var full = Path.GetFullPath(path).TrimEnd('\\', '/');
+            var full = PathSafety.FullPath(path);
             if (Directory.Exists(full) && !roots.Contains(full, StringComparer.OrdinalIgnoreCase)) roots.Add(full);
         }
 
         if (!string.IsNullOrWhiteSpace(penumbraRoot))
-            try { Add(ModConverterService.BackupRoot(penumbraRoot!, configuration.BackupDirectory, create: false)); }
+            try { Add(BackupFolders.Root(penumbraRoot!, configuration.BackupDirectory, create: false)); }
             catch (Exception ex) { log.Warning(ex, "[UMC] Could not resolve the backup root."); }
 
         // A backup written before the root moved, or under a Penumbra directory that is not
@@ -74,7 +73,7 @@ public sealed class BackupMaintenanceService(
             Add(Parent(record.RevertedOutputPath));
         }
         // So is one no record points at any more in the folder that was the default up to 1.8.0.1.
-        Add(ModConverterService.FormerBackupRoot);
+        Add(BackupFolders.FormerRoot);
 
         return roots;
     }
@@ -181,8 +180,8 @@ public sealed class BackupMaintenanceService(
                 }
             }
 
-            foreach (var stage in SafeEnumerateDirectories(root, ".*.umc-stage-*")
-                         .Concat(SafeEnumerateDirectories(root, ".*.umc-failed-*")))
+            foreach (var stage in SafeEnumerateDirectories(root, RecoveryJournal.StagePattern)
+                         .Concat(SafeEnumerateDirectories(root, RecoveryJournal.FailedPattern)))
             {
                 if (now - Directory.GetLastWriteTimeUtc(stage) < OrphanGrace) continue;
                 if (TryDelete(stage)) log.Information("[UMC] Removed the leftover staging folder {0}.", stage);
@@ -211,7 +210,7 @@ public sealed class BackupMaintenanceService(
         => history.Snapshot()
             .SelectMany(r => new[] { Parent(r.SourceModDirectory), Parent(r.PublishedPath) })
             .Append(Parent(configuration.LastModDirectory))
-            .Append(string.IsNullOrWhiteSpace(penumbraRoot) ? null : Path.GetFullPath(penumbraRoot).TrimEnd('\\', '/'))
+            .Append(string.IsNullOrWhiteSpace(penumbraRoot) ? null : PathSafety.FullPath(penumbraRoot))
             .OfType<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(Directory.Exists)
@@ -225,23 +224,12 @@ public sealed class BackupMaintenanceService(
                                    !string.IsNullOrEmpty(Backup) && Directory.Exists(Backup);
     }
 
-    /// <summary>
-    /// The recovery journals beside the mods in <paramref name="root"/>. One is written before the
-    /// first folder moves, so one cut off while it was written has nothing to recover.
-    /// </summary>
+    /// <summary>The recovery journals beside the mods in <paramref name="root"/>.</summary>
     private static IEnumerable<Journal> Journals(string root)
     {
-        foreach (var path in SafeEnumerateFiles(root, ".*.umc-recovery-*.json"))
+        foreach (var path in SafeEnumerateFiles(root, RecoveryJournal.Pattern))
         {
-            string? source = null, backup = null;
-            try
-            {
-                using var document = JsonDocument.Parse(File.ReadAllText(path));
-                source = document.RootElement.TryGetProperty("Source", out var s) ? s.GetString() : null;
-                backup = document.RootElement.TryGetProperty("Backup", out var b) ? b.GetString() : null;
-            }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { /* cut off, or not a journal */ }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            if (!RecoveryJournal.TryRead(path, out var source, out var backup)) continue;
             yield return new Journal(path, File.GetLastWriteTimeUtc(path), source, backup);
         }
     }
@@ -270,7 +258,7 @@ public sealed class BackupMaintenanceService(
            deleted.Any(folder => string.Equals(Path.GetFileName(folder), name, StringComparison.OrdinalIgnoreCase));
 
     private static string? Parent(string? path)
-        => string.IsNullOrWhiteSpace(path) ? null : Path.GetDirectoryName(Path.GetFullPath(path).TrimEnd('\\', '/'));
+        => string.IsNullOrWhiteSpace(path) ? null : Path.GetDirectoryName(PathSafety.FullPath(path));
 
     private static long SizeOf(string folder)
     {

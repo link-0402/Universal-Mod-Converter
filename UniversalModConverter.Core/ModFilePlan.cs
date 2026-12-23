@@ -19,8 +19,8 @@ public interface IModFilePlan
     bool HasBlockers { get; }
 
     /// <summary>
-    /// Deterministic hash of the planned output. Informational: shown in the plan and recorded in the
-    /// recovery journal. Apply is guarded by the source fingerprint, not by comparing this one.
+    /// Deterministic hash of the planned output. Informational: shown in the plan. Apply is guarded by the
+    /// source fingerprint, not by comparing this one.
     /// </summary>
     string Fingerprint();
 

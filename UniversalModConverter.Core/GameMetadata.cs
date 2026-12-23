@@ -12,13 +12,6 @@ public interface IGameFileProvider
     bool FileExists(string gamePath) => ReadFile(gamePath) != null;
 }
 
-/// <summary>A game file provider with no data, used when game data is unavailable.</summary>
-public sealed class NoGameFiles : IGameFileProvider
-{
-    public static NoGameFiles Instance { get; } = new();
-    public byte[]? ReadFile(string gamePath) => null;
-}
-
 /// <summary>One IMC entry, with the same field split Penumbra uses in its JSON.</summary>
 public readonly record struct ImcEntry(
     byte MaterialId, byte DecalId, ushort AttributeMask, byte SoundId, byte VfxId, byte MaterialAnimationId)

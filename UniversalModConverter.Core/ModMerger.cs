@@ -68,8 +68,7 @@ public static class ModMerger
     /// <param name="name">Display name of the merged mod.</param>
     public static ModMergePlan Plan(string baseDirectory, string overlayDirectory, string name)
     {
-        if (string.Equals(Path.GetFullPath(baseDirectory).TrimEnd('\\', '/'),
-                Path.GetFullPath(overlayDirectory).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(PathSafety.FullPath(baseDirectory), PathSafety.FullPath(overlayDirectory), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Choose two different modpacks.");
         return new Builder(baseDirectory, PenumbraMod.Load(baseDirectory),
             overlayDirectory, PenumbraMod.Load(overlayDirectory), name).Build();
@@ -261,11 +260,23 @@ public static class ModMerger
             }
         }
 
-        private static bool SameContent(string a, string b)
+        /// <summary>One block of each of the two files being compared.</summary>
+        private readonly byte[] _blockA = new byte[1 << 20], _blockB = new byte[1 << 20];
+
+        /// <summary>Whether both files hold the same bytes, read block by block: two packs can share gigabytes.</summary>
+        private bool SameContent(string a, string b)
         {
             if (!File.Exists(a)) return false;
             if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
-            return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
+            using var streamA = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+            using var streamB = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+            while (true)
+            {
+                var readA = streamA.ReadAtLeast(_blockA, _blockA.Length, throwOnEndOfStream: false);
+                var readB = streamB.ReadAtLeast(_blockB, _blockB.Length, throwOnEndOfStream: false);
+                if (!_blockA.AsSpan(0, readA).SequenceEqual(_blockB.AsSpan(0, readB))) return false;
+                if (readA < _blockA.Length) return true;
+            }
         }
 
         /// <summary>A copy of one of the top pack's containers with its files pointing at their merged place.</summary>
@@ -412,26 +423,28 @@ public static class ModMerger
 
             if (incoming["Manipulations"] is not JsonArray additions || additions.Count == 0) return;
             var manipulations = target.GetOrCreateManipulations();
+            // The entries by identity, in the list's order: an identity takes a while to work out, and packs hold thousands. An
+            // addition replaces the first of its identity there is by then, so each is taken out of its queue as it is replaced.
+            var existingEntries = new Dictionary<string, Queue<JsonObject>>(StringComparer.Ordinal);
+            var replaced = new HashSet<JsonNode?>(ReferenceEqualityComparer.Instance);
+            foreach (var entry in target.ManipulationEntries()) Entries(GearManipulations.Identity(entry)).Enqueue(entry);
             foreach (var addition in additions.OfType<JsonObject>())
             {
-                var identity = GearManipulations.Identity(addition);
-                var index = IndexOf(manipulations, identity);
-                if (index >= 0)
+                var same = Entries(GearManipulations.Identity(addition));
+                if (same.TryPeek(out var first))
                 {
-                    if (JsonNode.DeepEquals(manipulations[index], addition)) continue;
-                    manipulations.RemoveAt(index);
+                    if (JsonNode.DeepEquals(first, addition)) continue;
+                    replaced.Add(same.Dequeue());
                     _conflicts.Add(new MergeConflict(GearManipulations.Describe(addition), where, OverlayName));
                 }
-                manipulations.Add(addition.DeepClone());
+                var clone = (JsonObject)addition.DeepClone();
+                manipulations.Add(clone);
+                same.Enqueue(clone);
             }
-        }
+            manipulations.RemoveAll(replaced.Contains);
 
-        private static int IndexOf(JsonArray manipulations, string identity)
-        {
-            for (var i = 0; i < manipulations.Count; i++)
-                if (manipulations[i] is JsonObject m && GearManipulations.Identity(m) == identity)
-                    return i;
-            return -1;
+            Queue<JsonObject> Entries(string identity)
+                => existingEntries.TryGetValue(identity, out var entries) ? entries : existingEntries[identity] = new Queue<JsonObject>();
         }
 
         /// <summary>Files and file swaps share one namespace: each game path resolves to one thing.</summary>
@@ -489,8 +502,7 @@ public static class ModMerger
                 }
                 else
                 {
-                    Append(group);
-                    var added = _result.Groups[^1];
+                    var added = Append(group);
                     layers.Add(layer = new Layer(added.Name, added.Node, added.Index) { Changes = Combined(Content(added, imc)) });
                 }
                 layer.TopRank ??= Rank(group.Node, group.Index);
@@ -569,7 +581,7 @@ public static class ModMerger
 
         /// <summary>The IMC entries a mod's options and IMC groups name.</summary>
         private static IEnumerable<JsonObject> ImcEntries(PenumbraMod mod)
-            => mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? []).Where(m => Json.StringEquals(m["Type"], "Imc"))
+            => mod.Containers.SelectMany(c => c.ManipulationEntries()).Where(m => Json.StringEquals(m["Type"], "Imc"))
                 .Concat(mod.Groups.Where(g => g.IsImc).Select(GroupImc));
 
         private static JsonObject GroupImc(ModGroup group)
@@ -671,7 +683,7 @@ public static class ModMerger
             var options = target.Options.ToList();
             var incoming = group.Options.ToList();
             var unmatched = incoming.Count(o => FindOption(options, o) == null);
-            if (group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase) && options.Count + unmatched > MaxMultiOptions)
+            if (group.IsMulti && options.Count + unmatched > MaxMultiOptions)
             {
                 _notes.Add($"'{group.Name}' could not be merged: together the two would have more than " +
                            $"{MaxMultiOptions} options, so the one from '{OverlayName}' was added as its own group.");
@@ -681,7 +693,7 @@ public static class ModMerger
             // In a multi-select group several options are on at once, so what the top pack adds and
             // changes goes above the lower pack's to win where both are on, and the added ones it
             // starts with on start on here too.
-            var isMulti = group.Type.Equals("Multi", StringComparison.OrdinalIgnoreCase);
+            var isMulti = group.IsMulti;
             Layer OptionLayer(JsonObject option, int index, (int, int)? lowerRank)
                 => new($"{target.Name} / {Json.GetString(option["Name"])}", option, -index) { LowerRank = lowerRank };
             var layers = options.Select((o, i) => OptionLayer(o, i, Rank(o, -i))).ToList();
@@ -819,7 +831,7 @@ public static class ModMerger
         /// </summary>
         private void NoteHiddenImcEntries()
         {
-            var entries = (overlay.Default.Manipulations?.OfType<JsonObject>() ?? [])
+            var entries = overlay.Default.ManipulationEntries()
                 .Where(m => Json.StringEquals(m["Type"], "Imc") &&
                             !overlay.Groups.Any(g => g.IsImc && GearManipulations.ImcGroupCovers(g.Node, m))).ToList();
             foreach (var group in _result.Groups.Where(g => g.IsImc && !_topNodes.Contains(g.Node)))
@@ -860,8 +872,8 @@ public static class ModMerger
             return options.FirstOrDefault(o => string.Equals(Json.GetString(o["Name"]), name, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>Adds one of the top pack's groups as it is, with its files moved to their merged place.</summary>
-        private JsonObject Append(ModGroup group)
+        /// <summary>Adds one of the top pack's groups as it is, with its files moved to their merged place, and returns the added one.</summary>
+        private ModGroup Append(ModGroup group)
         {
             var node = (JsonObject)group.Node.DeepClone();
             var containers = group.IsCombining ? node["Containers"] as JsonArray
@@ -894,9 +906,10 @@ public static class ModMerger
                     _topNodes.Add(option);
                 }
 
-            _result.Groups.Add(new ModGroup(node, _result.Groups.Count));
+            var added = new ModGroup(node, _result.Groups.Count);
+            _result.Groups.Add(added);
             _groupsAdded++;
-            return node;
+            return added;
         }
 
         private string UniqueGroupName(string candidate)

@@ -12,8 +12,7 @@ namespace UniversalModConverter.Services;
 /// </summary>
 public sealed class PenumbraIpcService : IDisposable
 {
-    private readonly IDalamudPluginInterface _pi;
-    private readonly IPluginLog              _log;
+    private readonly IPluginLog _log;
 
     // ── IPC subscribers ───────────────────────────────────────────────────────
     // We cache the subscribers to avoid creating new objects on every call.
@@ -24,7 +23,6 @@ public sealed class PenumbraIpcService : IDisposable
     private readonly ICallGateSubscriber<string, string, int>                                           _reloadMod;
     private readonly ICallGateSubscriber<string, int>                                                   _addMod;
     private readonly ICallGateSubscriber<string, string, int>                                           _deleteMod;
-    private readonly ICallGateSubscriber<string, string, (int, string, bool, bool)>                    _getModPath;
     private readonly ICallGateSubscriber<Dictionary<Guid, string>>                                            _getCollections;
     private readonly ICallGateSubscriber<int, (bool ObjectValid, bool IndividualSet, (Guid Id, string Name))> _getCollectionForObject;
     private readonly ICallGateSubscriber<string, Dictionary<string, string>, string, int, int>            _addTemporaryModAll;
@@ -73,7 +71,6 @@ public sealed class PenumbraIpcService : IDisposable
 
     public PenumbraIpcService(IDalamudPluginInterface pi, IPluginLog log)
     {
-        _pi  = pi;
         _log = log;
 
         _apiVersion      = pi.GetIpcSubscriber<(int, int)>             ("Penumbra.ApiVersion.V5");
@@ -82,7 +79,6 @@ public sealed class PenumbraIpcService : IDisposable
         _reloadMod       = pi.GetIpcSubscriber<string, string, int>    ("Penumbra.ReloadMod.V5");
         _addMod          = pi.GetIpcSubscriber<string, int>            ("Penumbra.AddMod.V5");
         _deleteMod       = pi.GetIpcSubscriber<string, string, int>    ("Penumbra.DeleteMod.V5");
-        _getModPath      = pi.GetIpcSubscriber<string, string, (int, string, bool, bool)>("Penumbra.GetModPath.V5");
         _getCollections         = pi.GetIpcSubscriber<Dictionary<Guid, string>>("Penumbra.GetCollections.V5");
         _getCollectionForObject = pi.GetIpcSubscriber<int, (bool, bool, (Guid, string))>("Penumbra.GetCollectionForObject.V5");
         _addTemporaryModAll     = pi.GetIpcSubscriber<string, Dictionary<string, string>, string, int, int>("Penumbra.AddTemporaryModAll.V5");
@@ -270,20 +266,6 @@ public sealed class PenumbraIpcService : IDisposable
             return rc == PenumbraApiEc.Success || rc == PenumbraApiEc.NothingDone;
         }
         catch (Exception ex) { _log.Warning(ex, "[UMC] DeleteMod failed"); return false; }
-    }
-
-    /// <summary>
-    /// Retrieves the full on-disk path for a specific mod.
-    /// Returns (success, fullPath).
-    /// </summary>
-    public (bool Success, string FullPath) GetModPath(string modDirectory, string modName = "")
-    {
-        try
-        {
-            var (ret, fullPath, _, _) = _getModPath.InvokeFunc(modDirectory, modName);
-            return ((PenumbraApiEc)ret == PenumbraApiEc.Success, fullPath);
-        }
-        catch (Exception ex) { _log.Warning(ex, "[UMC] GetModPath failed"); return (false, string.Empty); }
     }
 
     /// <summary>

@@ -39,8 +39,6 @@ public sealed class DetectedItem
     /// <summary>Whether this is an accessory (prefix 'a') rather than equipment (prefix 'e').</summary>
     public bool   IsAccessory     { get; init; }
 
-    public bool   IsFacewear      { get; init; }
-
     public ushort? GenderRace     { get; init; }
 
     public bool IsCustomization => CustomizationKinds.IsCustomization(Kind);
@@ -101,7 +99,6 @@ public sealed class GameItem
 
     public EquipSlot Slot         { get; init; }
     public bool      IsAccessory  { get; init; }
-    public bool      IsFacewear   { get; init; }
 
     /// <summary>Game icon ID, 0 when the item has none.</summary>
     public uint      Icon         { get; init; }
@@ -116,7 +113,7 @@ public sealed class GameItem
 /// <list type="bullet">
 /// <item>Scan a Penumbra mod directory and detect which game items (slot + model ID) it
 ///       already replaces, resolved to human-readable names from game data.</item>
-/// <item>Search the game's Item sheet by name to let the user pick a target item.</item>
+/// <item>List the game's items of a slot to let the user pick a target item.</item>
 /// </list>
 /// </summary>
 public sealed class GameDataService : IGameFileProvider
@@ -129,7 +126,7 @@ public sealed class GameDataService : IGameFileProvider
     private List<GameItem>? _itemCache;
     private readonly object _itemCacheLock = new();
 
-    // Matches tokens like e0164_top, a0123_ear — anywhere in a file path or JSON text.
+    // Matches tokens like e0164_top, a0123_ear — anywhere in the file name of a game path.
     // Negative lookbehind only excludes preceding *letters* (not digits) so that
     // race-coded filenames like c0201e0164_top.mdl are matched correctly.
     private static readonly Regex TokenRx = new(
@@ -209,7 +206,7 @@ public sealed class GameDataService : IGameFileProvider
     /// faces, hairs and tails are excluded. Falls back to every model that exists when the
     /// sheets cannot be read.
     /// </summary>
-    public IReadOnlyList<CustomizationOption> GetCustomizationOptions(AssetKind kind, ushort genderRace)
+    private IReadOnlyList<CustomizationOption> GetCustomizationOptions(AssetKind kind, ushort genderRace)
         => Lookup(PlayerOptions(), kind, genderRace);
 
     /// <summary>
@@ -379,7 +376,7 @@ public sealed class GameDataService : IGameFileProvider
     /// <paramref name="genderRace"/>, found by probing the model each ID loads. This
     /// includes NPC-only models; prefer <see cref="GetCustomizationOptions"/>.
     /// </summary>
-    public IReadOnlyList<ushort> GetCustomizationIds(AssetKind kind, ushort genderRace)
+    private IReadOnlyList<ushort> GetCustomizationIds(AssetKind kind, ushort genderRace)
     {
         if (_customizationIds.TryGetValue((kind, genderRace), out var cached)) return cached;
         var descriptor = CustomizationKinds.Get(kind);
@@ -404,57 +401,6 @@ public sealed class GameDataService : IGameFileProvider
     // ─────────────────────────────────────────────────────────────────────────
     // Item search
     // ─────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Returns up to <paramref name="max"/> equipment/accessory game items whose name contains
-    /// <paramref name="query"/>. Prefix matches are listed before substring matches.
-    /// </summary>
-    public List<GameItem> SearchItems(string query, int max = 100)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return new();
-
-        var q     = query.Trim();
-        var cache = GetItemCache();
-
-        var starts   = cache
-            .Where(i => i.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase);
-
-        var contains = cache
-            .Where(i => !i.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase)
-                     &&  i.Name.Contains(q,  StringComparison.OrdinalIgnoreCase))
-            .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase);
-
-        return starts.Concat(contains).Take(max).ToList();
-    }
-
-    /// <summary>
-    /// Like <see cref="SearchItems(string,int)"/> but restricted to a specific slot.
-    /// </summary>
-    public List<GameItem> SearchItems(string query, EquipSlot slot, int max = 100)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return new();
-
-        var q     = query.Trim();
-        var cache = GetItemCache().Where(i => FitsSlot(i, slot));
-
-        var starts   = cache
-            .Where(i => i.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase);
-
-        var contains = cache
-            .Where(i => !i.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase)
-                     &&  i.Name.Contains(q,  StringComparison.OrdinalIgnoreCase))
-            .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase);
-
-        return starts.Concat(contains).Take(max).ToList();
-    }
-
-    /// <summary>
-    /// Returns the number of items in the cache (useful for diagnostics / status display).
-    /// Triggers a cache build if needed.
-    /// </summary>
-    public int CacheCount => GetItemCache().Count;
 
     /// <summary>
     /// Returns all equipment/accessory items for <paramref name="slot"/>, sorted by name.
@@ -508,10 +454,9 @@ public sealed class GameDataService : IGameFileProvider
     // ─────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Scans <paramref name="modDir"/> recursively for file paths and JSON content that
-    /// contain equipment/accessory item tokens (e.g. <c>e0164_top</c>, <c>a0123_ear</c>).
-    /// Each distinct (slot, modelId) combination is resolved to a game item name and
-    /// returned as a <see cref="DetectedItem"/>.
+    /// Finds what the mod in <paramref name="modDir"/> changes, from the game paths it redirects:
+    /// each distinct (slot, model ID) named by an equipment/accessory token (e.g. <c>e0164_top</c>,
+    /// <c>a0123_ear</c>), resolved to a game item name, then customization roots and animations.
     /// </summary>
     public List<DetectedItem> ScanModForItems(string modDir)
     {
@@ -528,7 +473,7 @@ public sealed class GameDataService : IGameFileProvider
         try
         {
             // Only the game paths a mod redirects decide what it changes; local file names are
-            // arbitrary. This reads both the legacy multi-file and the Penumbra 1.7+ layout.
+            // arbitrary.
             mod = PenumbraMod.Load(modDir);
             // Every root asks about the same redirects and materials; they are gathered and read once.
             var index = new ModIndex(mod, modDir);
@@ -614,7 +559,6 @@ public sealed class GameDataService : IGameFileProvider
                         Variant       = match.Variant,
                         Variants      = variantGroup.Select(i => i.Variant).Distinct().Order().ToArray(),
                         IsAccessory   = match.IsAccessory,
-                        IsFacewear    = match.IsFacewear,
                         IsAmbiguous   = ambiguous,
                         Contents      = contents.GetValueOrDefault((slot, id)),
                         ModelRaces    = modelRaces,
@@ -767,7 +711,6 @@ public sealed class GameDataService : IGameFileProvider
                         ModelId     = (ushort)(row.Model & 0xFFFF),
                         Variant     = (ushort)((row.Model >> 16) & 0xFFFF),
                         Slot        = EquipSlot.Facewear,
-                        IsFacewear  = true,
                         Icon        = (uint)row.Icon,
                     });
                 }

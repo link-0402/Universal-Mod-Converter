@@ -20,47 +20,26 @@ public enum EquipSlot
     Facewear,
 }
 
-/// <summary>Maps between slot enums and the abbreviated game keys used in filenames.</summary>
+/// <summary>What each slot is called: in the names of model files, in the windows and in the conversion engine.</summary>
 public static class SlotInfo
 {
-    public static readonly IReadOnlyDictionary<EquipSlot, string> KeyMap =
-        new Dictionary<EquipSlot, string>
-        {
-            { EquipSlot.Head,      "met" },
-            { EquipSlot.Body,      "top" },
-            { EquipSlot.Hands,     "glv" },
-            { EquipSlot.Legs,      "dwn" },
-            { EquipSlot.Feet,      "sho" },
-            { EquipSlot.Earring,   "ear" },
-            { EquipSlot.Neck,      "nek" },
-            { EquipSlot.Wrists,    "wrs" },
-            { EquipSlot.RingRight, "rir" },
-            { EquipSlot.RingLeft,  "ril" },
-            // Facewear is a distinct logical category but uses the head model suffix.
-            { EquipSlot.Facewear,  "met" },
-        };
-
-    public static readonly IReadOnlyDictionary<string, EquipSlot> ReverseMap;
-
     /// <summary>
-    /// Maps slots to the EquipSlot string values used in Penumbra mod JSON
-    /// (manipulation "Slot"/"EquipSlot" fields).  These must match Penumbra's
-    /// EquipSlot enum spellings exactly, e.g. "Ears", "RFinger", "LFinger".
+    /// The slot a model's file name ends in. Facewear shares the "met" suffix with Head; discovery starts
+    /// from Head and expands the logical ambiguity using the game catalogs.
     /// </summary>
-    public static readonly IReadOnlyDictionary<EquipSlot, string> LabelMap =
-        new Dictionary<EquipSlot, string>
+    public static readonly IReadOnlyDictionary<string, EquipSlot> ReverseMap =
+        new Dictionary<string, EquipSlot>(StringComparer.OrdinalIgnoreCase)
         {
-            { EquipSlot.Head,      "Head"    },
-            { EquipSlot.Body,      "Body"    },
-            { EquipSlot.Hands,     "Hands"   },
-            { EquipSlot.Legs,      "Legs"    },
-            { EquipSlot.Feet,      "Feet"    },
-            { EquipSlot.Earring,   "Ears"    },
-            { EquipSlot.Neck,      "Neck"    },
-            { EquipSlot.Wrists,    "Wrists"  },
-            { EquipSlot.RingRight, "RFinger" },
-            { EquipSlot.RingLeft,  "LFinger" },
-            { EquipSlot.Facewear,  "Head"    },
+            { "met", EquipSlot.Head      },
+            { "top", EquipSlot.Body      },
+            { "glv", EquipSlot.Hands     },
+            { "dwn", EquipSlot.Legs      },
+            { "sho", EquipSlot.Feet      },
+            { "ear", EquipSlot.Earring   },
+            { "nek", EquipSlot.Neck      },
+            { "wrs", EquipSlot.Wrists    },
+            { "rir", EquipSlot.RingRight },
+            { "ril", EquipSlot.RingLeft  },
         };
 
     /// <summary>Human-readable slot names for UI display.</summary>
@@ -89,24 +68,7 @@ public static class SlotInfo
         EquipSlot.RingLeft,
     };
 
-    static SlotInfo()
-    {
-        var rev = new Dictionary<string, EquipSlot>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (slot, key) in KeyMap)
-            // Facewear shares the physical "met" suffix with Head; discovery starts
-            // from Head and expands the logical ambiguity using the game catalogs.
-            rev.TryAdd(key, slot);
-        ReverseMap = rev;
-    }
-
-    /// <summary>Returns "a" for accessories, "e" for equipment.</summary>
-    public static string ItemPrefix(EquipSlot slot) => _accessories.Contains(slot) ? "a" : "e";
-
     public static bool IsAccessory(EquipSlot slot) => _accessories.Contains(slot);
-
-    public static bool IsFacewear(EquipSlot slot) => slot == EquipSlot.Facewear;
-
-    public static List<EquipSlot> AllSlots { get; } = new List<EquipSlot>(KeyMap.Keys);
 
     /// <summary>Maps the UI slot to the conversion engine's slot (facewear is the Glasses slot).</summary>
     public static GearSlot ToGearSlot(EquipSlot slot) => slot switch

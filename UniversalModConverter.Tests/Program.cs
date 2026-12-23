@@ -97,6 +97,9 @@ var tests = new (string Name, Action Run)[]
     .Concat(HairRaceConversionTests.All)
     .Concat(DiagnosticNoteTests.All)
     .Concat(ModFolderTests.All)
+    .Concat(RecoveryJournalTests.All)
+    .Concat(StagedTaskTests.All)
+    .Concat(MergeContentTests.All)
     .ToArray();
 
 // Arguments pick the tests whose name contains them.

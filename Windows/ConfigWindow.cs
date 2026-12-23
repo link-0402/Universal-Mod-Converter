@@ -186,7 +186,7 @@ public sealed class ConfigWindow : LinkUi.ToolWindow
 
         var custom = _plugin.Configuration.BackupDirectory;
         var folder = !string.IsNullOrWhiteSpace(custom) ? custom
-            : PenumbraRoot() is { Length: > 0 } root ? ModConverterService.BackupRoot(root, create: false)
+            : PenumbraRoot() is { Length: > 0 } root ? BackupFolders.Root(root, create: false)
             : null;
         _location = (folder, folder != null && Directory.Exists(folder), now);
         return (folder, _location.Value.Exists);

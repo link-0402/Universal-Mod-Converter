@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using UniversalModConverter.Core;
 
 namespace UniversalModConverter.Models;
@@ -227,6 +230,56 @@ public class ConversionTask
         return copy;
     }
 
+    /// <summary>
+    /// This plan for the copy of its mod in <paramref name="directory"/>: the same edits, made to the copy's files. Holds what
+    /// writing needs; what the result must load (<see cref="CustomizationOutputKeys"/>) is asked of the original.
+    /// </summary>
+    public ConversionTask InFolder(string directory)
+    {
+        // The planners work with full paths, so both sides are compared in that form: a folder
+        // typed as "E:/Mods/Hair" would otherwise match nothing, and every edit would land in the
+        // source mod instead of the copy. A path outside the mod has no place in the copy at all.
+        var oldBase = PathSafety.FullPath(ModDirectory);
+        var newBase = PathSafety.FullPath(directory);
+
+        string Remap(string path)
+        {
+            var full = Path.GetFullPath(path);
+            if (string.Equals(full, oldBase, StringComparison.OrdinalIgnoreCase)) return newBase;
+            if (full.StartsWith(oldBase + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return newBase + full[oldBase.Length..];
+            throw new InvalidDataException($"{path} is outside the mod folder {oldBase}.");
+        }
+
+        var copy = new ConversionTask
+        {
+            Kind                    = Kind,
+            OutputMode              = OutputMode,
+            TargetCustomizationKind = TargetCustomizationKind,
+            ModDirectory            = directory,
+            Slot                    = Slot,
+            OldIdPadded             = OldIdPadded,
+            NewIdPadded             = NewIdPadded,
+            TargetSlot              = TargetSlot,
+            SourceVariant           = SourceVariant,
+            TargetVariant           = TargetVariant,
+            SourceGenderRace        = SourceGenderRace,
+            TargetGenderRace        = TargetGenderRace,
+            SourceFingerprint       = SourceFingerprint,
+            PlanFingerprint         = PlanFingerprint,
+            IsPlanned               = true,
+        };
+        copy.Diagnostics.AddRange(Diagnostics);
+        // The edits inside a file are the same objects in both: nothing changes them once they are planned.
+        copy.AllAssetFiles.AddRange(AllAssetFiles.Select(Remap));
+        copy.PlannedGeneratedFiles.AddRange(PlannedGeneratedFiles.Select(g => g with { FilePath = Remap(g.FilePath) }));
+        copy.PlannedRenames.AddRange(PlannedRenames.Select(r => r with { OldPath = Remap(r.OldPath), NewPath = Remap(r.NewPath) }));
+        copy.PlannedJsonChanges.AddRange(PlannedJsonChanges.Select(j => j with { FilePath = Remap(j.FilePath) }));
+        copy.PlannedBinaryPatches.AddRange(PlannedBinaryPatches.Select(b => b with { FilePath = Remap(b.FilePath) }));
+        copy.PlannedMdlChanges.AddRange(PlannedMdlChanges.Select(m => m with { FilePath = Remap(m.FilePath) }));
+        return copy;
+    }
+
     // ── State ────────────────────────────────────────────────────────────────
 
     public bool IsPlanned    { get; set; } = false;
@@ -235,7 +288,7 @@ public class ConversionTask
 }
 
 /// <summary>A single file rename, or a copy when the original has to stay.</summary>
-public class PlannedRename
+public sealed record PlannedRename
 {
     public string OldPath   { get; set; } = string.Empty;
     public string NewPath   { get; set; } = string.Empty;
@@ -248,7 +301,7 @@ public class PlannedRename
 }
 
 /// <summary>A collection of field-level changes inside a single JSON file.</summary>
-public class PlannedJsonChange
+public sealed record PlannedJsonChange
 {
     public string FilePath   { get; set; } = string.Empty;
     public List<JsonFieldChange> Changes { get; } = new();
@@ -267,7 +320,7 @@ public class JsonFieldChange
 }
 
 /// <summary>A binary resource with planned path replacements; MDL/MTRL string tables are rebuilt.</summary>
-public class PlannedBinaryPatch
+public sealed record PlannedBinaryPatch
 {
     public string FilePath   { get; set; } = string.Empty;
     public List<BinaryStringPatch> Patches { get; } = new();
@@ -278,7 +331,7 @@ public sealed record PlannedGeneratedFile(string FilePath, string GamePath,
     System.Collections.Immutable.ImmutableArray<byte> Data);
 
 /// <summary>A required, deterministic v6 MDL geometry rewrite.</summary>
-public sealed class PlannedMdlChange
+public sealed record PlannedMdlChange
 {
     public string FilePath { get; set; } = string.Empty;
     public ushort SourceGenderRace { get; set; }

@@ -153,17 +153,17 @@ public sealed class ConversionHistoryService(Configuration configuration)
         if (string.IsNullOrEmpty(parent)) return new RevertResult(false, "The converted mod has no parent directory.", null, null);
 
         var name     = Path.GetFileName(published);
-        var parked   = Path.Combine(ModConverterService.BackupRoot(parent, configuration.BackupDirectory),
+        var parked   = Path.Combine(BackupFolders.Root(parent, configuration.BackupDirectory),
             BackupRetention.FolderName($"{name}-reverted", DateTime.UtcNow, Guid.NewGuid().ToString("N")));
-        if (!ModConverterService.SameVolume(parked, parent))
-            return new RevertResult(false, ModConverterService.BackupOnOtherDrive(Path.GetDirectoryName(parked)!), null, null);
+        if (!BackupFolders.SameVolume(parked, parent))
+            return new RevertResult(false, BackupFolders.OnOtherDrive(Path.GetDirectoryName(parked)!), null, null);
         var moved    = false;
         // A new mod has no original to bring back.
-        var journal  = record.Mode.EditsSourceMod() ? ModConverterService.JournalPath(parent, name, Guid.NewGuid().ToString("N")) : null;
+        var journal  = record.Mode.EditsSourceMod() ? RecoveryJournal.PathFor(parent, name, Guid.NewGuid().ToString("N")) : null;
         _reverting[record.Id] = 0;
         try
         {
-            if (journal != null) ModConverterService.WriteJournal(journal, published, record.RecoveryPath!);
+            if (journal != null) RecoveryJournal.Write(journal, published, record.RecoveryPath!);
             FolderMove.Move(published, parked, log);
             moved = true;
             log($"Moved converted output to {parked}");
@@ -197,7 +197,7 @@ public sealed class ConversionHistoryService(Configuration configuration)
         finally
         {
             // While the mod is missing the journal stays: it brings the original back at the next start.
-            if (Directory.Exists(published)) ModConverterService.DeleteJournal(journal, log);
+            if (Directory.Exists(published)) RecoveryJournal.Delete(journal, log);
         }
     }
 
@@ -242,7 +242,7 @@ public sealed class ConversionHistoryService(Configuration configuration)
     }
 
     private static string Normalize(string path)
-        => string.IsNullOrEmpty(path) ? path : Path.GetFullPath(path).TrimEnd('\\', '/');
+        => string.IsNullOrEmpty(path) ? path : PathSafety.FullPath(path);
 }
 
 /// <param name="PenumbraFolder">Folder name under the Penumbra root to reload, when the revert succeeded.</param>

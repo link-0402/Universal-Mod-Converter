@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.Json;
 using UniversalModConverter.Core;
 using UniversalModConverter.Models;
 using Dalamud.Plugin.Services;
@@ -20,17 +19,12 @@ namespace UniversalModConverter.Services;
 /// </summary>
 public sealed class ModConverterService
 {
-    private const string BackupFolderName = ".umc-backups";
-
-    /// <summary>The default up to 1.8.0.1 where temp was on the mods' drive, all Penumbra roots together. Only cleaned up now.</summary>
-    internal static string FormerBackupRoot => Path.Combine(Path.GetTempPath(), "UniversalModConverter-backups");
-
     private readonly IPluginLog           _log;
     private readonly IGameFileProvider    _gameFiles;
-    private readonly GameDataService?     _gameData;
-    private readonly Configuration?       _configuration;
+    private readonly GameDataService      _gameData;
+    private readonly Configuration        _configuration;
     private readonly CustomizationPlanner _customizationPlanner;
-    private readonly IAnimationRetargeter? _retargeter;
+    private readonly IAnimationRetargeter _retargeter;
 
     /// <summary>The game's race tree, read once whichever thread asks first: planning and the window both do.</summary>
     private readonly Lazy<HumanPbd?> _pbd;
@@ -38,14 +32,14 @@ public sealed class ModConverterService
     /// <summary>The game's PAP load table, read once whichever thread asks first.</summary>
     private readonly Lazy<PapLoadTable?> _loadTable;
 
-    public ModConverterService(IPluginLog log, GameDataService? gameData = null, IFramework? framework = null,
-        IAnimationRetargeter? retargeter = null, Configuration? configuration = null)
+    public ModConverterService(IPluginLog log, GameDataService gameData, IFramework framework,
+        IAnimationRetargeter retargeter, Configuration configuration)
     {
         _log           = log;
         _gameData      = gameData;
         _retargeter    = retargeter;
         _configuration = configuration;
-        _gameFiles     = (IGameFileProvider?)gameData ?? NoGameFiles.Instance;
+        _gameFiles     = gameData;
         _pbd           = new Lazy<HumanPbd?>(ReadRaceTree);
         _loadTable     = new Lazy<PapLoadTable?>(ReadLoadTable);
         var skeletonFiles = framework == null ? null : new Animations.HavokSkeletonFiles(framework);
@@ -194,18 +188,7 @@ public sealed class ModConverterService
                 merged = merger.Add(request.Description, members.SelectMany(AnimationRoots).Distinct(StringComparer.OrdinalIgnoreCase),
                     ctx => new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter).Plan(ctx, request));
                 if (!merged.Rejected)
-                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group", request is { EveryVersion: true, GroupPerVersion: true }
-                        ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: each version of the " +
-                          $"animation gets a single-select group whose options are {entry.Source.Name} itself and " +
-                          $"{string.Join(", ", request.Variants.Select(v => v.Label))}, or takes them as new options of a group " +
-                          "of its own. Each new group starts on \"-\"; choose in Penumbra."
-                        : request.EveryVersion
-                        ? $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: " +
-                          $"{string.Join(", ", request.Variants.Select(v => v.Label))} each get a single-select group " +
-                          "whose options are the animation's versions. Each group starts on \"-\"; choose one in Penumbra."
-                        : $"Together with {string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"))}: the animation goes " +
-                          $"to {string.Join(", ", request.Variants.Select(v => v.Label))} as the options of a single-select group, " +
-                          "so one of them plays it at a time. The group starts on \"-\"; choose one in Penumbra.", false));
+                    entry.Diagnostics.Add(new PlanDiagnostic("swap_choice_group", SwapChoiceMessage(members, request), false));
                 else
                     foreach (var other in members.Skip(1))
                         other.Diagnostics.Add(new PlanDiagnostic("swap_choice_group",
@@ -214,9 +197,7 @@ public sealed class ModConverterService
             else if (entry.Kind == AssetKind.Animation)
                 merged = merger.Add(entry.Description, AnimationRoots(entry),
                     ctx => new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter)
-                        .Plan(ctx, ForMode(entry.Task.AnimationRequest
-                                  ?? throw new InvalidOperationException("Choose what to do with the animation."),
-                              task.PlanMode)));
+                        .Plan(ctx, AnimationRequest(entry.Task, task.PlanMode)));
             else
             {
                 var request = gear = BuildGearRequest(entry.Task);
@@ -405,11 +386,27 @@ public sealed class ModConverterService
             : null;
 
     /// <summary>
-    /// The request for the output mode chosen at preview time; a plan entry is made before the
+    /// The task's request for the output mode chosen at preview time; a plan entry is made before the
     /// mode may change (see <see cref="AnimationConversionRequest.ForMode"/>).
     /// </summary>
-    private static AnimationConversionRequest ForMode(AnimationConversionRequest request, ConversionOutputMode mode)
-        => request.ForMode(mode);
+    private static AnimationConversionRequest AnimationRequest(ConversionTask task, ConversionOutputMode mode)
+        => (task.AnimationRequest ?? throw new InvalidOperationException("Choose what to do with the animation.")).ForMode(mode);
+
+    /// <summary>What becomes of swaps of one animation that are planned as one choice; the first of them says it for all.</summary>
+    private static string SwapChoiceMessage(IReadOnlyList<QueuedConversion> members, AnimationConversionRequest request)
+    {
+        var others = string.Join(", ", members.Skip(1).Select(m => $"'{m.Description}'"));
+        var targets = string.Join(", ", request.Variants.Select(v => v.Label));
+        if (request is { EveryVersion: true, GroupPerVersion: true })
+            return $"Together with {others}: each version of the animation gets a single-select group whose options are " +
+                   $"{members[0].Source.Name} itself and {targets}, or takes them as new options of a group of its own. " +
+                   "Each new group starts on \"-\"; choose in Penumbra.";
+        return request.EveryVersion
+            ? $"Together with {others}: {targets} each get a single-select group whose options are the animation's versions. " +
+              "Each group starts on \"-\"; choose one in Penumbra."
+            : $"Together with {others}: the animation goes to {targets} as the options of a single-select group, " +
+              "so one of them plays it at a time. The group starts on \"-\"; choose one in Penumbra.";
+    }
 
     /// <summary>
     /// The enabled entries of a run in planning order, swaps of one animation to different emotes
@@ -469,8 +466,7 @@ public sealed class ModConverterService
 
     private void PlanAnimation(ConversionTask task)
     {
-        var request = ForMode(task.AnimationRequest ?? throw new InvalidOperationException("Choose what to do with the animation."),
-            task.PlanMode);
+        var request = AnimationRequest(task, task.PlanMode);
         var plan = new AnimationConversionPlanner(_gameFiles, ParentRace, _retargeter)
             .Plan(task.ModDirectory, request);
         task.AnimationPlan = plan;
@@ -484,9 +480,8 @@ public sealed class ModConverterService
     {
         // The request is made before the output mode may change, so the mode is applied here.
         var request = task.TextureRequest! with { Mode = task.OutputMode };
-        var plan = new TextureFanOutPlanner(_gameFiles, _gameData == null
-                ? null
-                : target => _gameData.DescribeCustomization(target.Kind, target.GenderRace, target.ModelId))
+        var plan = new TextureFanOutPlanner(_gameFiles,
+                target => _gameData.DescribeCustomization(target.Kind, target.GenderRace, target.ModelId))
             .Plan(task.ModDirectory, request);
         task.TexturePlan = plan;
         task.Diagnostics.AddRange(plan.Diagnostics);
@@ -512,7 +507,7 @@ public sealed class ModConverterService
     {
         try
         {
-            if (_gameData?.GetHumanPbdBytes() is { } bytes) return new HumanPbd(bytes);
+            if (_gameData.GetHumanPbdBytes() is { } bytes) return new HumanPbd(bytes);
         }
         catch (Exception ex)
         {
@@ -576,16 +571,16 @@ public sealed class ModConverterService
         {
             EnsurePlanIsCurrent(task, newMod: false);
 
-            var sourceDir = Path.GetFullPath(task.ModDirectory).TrimEnd('\\', '/');
+            var sourceDir = PathSafety.FullPath(task.ModDirectory);
             var parent = Path.GetDirectoryName(sourceDir) ?? throw new InvalidOperationException("The mod has no parent directory.");
             var name = Path.GetFileName(sourceDir);
             var id = Guid.NewGuid().ToString("N");
-            stageDir = Path.Combine(parent, $".{name}.umc-stage-{id}");
-            var backupRoot = BackupRoot(parent, _configuration?.BackupDirectory);
+            stageDir = RecoveryJournal.StageFolder(parent, name, id);
+            var backupRoot = BackupFolders.Root(parent, _configuration.BackupDirectory);
             // The swap moves whole folders, which cannot cross drives: say so now, not after copying the mod.
-            if (!SameVolume(backupRoot, parent)) throw new InvalidOperationException(BackupOnOtherDrive(backupRoot));
+            if (!BackupFolders.SameVolume(backupRoot, parent)) throw new InvalidOperationException(BackupFolders.OnOtherDrive(backupRoot));
             backupDir = Path.Combine(backupRoot, BackupRetention.FolderName(name, DateTime.UtcNow, id));
-            task.JournalPath = JournalPath(parent, name, id);
+            task.JournalPath = RecoveryJournal.PathFor(parent, name, id);
 
             Log($"Staging complete mod shadow: {stageDir}");
             CopyDirectory(sourceDir, stageDir);
@@ -596,24 +591,21 @@ public sealed class ModConverterService
                 foreach (var entry in task.Entries.Where(e => e.Enabled && !e.Rejected))
                 {
                     Log($"Adding {entry.Description}");
-                    ApplyConversionCore(RemapTask(entry.Task, stageDir), Log);
+                    ApplyConversionCore(entry.Task.InFolder(stageDir), Log);
                 }
             else
-            {
-                var stagedTask = RemapTask(task, stageDir);
-                ApplyConversionCore(stagedTask, Log);
-            }
+                ApplyConversionCore(task.InFolder(stageDir), Log);
             // Gear and customization models can lose parts; anything else has no removals.
             GearOutputModels.ApplyRemovals(stageDir, task.MeshRemovals, Log);
             ValidateModDefinition(stageDir);
 
             // Files just written may still be open (a virus scanner): wait until the stage can move
             // before the original is touched, so the mod is never gone for long.
-            var ready = stageDir + "-ready";
+            var ready = RecoveryJournal.ReadyFolder(stageDir);
             FolderMove.Move(stageDir, ready, Log);
             stageDir = ready;
 
-            WriteJournal(task.JournalPath, sourceDir, backupDir);
+            RecoveryJournal.Write(task.JournalPath, sourceDir, backupDir);
 
             FolderMove.Move(sourceDir, backupDir, Log);
             sourceMoved = true;
@@ -651,69 +643,8 @@ public sealed class ModConverterService
                 try { WritableFiles.DeleteFolder(stageDir); } catch { }
             // With the mod in its place the journal has nothing left to say; without it, it is what
             // brings the original back at the next start.
-            if (Directory.Exists(task.ModDirectory)) DeleteJournal(task, onLog);
+            if (Directory.Exists(task.ModDirectory)) RecoveryJournal.Delete(task.JournalPath, onLog);
             onLog?.Invoke($"Error: {task.ErrorMessage}");
-        }
-    }
-
-    /// <summary>The recovery journal of a folder swap, beside the mod; <see cref="BackupMaintenanceService"/> reads it.</summary>
-    internal static string JournalPath(string parent, string name, string id) => Path.Combine(parent, $".{name}.umc-recovery-{id}.json");
-
-    /// <summary>
-    /// Written before the first folder of a swap moves: whatever ends the swap halfway, the original in
-    /// <paramref name="backup"/> then goes back to <paramref name="source"/> at the next start.
-    /// </summary>
-    internal static void WriteJournal(string path, string source, string backup)
-        => File.WriteAllText(path, JsonSerializer.Serialize(
-            new { Version = 1, Source = source, Backup = backup, CreatedUtc = DateTime.UtcNow },
-            new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
-
-    /// <summary>Why a backup folder on another drive than the mods cannot be used.</summary>
-    internal static string BackupOnOtherDrive(string backupFolder)
-        => $"The backup folder '{backupFolder}' is on a different drive than the mods, so nothing can be moved into it. " +
-           "Choose a folder on the same drive in Settings, or clear it to use the default.";
-
-    /// <summary>
-    /// Where backups are written: a hidden folder beside the mods, where Penumbra never discovers it
-    /// as a duplicate mod. It is on the mods' drive, as it has to be: publishing a conversion swaps
-    /// whole directories with <see cref="Directory.Move"/>, which cannot cross volumes. Not the
-    /// system temp folder: cleaners delete old files there one by one, and a revert would put what
-    /// is left of the mod back. A configured <paramref name="customBackupDirectory"/> wins, and is
-    /// the user's problem to keep on the right volume.
-    /// </summary>
-    /// <param name="create">False to resolve the path without creating anything on disk.</param>
-    internal static string BackupRoot(string penumbraRoot, string? customBackupDirectory = null, bool create = true)
-    {
-        if (!string.IsNullOrWhiteSpace(customBackupDirectory))
-        {
-            if (create) Directory.CreateDirectory(customBackupDirectory);
-            return customBackupDirectory;
-        }
-
-        var root = Path.Combine(penumbraRoot, BackupFolderName);
-        if (!create) return root;
-        var info = Directory.CreateDirectory(root);
-        if ((info.Attributes & FileAttributes.Hidden) == 0)
-            info.Attributes |= FileAttributes.Hidden;
-        return root;
-    }
-
-    /// <summary>
-    /// True when both paths sit on the same volume, so a directory move is atomic. Both the paths
-    /// as written (a move between drive letters is refused outright) and the paths behind any
-    /// junction or symbolic link on the way (a Penumbra folder linked to another drive) must agree.
-    /// </summary>
-    internal static bool SameVolume(string a, string b)
-    {
-        try
-        {
-            static bool SameRoot(string x, string y)
-                => string.Equals(Path.GetPathRoot(x), Path.GetPathRoot(y), StringComparison.OrdinalIgnoreCase);
-            return SameRoot(Path.GetFullPath(a), Path.GetFullPath(b)) && SameRoot(PathSafety.Resolved(a), PathSafety.Resolved(b));
-        }
-        catch (Exception)
-        {
-            return false;
         }
     }
 
@@ -727,36 +658,21 @@ public sealed class ModConverterService
         var mod = PenumbraMod.Load(directory);
         if (string.IsNullOrWhiteSpace(mod.Name))
             throw new InvalidDataException("The mod definition has no name; Penumbra would reject it.");
+        var folder = new ModFolder(directory);
         foreach (var container in mod.Containers)
-        foreach (var (key, local) in container.FileEntries())
-            _ = PathSafety.ResolveRelative(directory, GamePath.ToLocal(local));
+        foreach (var (_, local) in container.FileEntries())
+            _ = folder.Resolve(GamePath.ToLocal(local));
     }
 
     /// <param name="reloaded">Whether Penumbra reloaded the mod; a folder it does not manage has nothing to confirm.</param>
     public void ConfirmInPlace(ConversionTask task, Action<string>? onLog = null, bool reloaded = true)
     {
         if (task.ResultStatus != ConversionResultStatus.PublishedButNotActivated) return;
-        DeleteJournal(task, onLog);
+        RecoveryJournal.Delete(task.JournalPath, onLog);
         task.ResultStatus = ConversionResultStatus.Succeeded;
         onLog?.Invoke(reloaded
             ? "Penumbra activation confirmed; recovery journal cleared."
             : "Conversion finished; recovery journal cleared.");
-    }
-
-    /// <summary>
-    /// The recovery journal only matters while a swap is in flight. One that cannot be deleted is no
-    /// reason to call a finished or rolled-back conversion failed: the leftover sweep removes it later.
-    /// </summary>
-    private static void DeleteJournal(ConversionTask task, Action<string>? onLog) => DeleteJournal(task.JournalPath, onLog);
-
-    internal static void DeleteJournal(string? journal, Action<string>? onLog)
-    {
-        if (!File.Exists(journal)) return;
-        try { File.Delete(journal); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            onLog?.Invoke($"The recovery journal could not be deleted ({ex.Message}); it is cleaned up later.");
-        }
     }
 
     /// <summary>
@@ -766,11 +682,10 @@ public sealed class ModConverterService
     /// </summary>
     public bool RollbackInPlace(ConversionTask task, Action<string>? onLog = null)
     {
-        var current = Path.GetFullPath(task.ModDirectory).TrimEnd('\\', '/');
+        var current = PathSafety.FullPath(task.ModDirectory);
         // Named like the staging folders: hidden beside the mods, where Penumbra never takes it
         // for one, and where the leftover sweep finds it if it cannot be deleted right away.
-        var failed = Path.Combine(Path.GetDirectoryName(current) ?? current,
-            $".{Path.GetFileName(current)}.umc-failed-{Guid.NewGuid():N}");
+        var failed = RecoveryJournal.FailedFolder(Path.GetDirectoryName(current) ?? current, Path.GetFileName(current), Guid.NewGuid().ToString("N"));
         try
         {
             if (task.RecoveryPath is not { } backup || !Directory.Exists(backup))
@@ -783,7 +698,7 @@ public sealed class ModConverterService
                 {
                     onLog?.Invoke($"The converted copy could not be deleted yet ({ex.Message}); it is cleaned up later.");
                 }
-            DeleteJournal(task, onLog);
+            RecoveryJournal.Delete(task.JournalPath, onLog);
             task.ResultStatus = ConversionResultStatus.RolledBack;
             task.IsApplied = false;
             onLog?.Invoke("Penumbra activation failed; the original mod was restored.");
@@ -800,7 +715,7 @@ public sealed class ModConverterService
                     // The journal stays: it brings the original back at the next start.
                     onLog?.Invoke($"The converted copy could not be put back either ({back.Message}); it is in {failed}.");
                 }
-            if (Directory.Exists(current)) DeleteJournal(task, onLog);
+            if (Directory.Exists(current)) RecoveryJournal.Delete(task.JournalPath, onLog);
             return false;
         }
     }
@@ -820,17 +735,29 @@ public sealed class ModConverterService
         task.IsApplied = false;
         task.ResultStatus = ConversionResultStatus.NotStarted;
         task.ErrorMessage = null;
-        string? stageDir = null;
         void Log(string msg) { onLog?.Invoke(msg); _log.Information("[UMC] {0}", msg); }
         try
         {
             EnsurePlanIsCurrent(task, newMod: true);
 
-            var finalDir = Path.GetFullPath(newModDir).TrimEnd('\\', '/');
-            if (Directory.Exists(finalDir) || File.Exists(finalDir))
-                throw new IOException($"The output path already exists: {finalDir}");
-            var parent = Path.GetDirectoryName(finalDir) ?? throw new InvalidOperationException("The output path has no parent.");
-            stageDir = Path.Combine(parent, $".{Path.GetFileName(finalDir)}.umc-stage-{Guid.NewGuid():N}");
+            var finalDir = PublishStaged(newModDir, Fill, Log);
+            task.PublishedPath = finalDir;
+            task.ResultStatus = ConversionResultStatus.PublishedButNotActivated;
+            task.IsApplied = true;
+            Log($"New mod published atomically: {finalDir}");
+            return finalDir;
+        }
+        catch (Exception ex)
+        {
+            task.ResultStatus = ConversionResultStatus.Failed;
+            task.ErrorMessage = ex.Message;
+            onLog?.Invoke($"Error: {ex.Message}");
+            _log.Error(ex, "[UMC] Atomic new-mod publication failed");
+            return null;
+        }
+
+        void Fill(string stageDir)
+        {
             if (task.FilePlan is { } copied && (task.TexturePlan != null || task.KeepsWholeMod))
             {
                 // A fan-out keeps its source, so the new mod is all of this one plus the added
@@ -848,55 +775,43 @@ public sealed class ModConverterService
                 // A customization patches the files of its mod, so it is converted in a copy of
                 // it, and then the rest of the mod is taken out unless the new mod keeps it.
                 CopyDirectory(task.ModDirectory, stageDir);
-                var stagedTask = RemapTask(task, stageDir);
-                ApplyConversionCore(stagedTask, Log);
+                ApplyConversionCore(task.InFolder(stageDir), Log);
                 if (!task.KeepsWholeMod)
-                    CustomizationOutput.KeepOnly(stageDir, task.CustomizationOutputKeys, CustomizationTarget(task), Log, _gameFiles.ReadFile);
+                    CustomizationOutput.KeepOnly(stageDir, task.CustomizationOutputKeys, CustomizationExecutor.Target(task), Log, _gameFiles.ReadFile);
                 UpdateMetaJsonName(stageDir, modDisplayName, Log);
             }
             // The copy of a customization's mod keeps its layout, so its models are where the plan says.
             GearOutputModels.ApplyRemovals(stageDir, task.MeshRemovals, Log);
-
-            ValidateModDefinition(stageDir);
-            FolderMove.Move(stageDir, finalDir, Log);
-            stageDir = null;
-            task.PublishedPath = finalDir;
-            task.ResultStatus = ConversionResultStatus.PublishedButNotActivated;
-            task.IsApplied = true;
-            Log($"New mod published atomically: {finalDir}");
-            return finalDir;
-        }
-        catch (Exception ex)
-        {
-            if (stageDir != null && Directory.Exists(stageDir))
-                try { WritableFiles.DeleteFolder(stageDir); } catch { }
-            task.ResultStatus = ConversionResultStatus.Failed;
-            task.ErrorMessage = ex.Message;
-            onLog?.Invoke($"Error: {ex.Message}");
-            _log.Error(ex, "[UMC] Atomic new-mod publication failed");
-            return null;
         }
     }
 
-    /// <summary>
-    /// Writes a merged modpack to <paramref name="newModDir"/>. Like any new mod it is staged
-    /// beside its final place and moved there whole, so a failure never leaves half a mod.
-    /// </summary>
+    /// <summary>Writes a merged modpack to <paramref name="newModDir"/>.</summary>
     public string PublishMerge(ModMergePlan plan, string newModDir, Action<string>? onLog = null)
     {
         void Log(string msg) { onLog?.Invoke(msg); _log.Information("[UMC] {0}", msg); }
 
-        var finalDir = Path.GetFullPath(newModDir).TrimEnd('\\', '/');
+        var finalDir = PublishStaged(newModDir, stageDir => ModMerger.Write(plan, stageDir, Log), Log);
+        Log($"Merged mod published: {finalDir}");
+        return finalDir;
+    }
+
+    /// <summary>
+    /// Makes a new mod at <paramref name="newModDir"/>, which must not exist yet. <paramref name="fill"/> writes it to a
+    /// staging folder beside its final place, and it is moved there whole, so a failure never leaves half a mod.
+    /// </summary>
+    /// <returns>The new mod's folder.</returns>
+    private static string PublishStaged(string newModDir, Action<string> fill, Action<string> log)
+    {
+        var finalDir = PathSafety.FullPath(newModDir);
         if (Directory.Exists(finalDir) || File.Exists(finalDir))
             throw new IOException($"The output path already exists: {finalDir}");
         var parent = Path.GetDirectoryName(finalDir) ?? throw new InvalidOperationException("The output path has no parent.");
-        var stageDir = Path.Combine(parent, $".{Path.GetFileName(finalDir)}.umc-stage-{Guid.NewGuid():N}");
+        var stageDir = RecoveryJournal.StageFolder(parent, Path.GetFileName(finalDir), Guid.NewGuid().ToString("N"));
         try
         {
-            ModMerger.Write(plan, stageDir, Log);
+            fill(stageDir);
             ValidateModDefinition(stageDir);
-            FolderMove.Move(stageDir, finalDir, Log);
-            Log($"Merged mod published: {finalDir}");
+            FolderMove.Move(stageDir, finalDir, log);
             return finalDir;
         }
         catch
@@ -918,112 +833,6 @@ public sealed class ModConverterService
         mod.Meta["Identifier"] = Guid.NewGuid().ToString();
         mod.Save(modDir);
         log($"Set mod display name to: {displayName}");
-    }
-
-    private static ConversionTask RemapTask(ConversionTask original, string newBaseDir)
-    {
-        // The planners work with full paths, so both sides are compared in that form: a folder
-        // typed as "E:/Mods/Hair" would otherwise match nothing, and every edit would land in the
-        // source mod instead of the copy. A path outside the mod has no place in the copy at all.
-        var oldBase = Path.GetFullPath(original.ModDirectory).TrimEnd('\\', '/');
-        var newBase = Path.GetFullPath(newBaseDir).TrimEnd('\\', '/');
-
-        string Remap(string p)
-        {
-            var full = Path.GetFullPath(p);
-            if (string.Equals(full, oldBase, StringComparison.OrdinalIgnoreCase)) return newBase;
-            if (full.StartsWith(oldBase + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                return newBase + full[oldBase.Length..];
-            throw new InvalidDataException($"{p} is outside the mod folder {oldBase}.");
-        }
-
-        var remapped = new ConversionTask
-        {
-            Kind          = original.Kind,
-            OutputMode    = original.OutputMode,
-            TargetCustomizationKind = original.TargetCustomizationKind,
-            ModDirectory  = newBaseDir,
-            Slot          = original.Slot,
-            OldIdPadded   = original.OldIdPadded,
-            NewIdPadded   = original.NewIdPadded,
-            TargetSlot    = original.TargetSlot,
-            SourceVariant = original.SourceVariant,
-            TargetVariant = original.TargetVariant,
-            SourceGenderRace = original.SourceGenderRace,
-            TargetGenderRace = original.TargetGenderRace,
-            SourceFingerprint = original.SourceFingerprint,
-            PlanFingerprint = original.PlanFingerprint,
-            IsPlanned     = true,
-        };
-
-        foreach (var asset in original.AllAssetFiles) remapped.AllAssetFiles.Add(Remap(asset));
-        foreach (var generated in original.PlannedGeneratedFiles)
-            remapped.PlannedGeneratedFiles.Add(generated with { FilePath = Remap(generated.FilePath) });
-        foreach (var diagnostic in original.Diagnostics) remapped.Diagnostics.Add(diagnostic);
-
-        foreach (var r in original.PlannedRenames)
-            remapped.PlannedRenames.Add(new PlannedRename
-            {
-                OldPath  = Remap(r.OldPath),
-                NewPath  = Remap(r.NewPath),
-                KeepsOriginal = r.KeepsOriginal,
-            });
-
-        foreach (var jc in original.PlannedJsonChanges)
-        {
-            var rc = new PlannedJsonChange { FilePath = Remap(jc.FilePath) };
-            foreach (var c in jc.Changes)
-                rc.Changes.Add(new JsonFieldChange
-                {
-                    JsonPath   = c.JsonPath,
-                    OldValue   = c.OldValue,
-                    NewValue   = c.NewValue,
-                    ChangeType = c.ChangeType,
-                    Data       = c.Data,
-                });
-            remapped.PlannedJsonChanges.Add(rc);
-        }
-
-        foreach (var bp in original.PlannedBinaryPatches)
-        {
-            var rb = new PlannedBinaryPatch { FilePath = Remap(bp.FilePath) };
-            foreach (var p in bp.Patches)
-                rb.Patches.Add(new BinaryStringPatch
-                {
-                    OldString = p.OldString,
-                    NewString = p.NewString,
-                });
-            remapped.PlannedBinaryPatches.Add(rb);
-        }
-
-        foreach (var mdl in original.PlannedMdlChanges)
-        {
-            var remappedMdl = new PlannedMdlChange
-            {
-                FilePath = Remap(mdl.FilePath),
-                SourceGenderRace = mdl.SourceGenderRace,
-                TargetGenderRace = mdl.TargetGenderRace,
-                InputHash = mdl.InputHash,
-                OutputHash = mdl.OutputHash,
-                Version = mdl.Version,
-                LodCount = mdl.LodCount,
-                MeshCount = mdl.MeshCount,
-                VertexCount = mdl.VertexCount,
-                ShapeVertexCount = mdl.ShapeVertexCount,
-                DeformationPlan = mdl.DeformationPlan,
-                Neck = mdl.Neck,
-            };
-            remappedMdl.BoneResolutions.AddRange(mdl.BoneResolutions);
-            foreach (var patch in mdl.PathReplacements)
-                remappedMdl.PathReplacements.Add(new BinaryStringPatch
-                {
-                    OldString = patch.OldString,
-                    NewString = patch.NewString,
-                });
-            remapped.PlannedMdlChanges.Add(remappedMdl);
-        }
-
-        return remapped;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1076,7 +885,7 @@ public sealed class ModConverterService
                 // Added beside the source, the source's paths stay on purpose; what matters is
                 // that every added one loads a file.
                 if (task.OutputMode.KeepsSource()) return CustomizationExecutor.VerifyAdded(task, modDirectory, hits);
-                var remapped = directory == null ? task : RemapTask(task, directory);
+                var remapped = directory == null ? task : task.InFolder(directory);
                 return CustomizationExecutor.VerifyConverted(remapped, task, hits);
             }
         }
@@ -1113,9 +922,6 @@ public sealed class ModConverterService
             _ => throw new InvalidOperationException($"There is no verifier for a {plan.GetType().Name}."),
         };
     }
-
-    /// <summary>The converted customization's own target, as its task names it.</summary>
-    private static CustomizationPathEndpoint CustomizationTarget(ConversionTask task) => CustomizationExecutor.Target(task);
 
     /// <summary>Recursively copies <paramref name="sourceDir"/> to <paramref name="destDir"/>.</summary>
     private static void CopyDirectory(string sourceDir, string destDir)
