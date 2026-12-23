@@ -1009,7 +1009,8 @@ public sealed class AnimationConversionPlanner(
                 if (FromLocation(race, location) is not { } asked) continue;
                 var destination = Loaded(asked);
                 if (destination.Race == race ? !own : !borrowed) continue;
-                if (!GameHas(destination, variant.Label, provider, "is left out there.")) continue;
+                if (!GameHas(destination, variant.Label, provider, Keeps || !_request.Mode.EditsSourceMod() || _request.EveryVersion
+                        ? "is left out there." : "is removed from the mod with the rest.")) continue;
                 if (IsMoved(asked, destination)) continue;
                 if (destination.Race != race)
                 {

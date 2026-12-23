@@ -17,6 +17,7 @@ internal static partial class AnimationTests
         ("A slot whose file lies in another folder gets no option", SlotElsewhereGetsNoOption),
         ("A swap over the mod's own file says so and removes that file", SwapReplacesTheModsOwnFile),
         ("A replaced file another path still plays is not removed", ReplacedFileStillPlayedStays),
+        ("A part a swap leaves out may name a file in a folder that is not there", LeftOutPartWithoutItsFolder),
         ("A new mod replaces nothing at a swap's destination", NewModReplacesNothing),
         ("Two slots that trade places replace nothing", TradedSlotsReplaceNothing),
         ("Target races that play one file at a swap's destination get it once", SwapTargetsSharingAFile),
@@ -42,7 +43,7 @@ internal static partial class AnimationTests
         ("An emote choice only followers would play is refused in place", EmoteChoiceOfFollowersOnly),
         ("A slot group only followers would play is refused in place", SlotGroupOfFollowersOnly),
         ("An emote choice with nothing in it adds no group", EmoteChoiceOfNothing),
-        ("A race with no slot to go to gets no slot group", RaceWithoutSlotsGetsNoGroup),
+        ("A race with no slot to go to gets no slot group, and in place it says that its animation goes", RaceWithoutSlotsGetsNoGroup),
         ("A file swap that moved into the slot groups leaves its option", MovedFileSwapLeavesItsOption),
         ("A new mod leaves out a sound outside the mod folder or missing, in the option that has it", CompanionsOutsideOrMissing),
         ("A new mod's slot groups leave out a sound that is missing", SlotGroupCompanionMissing),
@@ -606,6 +607,26 @@ internal static partial class AnimationTests
         Assert.True(!plan.HasBlockers, string.Join(" ", Said(plan)));
         Assert.Equal(new[] { "Cheer (Midlander Male)" }, plan.Result.Groups.Select(g => g.Name));
         Assert.Equal(2, plan.Diagnostics.Count(d => d.Code == "no_race_file" && d.Message.StartsWith("Lalafell Male (c1101)")));
+
+        var converted = Planner(game).Plan(mod.Path, CheerGroups(ConversionOutputMode.InPlace));
+        Assert.True(!converted.HasBlockers, string.Join(" ", Said(converted)));
+        Assert.Equal(0, Keys(converted).Length);
+        Assert.Equal(2, converted.Diagnostics.Count(d => d.Code == "no_race_file" &&
+            d.Message.EndsWith("; this mod's emote_sp/sp49_loop for it is removed from the mod with the rest.")));
+    }
+
+    private static void LeftOutPartWithoutItsFolder()
+    {
+        const string start = "emote_sp/sp49_start";
+        using var mod = new TempDir();
+        DefaultFiles(mod, [(Pap(101, Cheer).GamePath, "cheer.pap"), (Pap(101, start).GamePath, @"gone\start.pap")]);
+        mod.File("cheer.pap", BuildPap([("cbem_sp49_1lp", 0)]));
+        var plan = Planner(TwoRaceDanceGame()).Plan(mod.Path,
+            new AnimationConversionRequest([Pap(101, Cheer).Location, Pap(101, start).Location], AnimationOperation.Swap, ConversionOutputMode.InPlace, "test")
+                { Variants = CheerToDance(ConversionOutputMode.InPlace).Variants }.ForMode(ConversionOutputMode.InPlace));
+        Assert.True(!plan.HasBlockers, string.Join(" ", Said(plan)));
+        GearConversionExecutor.ApplyInPlace(plan, mod.Path);
+        Assert.Equal(new[] { Pap(101, Dance).GamePath }, PenumbraMod.Load(mod.Path).Default.FileEntries().Select(e => GamePath.Normalize(e.Key)));
     }
 
     // ── What the animation plays ────────────────────────────────────────────
@@ -919,8 +940,13 @@ internal static partial class AnimationTests
     private static void RetargetReparentedBone()
     {
         var source = Bones(("n_root", -1, Vector3.Zero), ("j_arm", 0, new(0, 1, 0)), ("j_hand", 1, new(0, 1, 0)), ("j_prop", 0, new(2, 0, 0)));
+        // Without a twist the hand is at rest on its own parent, whose turn it still takes along.
+        foreach (var angle in new[] { .3f, 0 }) RetargetReparentedHand(source, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angle));
+    }
+
+    private static void RetargetReparentedHand(SkeletonDescription source, Quaternion twist)
+    {
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
-        var twist = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .3f);
         var pose = Rest(source);
         pose[1] = pose[1] with { Rotation = turn };
         pose[2] = pose[2] with { Rotation = twist };

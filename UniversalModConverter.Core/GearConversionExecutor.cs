@@ -68,7 +68,8 @@ public static class GearConversionExecutor
                     log?.Invoke($"Wrote {operation.Destination} ({operation.Reason})");
                     break;
                 case LocalFileOperation.Delete:
-                    File.Delete(destination);
+                    // The mod may name a file it does not have, in a folder that is not there either, which Delete fails on.
+                    if (File.Exists(destination)) File.Delete(destination);
                     log?.Invoke($"Removed {operation.Destination} ({operation.Reason})");
                     vacated.Add(Path.GetDirectoryName(destination)!);
                     break;
