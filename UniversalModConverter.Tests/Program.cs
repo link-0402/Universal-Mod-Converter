@@ -86,6 +86,7 @@ var tests = new (string Name, Action Run)[]
     .Concat(SkeletonHierarchyServiceTests.All)
     .Concat(AnimationTests.All)
     .Concat(SkeletonMatchingTests.All)
+    .Concat(RetargetNotesTests.All)
     .Concat(ModMergerTests.All)
     .Concat(MeshPartTests.All)
     .Concat(TextureFanOutTests.All)
