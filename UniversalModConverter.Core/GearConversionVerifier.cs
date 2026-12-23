@@ -128,7 +128,7 @@ public static class GearConversionVerifier
 
         if (models == 0)
             issues.Add(new VerificationIssue(true, $"The mod provides no model for {target.Root} ({target.Slot})."));
-        else if (convertedRace is { } converted &&GamePath.Normalize(GearSlots.ModelPath(target, converted)) is var own &&
+        else if (convertedRace is { } converted && GamePath.Normalize(GearSlots.ModelPath(target, converted)) is var own &&
                  !files.ContainsKey(own))
             issues.Add(new VerificationIssue(true, $"The mod provides no {RaceNames.Name(converted)} model for {target.Root} ({own})."));
 

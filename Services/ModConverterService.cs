@@ -37,10 +37,8 @@ public sealed partial class ModConverterService
         _gameFiles     = gameData;
         _pbd           = new Lazy<HumanPbd?>(ReadRaceTree);
         _loadTable     = new Lazy<PapLoadTable?>(ReadLoadTable);
-        var skeletonFiles = framework == null ? null : new Animations.HavokSkeletonFiles(framework);
-        var skeletons = gameData == null || skeletonFiles == null
-            ? null
-            : new SkeletonHierarchyService(gameData, skeletonFiles, (ex, message) => log.Warning(ex, "[UMC] {0}", message));
+        var skeletonFiles = new Animations.HavokSkeletonFiles(framework);
+        var skeletons = new SkeletonHierarchyService(gameData, skeletonFiles, (ex, message) => log.Warning(ex, "[UMC] {0}", message));
         _customizationPlanner = new CustomizationPlanner(gameData, message => log.Information("[UMC] {0}", message), skeletons, skeletonFiles);
     }
 
