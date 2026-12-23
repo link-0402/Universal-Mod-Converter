@@ -39,8 +39,8 @@ internal sealed class EmoteList(ConverterSession session)
                     if (ImGui.Selectable(EmoteGroups.Label(kind), kind == _emoteKind))
                         _emoteKind = kind;
         }
-        Widgets.Tooltip("List only the dances and cheers, the other emotes, those that play on until stopped (marked at " +
-                        "the right) or those that play once.");
+        Widgets.Tooltip("List only the dances, cheers and other rhythmic emotes (such as Hum and Songbird), the other emotes, those " +
+                        "that play on until stopped (marked at the right) or those that play once.");
         if (emotes.FirstOrDefault(e => e.Id == session.AnimationTargetEmote) is { } chosen)
         {
             ImGui.TextColored(Theme.Success, chosen.Name);

@@ -123,6 +123,10 @@ internal static class PapFileTests
         Assert.True(EmoteGroups.IsDance("emote/dance01"), "A key under emote/dance is a dance.");
         Assert.True(EmoteGroups.IsDance("emote_sp/sp44"), "Little Ladies' Dance is listed by key.");
         Assert.True(EmoteGroups.IsDance("emote_sp/sp10_loop"), "A cheer is listed by key.");
+        Assert.True(EmoteGroups.IsDance("emote/loop_emot19_loop"), "Hum moves to a rhythm and is listed by key.");
+        Assert.True(EmoteGroups.IsDance("emote/act_emot42"), "Twirl plays once and is listed by key.");
+        Assert.True(!EmoteGroups.IsDance("emote/cheer"), "Plain Cheer is no dance.");
+        Assert.True(!EmoteGroups.IsDance("emote/loop_emot14_loop"), "Box is no dance.");
         Assert.True(!EmoteGroups.IsDance("emote/sit"), "Sitting is no dance.");
         Assert.True(!EmoteGroups.IsDance("emote/pose01_loop"), "A Change Pose idle is no dance.");
         Assert.True(!EmoteGroups.IsDance(string.Empty), "No main timeline is no dance.");
