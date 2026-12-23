@@ -151,10 +151,9 @@ public class ConversionTask
     public HashSet<string> MissingLocalFiles { get; } = new(System.StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// All physical asset files discovered in the item's asset chain during planning
-    /// (models, materials, textures – including files whose paths don't change).
-    /// Populated by <see cref="ModConverterService.PlanConversion"/> and used when
-    /// creating a new mod from just this item's assets.
+    /// Hair, face, tail and ear conversions: the files of the mod that are the source's or that
+    /// its files load (models, materials, textures, including files whose paths don't change). The
+    /// planner finds the source's models among them, and the source fingerprint covers them all.
     /// </summary>
     public List<string> AllAssetFiles { get; } = new();
 
@@ -188,17 +187,6 @@ public class ConversionTask
     public MergedModPlan? MergedPlan { get; set; }
 
     public bool IsQueue => Entries.Count > 0;
-
-    /// <summary>
-    /// Every gear conversion the plan holds, with the description the run gives it: the one
-    /// conversion (with an empty description), or each accepted conversion of a run.
-    /// </summary>
-    public IEnumerable<(string Description, GearConversionPlan Plan)> GearConversions()
-    {
-        if (GearPlan is { } plan) yield return (string.Empty, plan);
-        foreach (var entry in Entries)
-            if (!entry.Rejected && entry.Plan is GearConversionPlan gear) yield return (entry.Description, gear);
-    }
 
     /// <summary>
     /// A fresh task with the same inputs and nothing planned. A plan entry keeps its task as
@@ -313,7 +301,7 @@ public class JsonFieldChange
     public string JsonPath  { get; set; } = string.Empty;
     public string OldValue  { get; set; } = string.Empty;
     public string NewValue  { get; set; } = string.Empty;
-    public string ChangeType{ get; set; } = string.Empty; // "path_key", "path_value", "numeric_id"
+    public string ChangeType{ get; set; } = string.Empty; // one of JsonChangeTypes
 
     /// <summary>What applying the change needs beyond the values the preview shows, as JSON; null for most.</summary>
     public string? Data { get; set; }

@@ -33,11 +33,11 @@ internal sealed class SkeletonHierarchyService(
         CustomizationPathEndpoint source, ModResourceIndex resources)
     {
         var warnings = new HashSet<string>(StringComparer.Ordinal);
-        var midlander = TryLoad(BaseSkeletonPath(MidlanderMale), resources, warnings);
+        var midlander = TryLoad(PapPath.BaseSkeletonPath(MidlanderMale), resources, warnings);
         var stepSkeletons = new Dictionary<ushort, BoneHierarchy>();
         foreach (var race in route.Steps.Select(step => step.GenderRace).Distinct())
         {
-            var racial = TryLoad(BaseSkeletonPath(race), resources, warnings);
+            var racial = TryLoad(PapPath.BaseSkeletonPath(race), resources, warnings);
             stepSkeletons[race] = racial switch
             {
                 not null when midlander != null && race != MidlanderMale => racial.MergeMissing(midlander),
@@ -47,7 +47,7 @@ internal sealed class SkeletonHierarchyService(
             };
         }
 
-        var sourceBase = TryLoad(BaseSkeletonPath(source.GenderRace), resources, warnings)
+        var sourceBase = TryLoad(PapPath.BaseSkeletonPath(source.GenderRace), resources, warnings)
             ?? midlander ?? BoneHierarchy.Empty;
         var extraPath = ResolveExtraSkeletonPath(pbd, source, resources, warnings);
         var extra = extraPath == null ? null : TryLoad(extraPath, resources, warnings);
@@ -92,15 +92,13 @@ internal sealed class SkeletonHierarchyService(
     private string? ResolveExtraSkeletonPath(HumanPbd pbd, CustomizationPathEndpoint source,
         ModResourceIndex resources, ISet<string> warnings)
     {
-        if (source.Kind is not (AssetKind.Hair or AssetKind.Face or AssetKind.VieraEar)) return null;
+        if (ExtraSkeletons.Of(source.Kind) is not { } extra) return null;
 
         // Viera ears hang off the race's face skeleton. The game has no skeleton f0001 for them: the
         // face table maps the faces to skeletons 2-5, so ask it for face 1 like any face.
         var kind = source.Kind == AssetKind.VieraEar ? AssetKind.Face : source.Kind;
         var modelId = source.Kind == AssetKind.VieraEar ? (ushort)1 : source.ModelId;
-        var estPath = kind == AssetKind.Hair
-            ? "chara/xls/charadb/hairskeletontemplate.est"
-            : "chara/xls/charadb/faceskeletontemplate.est";
+        var estPath = extra.Table;
         byte[]? estBytes = null;
         try
         {
@@ -135,7 +133,7 @@ internal sealed class SkeletonHierarchyService(
             if (skeletonId != 0)
             {
                 // An entry naming a skeleton nobody has (entry 1, mostly) means none.
-                var path = ExtraSkeletonPath(current, kind, skeletonId);
+                var path = extra.Skeleton(current, skeletonId);
                 string resolved;
                 try { resolved = FollowFileSwaps(path, resources.FileSwaps); }
                 catch (InvalidDataException) { return path; } // TryLoad reports the cycle.
@@ -156,21 +154,6 @@ internal sealed class SkeletonHierarchyService(
             current = Normalize(next);
         }
         return current;
-    }
-
-    private static string BaseSkeletonPath(ushort race)
-        => $"chara/human/c{race:D4}/skeleton/base/b0001/skl_c{race:D4}b0001.sklb";
-
-    private static string ExtraSkeletonPath(ushort race, AssetKind kind, ushort skeletonId)
-    {
-        var (directory, prefix) = kind switch
-        {
-            AssetKind.Hair => ("hair", 'h'),
-            AssetKind.Face or AssetKind.VieraEar => ("face", 'f'),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        return $"chara/human/c{race:D4}/skeleton/{directory}/{prefix}{skeletonId:D4}/" +
-               $"skl_c{race:D4}{prefix}{skeletonId:D4}.sklb";
     }
 
     internal static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');

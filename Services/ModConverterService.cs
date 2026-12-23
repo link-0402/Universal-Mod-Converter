@@ -259,7 +259,8 @@ public sealed class ModConverterService
                 "mod, which leaves the originals as they are. Choose \"Add to this mod\", or convert them one at a time.", true));
         else
         {
-            foreach (var entry in entries) PlanRunEntry(task, entry);
+            var reads = new CustomizationPlanner.PlanReads(task.ModDirectory);
+            foreach (var entry in entries) PlanRunEntry(task, entry, reads);
             CheckRunEntries(task, entries);
         }
 
@@ -281,7 +282,7 @@ public sealed class ModConverterService
     }
 
     /// <summary>Plans one conversion of a customization run the way it would be planned on its own.</summary>
-    private void PlanRunEntry(ConversionTask run, QueuedConversion entry)
+    private void PlanRunEntry(ConversionTask run, QueuedConversion entry, CustomizationPlanner.PlanReads reads)
     {
         var task = entry.Task;
         task.OutputMode = run.OutputMode;
@@ -290,7 +291,7 @@ public sealed class ModConverterService
         task.ModDirectory = run.ModDirectory;
         try
         {
-            _customizationPlanner.Plan(task);
+            _customizationPlanner.Plan(task, reads);
             ConversionPlanValidator.Finalize(task);
         }
         catch (Exception ex)

@@ -127,12 +127,12 @@ internal static class CustomizationExecutor
         // converted item's own option after everything, since it moves what the others added.
         foreach (var change in changes.OrderBy(c => c.ChangeType switch
                  {
-                     "path_key" or "path_key_copy" or "path_key_remove" => 1,
-                     ConvertedOptionChange => 2,
+                     JsonChangeTypes.PathKey or JsonChangeTypes.PathKeyCopy or JsonChangeTypes.PathKeyRemove => 1,
+                     JsonChangeTypes.ConvertedOption => 2,
                      _ => 0,
                  }))
         {
-            if (change.ChangeType != ConvertedOptionChange)
+            if (change.ChangeType != JsonChangeTypes.ConvertedOption)
             {
                 if (ApplyJsonChangeAtPath(node!, change)) applied++;
                 continue;
@@ -144,14 +144,12 @@ internal static class CustomizationExecutor
         return node;
     }
 
-    private static JsonNode? ParseJson(string raw)
+    /// <summary>A definition file's JSON, or null for one that holds only <c>null</c>.</summary>
+    internal static JsonNode? ParseJson(string raw)
         => JsonNode.Parse(raw, new JsonNodeOptions { PropertyNameCaseInsensitive = false },
             new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
 
-    /// <summary>The change that gives the converted item's new files an option of their own.</summary>
-    internal const string ConvertedOptionChange = "converted_option";
-
-    /// <summary>What <see cref="ConvertedOptionChange"/> needs: the option, and the files the conversion makes, mod-relative.</summary>
+    /// <summary>What <see cref="JsonChangeTypes.ConvertedOption"/> needs: the option, and the files the conversion makes, mod-relative.</summary>
     internal sealed record ConvertedOptionData(string Name, string Description, string[] Files);
 
     /// <summary>
@@ -172,35 +170,16 @@ internal static class CustomizationExecutor
         return outcome;
     }
 
+    /// <summary>Makes one change; false when what it is about is not there, or not as planned.</summary>
     private static bool ApplyJsonChangeAtPath(JsonNode root, JsonFieldChange change)
     {
         try
         {
-            if (change.ChangeType == "manipulation_insert")
+            switch (change.ChangeType)
             {
-                if (Container(root, change.JsonPath) is not { } target) return false;
-                if (target["Manipulations"] is not JsonArray manipulations)
-                    target["Manipulations"] = manipulations = new JsonArray();
-                var manipulation = (JsonObject)JsonNode.Parse(change.NewValue)!;
-                var identity = GearManipulations.Identity(manipulation);
-                if (!manipulations.OfType<JsonObject>().Any(m => GearManipulations.Identity(m) == identity))
-                    manipulations.Add(manipulation);
-                return true;
-            }
-
-            if (change.ChangeType is "dependency_files" or "dependency_swaps")
-            {
-                // This insertion is scoped to the exact option containing the model, or to Default.
-                if (Container(root, change.JsonPath) is not { } obj) return false;
-                var dictionary = change.ChangeType == "dependency_swaps" ? "FileSwaps" : "Files";
-                var files = obj[dictionary] as JsonObject;
-                if (files == null) obj[dictionary] = files = new JsonObject();
-                foreach (var (key, value) in JsonNode.Parse(change.NewValue)!.AsObject())
-                {
-                    if (files.ContainsKey(key)) return false;
-                    files[key] = value?.DeepClone();
-                }
-                return true;
+                case JsonChangeTypes.ManipulationInsert: return InsertManipulation(root, change);
+                case JsonChangeTypes.DependencyFiles:    return AddRedirects(root, change, "Files");
+                case JsonChangeTypes.DependencySwaps:    return AddRedirects(root, change, "FileSwaps");
             }
 
             var path = change.JsonPath;
@@ -229,108 +208,105 @@ internal static class CustomizationExecutor
             }
 
             var last = segments[^1];
-
-            if (isKeyChange)
+            if (current is not JsonObject parent) return false;
+            if (isKeyChange) return parent[last.Name] is JsonObject redirects && ChangeKey(redirects, change);
+            if (last.Kind == PathSegKind.Index || parent[last.Name] is not { } value) return false;
+            return change.ChangeType switch
             {
-                // Navigate into the last property to find the dict
-                var dictNode = (current as JsonObject)?[last.Name] as JsonObject;
-                if (dictNode == null) return false;
-                // Find the key that equals old value
-                foreach (var kv in dictNode.ToList())
-                {
-                    if (string.Equals(kv.Key, change.OldValue, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // Keys nothing loads once the conversion is done go.
-                        if (change.ChangeType == "path_key_remove")
-                        {
-                            dictNode.Remove(kv.Key);
-                            return true;
-                        }
-                        var val = dictNode[kv.Key];
-                        // Keys under shared material roots are copied: other customizations still load them.
-                        if (change.ChangeType == "path_key_copy")
-                        {
-                            dictNode[change.NewValue] = val?.DeepClone();
-                            return true;
-                        }
-                        dictNode.Remove(kv.Key);
-                        dictNode[change.NewValue] = val;
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            switch (last.Kind)
-            {
-                case PathSegKind.Property:
-                {
-                    var obj = current as JsonObject;
-                    if (obj == null) return false;
-                    var val = obj[last.Name];
-                    if (val == null) return false;
-                    if (change.ChangeType == "numeric_id")
-                    {
-                        var intVal = val.GetValue<int>();
-                        if (intVal == int.Parse(change.OldValue))
-                        {
-                            obj[last.Name] = int.Parse(change.NewValue);
-                            return true;
-                        }
-                    }
-                    else if (change.ChangeType == "numeric_id_string")
-                    {
-                        // SetId/PrimaryId serialised as a quoted string — preserve that format.
-                        var strVal = val.GetValue<string>();
-                        if (int.TryParse(strVal, out var intVal) && intVal == int.Parse(change.OldValue))
-                        {
-                            obj[last.Name] = change.NewValue;
-                            return true;
-                        }
-                    }
-                    else
-                    {
-                        var strVal = val.GetValue<string>();
-                        var replaced = strVal.Replace(change.OldValue, change.NewValue, StringComparison.OrdinalIgnoreCase);
-                        if (replaced != strVal) { obj[last.Name] = replaced; return true; }
-                    }
-                    return false;
-                }
-                case PathSegKind.Key:
-                {
-                    var obj = current as JsonObject;
-                    if (obj == null) return false;
-                    var val = obj[last.Name];
-                    if (val == null) return false;
-                    var strVal = val.GetValue<string>();
-                    var replaced = strVal.Replace(change.OldValue, change.NewValue, StringComparison.OrdinalIgnoreCase);
-                    if (replaced != strVal) { obj[last.Name] = replaced; return true; }
-                    return false;
-                }
-                default:
-                    return false;
-            }
+                JsonChangeTypes.NumericId when last.Kind == PathSegKind.Property       => ReplaceId(parent, last.Name, value, change),
+                JsonChangeTypes.NumericIdString when last.Kind == PathSegKind.Property => ReplaceIdText(parent, last.Name, value, change),
+                _                                                                      => ReplaceText(parent, last.Name, value, change),
+            };
         }
         catch { return false; }
+    }
 
-        // The container a change adds to, created if needed (Penumbra 1.7 omits DefaultData when the
-        // default option is empty).
-        static JsonObject? Container(JsonNode root, string path)
+    private static bool InsertManipulation(JsonNode root, JsonFieldChange change)
+    {
+        if (Container(root, change.JsonPath) is not { } target) return false;
+        if (target["Manipulations"] is not JsonArray manipulations)
+            target["Manipulations"] = manipulations = new JsonArray();
+        var manipulation = (JsonObject)JsonNode.Parse(change.NewValue)!;
+        var identity = GearManipulations.Identity(manipulation);
+        if (!manipulations.OfType<JsonObject>().Any(m => GearManipulations.Identity(m) == identity))
+            manipulations.Add(manipulation);
+        return true;
+    }
+
+    /// <summary>Adds to the exact option containing the model, or to Default, and never over a redirect that is there.</summary>
+    /// <param name="dictionary">What they are added to: the option's Files or FileSwaps.</param>
+    private static bool AddRedirects(JsonNode root, JsonFieldChange change, string dictionary)
+    {
+        if (Container(root, change.JsonPath) is not { } container) return false;
+        if (container[dictionary] is not JsonObject redirects) container[dictionary] = redirects = new JsonObject();
+        foreach (var (key, value) in JsonNode.Parse(change.NewValue)!.AsObject())
         {
-            JsonNode? container = root;
-            foreach (var segment in ParseJsonPath(path[6..]))
-            {
-                if (segment.Kind == PathSegKind.Property && container is JsonObject parent)
-                {
-                    // Only a missing container is created; Groups is an array on the way to an option.
-                    var child = parent[segment.Name];
-                    if (child == null) parent[segment.Name] = child = new JsonObject();
-                    container = child;
-                }
-                else container = segment.Kind == PathSegKind.Index ? (container as JsonArray)?[segment.Index] : null;
-            }
-            return container as JsonObject;
+            if (redirects.ContainsKey(key)) return false;
+            redirects[key] = value?.DeepClone();
         }
+        return true;
+    }
+
+    private static bool ChangeKey(JsonObject redirects, JsonFieldChange change)
+    {
+        if (redirects.Select(r => r.Key).FirstOrDefault(k => string.Equals(k, change.OldValue, StringComparison.OrdinalIgnoreCase))
+            is not { } key) return false;
+        var value = redirects[key];
+        // Keys under shared material roots are copied: other customizations still load them.
+        if (change.ChangeType == JsonChangeTypes.PathKeyCopy)
+        {
+            redirects[change.NewValue] = value?.DeepClone();
+            return true;
+        }
+        redirects.Remove(key);
+        // Keys nothing loads once the conversion is done go.
+        if (change.ChangeType != JsonChangeTypes.PathKeyRemove) redirects[change.NewValue] = value;
+        return true;
+    }
+
+    private static bool ReplaceId(JsonObject parent, string name, JsonNode value, JsonFieldChange change)
+    {
+        if (value.GetValue<int>() != int.Parse(change.OldValue)) return false;
+        parent[name] = int.Parse(change.NewValue);
+        return true;
+    }
+
+    /// <summary>SetId/PrimaryId serialised as a quoted string keeps that format.</summary>
+    private static bool ReplaceIdText(JsonObject parent, string name, JsonNode value, JsonFieldChange change)
+    {
+        if (!int.TryParse(value.GetValue<string>(), out var id) || id != int.Parse(change.OldValue)) return false;
+        parent[name] = change.NewValue;
+        return true;
+    }
+
+    private static bool ReplaceText(JsonObject parent, string name, JsonNode value, JsonFieldChange change)
+    {
+        var text = value.GetValue<string>();
+        var replaced = text.Replace(change.OldValue, change.NewValue, StringComparison.OrdinalIgnoreCase);
+        if (replaced == text) return false;
+        parent[name] = replaced;
+        return true;
+    }
+
+    /// <summary>
+    /// The container a change adds to, created if needed (Penumbra 1.7 omits DefaultData when the
+    /// default option is empty).
+    /// </summary>
+    private static JsonObject? Container(JsonNode root, string path)
+    {
+        JsonNode? container = root;
+        foreach (var segment in ParseJsonPath(path[6..]))
+        {
+            if (segment.Kind == PathSegKind.Property && container is JsonObject parent)
+            {
+                // Only a missing container is created; Groups is an array on the way to an option.
+                var child = parent[segment.Name];
+                if (child == null) parent[segment.Name] = child = new JsonObject();
+                container = child;
+            }
+            else container = segment.Kind == PathSegKind.Index ? (container as JsonArray)?[segment.Index] : null;
+        }
+        return container as JsonObject;
     }
 
     /// <summary>Rewrites the resource paths inside a model or material, rebuilding its string table.</summary>
@@ -505,11 +481,8 @@ internal static class CustomizationExecutor
             });
         }
 
-        var structuredExtensions = new HashSet<string>(
-            [".mdl", ".mtrl", ".avfx", ".atex", ".sklb", ".pap", ".tmb"],
-            StringComparer.OrdinalIgnoreCase);
         foreach (var binaryFile in Directory.EnumerateFiles(task.ModDirectory, "*", SearchOption.AllDirectories)
-                     .Where(file => structuredExtensions.Contains(Path.GetExtension(file))))
+                     .Where(StructuredPathRewriter.HoldsPaths))
         {
             if (kept.Contains(binaryFile) || !StructuredPathRewriter.Read(binaryFile, File.ReadAllBytes(binaryFile))
                     .Any(Moved) || !flagged.Add(binaryFile)) continue;
@@ -527,4 +500,38 @@ internal static class CustomizationExecutor
     }
 
     private static string RelativePath(string basePath, string fullPath) => Path.GetRelativePath(basePath, fullPath).Replace('\\', '/');
+}
+
+/// <summary>What a <see cref="JsonFieldChange"/> does at its JSON path, by its <see cref="JsonFieldChange.ChangeType"/>.</summary>
+internal static class JsonChangeTypes
+{
+    /// <summary>Moves a redirect to another game path.</summary>
+    public const string PathKey = "path_key";
+
+    /// <summary>Adds a redirect at another game path, and leaves it at its own.</summary>
+    public const string PathKeyCopy = "path_key_copy";
+
+    public const string PathKeyRemove = "path_key_remove";
+
+    /// <summary>Names another file for a redirect to load.</summary>
+    public const string PathValue = "path_value";
+
+    /// <summary>Replaces the old text wherever it stands in any other value.</summary>
+    public const string PathString = "path_string";
+
+    public const string NumericId = "numeric_id";
+
+    /// <summary>An ID the mod writes as text, which it stays.</summary>
+    public const string NumericIdString = "numeric_id_string";
+
+    /// <summary>Adds redirects to files.</summary>
+    public const string DependencyFiles = "dependency_files";
+
+    /// <summary>Adds redirects to other game paths.</summary>
+    public const string DependencySwaps = "dependency_swaps";
+
+    public const string ManipulationInsert = "manipulation_insert";
+
+    /// <summary>Gives the converted item's new files an option of their own.</summary>
+    public const string ConvertedOption = "converted_option";
 }

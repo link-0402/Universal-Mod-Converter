@@ -18,11 +18,8 @@ namespace UniversalModConverter.Services;
 internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, Action<string>? log = null,
     SkeletonHierarchyService? skeletons = null, IHairSkeletonFiles? hairSkeletons = null)
 {
-    private static readonly HashSet<string> StructuredExtensions =
-        new([".mdl", ".mtrl", ".avfx", ".atex", ".sklb", ".pap", ".tmb"],
-            StringComparer.OrdinalIgnoreCase);
-
-    public void Plan(ConversionTask task)
+    /// <param name="reads">What the plans of a run share when each of them is of the same mod folder; one of its own by default.</param>
+    public void Plan(ConversionTask task, PlanReads? reads = null)
     {
         if (!CustomizationKinds.TryGet(task.Kind, out var descriptor))
             throw new InvalidDataException($"{task.Kind} is not a customization asset kind.");
@@ -41,7 +38,9 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
 
         var oldId = ParseId(task.OldIdPadded);
         var newId = ParseId(task.NewIdPadded);
-        var root = Path.GetFullPath(task.ModDirectory);
+        reads ??= new PlanReads(task.ModDirectory);
+        var folder = reads.Folder;
+        var root = folder.Root;
         var source = new CustomizationPathEndpoint(task.Kind, sourceRace, oldId);
 
         // Textures (and face or skin materials) alone are offered to other races by the
@@ -55,25 +54,24 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             throw new InvalidDataException("Source and target customization roots are identical.");
 
         var target = new CustomizationPathEndpoint(targetKind, targetRace, newId);
-        var resources = ReadResources(root);
+        var resources = ReadResources(folder);
         var raceRoute = ResolveRoute(task, sourceRace, targetRace, source, resources, out var routeBlocked);
         var skeletonCopies = HairSkeletonCopies(task, mod, CustomizationPaths.Owner(source), CustomizationPaths.Owner(target), resources,
-            raceRoute);
-        var references = new References();
+            raceRoute, folder);
         // The index keeps one file per game path, the last option's; every option's file is converted.
         var optionFiles = new List<(string GamePath, string Local)>();
         foreach (var container in mod.Containers)
         foreach (var (key, local) in container.FileEntries())
         {
-            try { optionFiles.Add((Normalize(key), PathSafety.ResolveRelative(root, GamePath.ToLocal(local)))); }
+            try { optionFiles.Add((Normalize(key), folder.Resolve(GamePath.ToLocal(local)))); }
             catch (InvalidDataException) { /* a path outside the mod folder is no file of the mod's */ }
         }
         var keys = new KeyRules(source, target, resources,
             path => gameData is { } files && files.FileExists(path), skeletonCopies.Keys, skeletonCopies.Built,
-            LoadedMaterials(source, optionFiles, references));
+            LoadedMaterials(source, optionFiles, reads));
         bool Moves(string path) => CustomizationPaths.Moves(path, source, target);
         var missing = new List<string>();
-        var assets = DiscoverAssets(root, resources.Files, optionFiles, Moves, references, missing);
+        var assets = DiscoverAssets(root, resources.Files, optionFiles, Moves, reads, missing);
         task.MissingLocalFiles.Clear();
         task.MissingLocalFiles.UnionWith(optionFiles.Where(f => !File.Exists(f.Local))
             .Select(f => GamePath.NormalizeLocal(Path.GetRelativePath(root, f.Local))));
@@ -89,8 +87,8 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
 
         task.AllAssetFiles.Clear();
         task.AllAssetFiles.AddRange(assets);
-        var keepInPlace = KeepInPlace(root, mod, keys);
-        var folder = Path.TrimEndingDirectorySeparator(root);
+        var keepInPlace = KeepInPlace(folder, mod, keys);
+        var modFolder = Path.TrimEndingDirectorySeparator(root);
         foreach (var file in assets)
         {
             // Files behind shared material roots stay where they are; the target gets
@@ -98,13 +96,13 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             // keeps its name, even one that names the source.
             var renamed = keepInPlace.Contains(file) || keys.IsSharedMaterialFile(file)
                 ? file
-                : folder + CustomizationPaths.Rewrite(file[folder.Length..], source, target);
+                : modFolder + CustomizationPaths.Rewrite(file[modFolder.Length..], source, target);
             if (!string.Equals(file, renamed, StringComparison.OrdinalIgnoreCase))
                 task.PlannedRenames.Add(new PlannedRename { OldPath = file, NewPath = renamed });
 
-            if (!StructuredExtensions.Contains(Path.GetExtension(file))) continue;
+            if (!StructuredPathRewriter.HoldsPaths(file)) continue;
             var planned = new PlannedBinaryPatch { FilePath = file };
-            foreach (var path in references.Of(file))
+            foreach (var path in reads.Of(file))
             {
                 var replacement = CustomizationPaths.RewriteOwnedReference(path, source, target);
                 // An embedded texture is a dependency, not a destination declaration.
@@ -138,7 +136,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         }
         FreeNames(task);
 
-        var uses = new ModFileUses(mod, new ModFolder(root));
+        var uses = new ModFileUses(mod, folder);
         var materialDependencies = PlanMaterialDependencies(task, source, target, resources, keys, mod, uses, out var fallbacks, out var swapCopies);
         if (!routeBlocked) PlanDeformation(task, sourceRace, targetRace, source, raceRoute);
         // Adding to the mod keeps the source working: what the conversion changes is changed in
@@ -147,23 +145,22 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         // converted item leaves the others out.)
         var keepSource = task.PlanMode.KeepsSource();
         if (task.PlanMode != ConversionOutputMode.NewMod) KeepSourceFiles(task, uses, keys, target, resources, keepSource);
-        PlanJson(task, root, descriptor, source, target, resources, materialDependencies, fallbacks, swapCopies, keys, keepSource,
-            FaceSkeletons(task, CustomizationPaths.Owner(source), CustomizationPaths.Owner(target), resources));
+        new JsonPlan(task, folder, descriptor, source, target, resources, materialDependencies, fallbacks, swapCopies, keys, keepSource,
+            FaceSkeletons(task, CustomizationPaths.Owner(source), CustomizationPaths.Owner(target), resources)).Run();
         // Both clans of a race load one model, and the extra skeleton with it.
         PlanExtraSkeleton(task, root, mod, descriptor, CustomizationPaths.Owner(source), CustomizationPaths.Owner(target), resources,
             skeletonCopies.Skeletons);
-        var models = CollectOutputModels(task, root, mod, keys);
+        var models = CollectOutputModels(task, folder, mod, keys);
         if (keepSource && task.OwnOption is { } own && PlanConvertedOption(task, root, descriptor, own) is { Moved: true } moved)
         {
             // The models now load from the converted item's own option.
             var paths = moved.MovedFiles.Select(f => f.GamePath).ToHashSet(StringComparer.Ordinal);
             models = [.. models.Select(m => m.GamePaths.Any(paths.Contains) ? m with { Options = [moved.Label!] } : m)];
         }
-        WarnAboutUnloadedMaterials(task, root, targetDescriptor, source, target, resources, models);
+        WarnAboutUnloadedMaterials(task, folder, targetDescriptor, source, target, resources, models);
         task.OutputModels.AddRange(models);
     }
 
-    /// <summary>Whether reading or rewriting a file failed because of what is in it.</summary>
     /// <summary>
     /// A file whose new name another file has, one that does not move itself, gets a free name. Which
     /// game paths they load at is what can clash, and is checked on its own (target_conflict).
@@ -180,6 +177,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         }
     }
 
+    /// <summary>Whether reading or rewriting a file failed because of what is in it.</summary>
     private static bool IsMalformed(Exception ex)
         => ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or OverflowException;
 
@@ -188,13 +186,13 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// when the mod has none. Empty for the other kinds, which need no telling (see <see cref="KeyRules"/>).
     /// </summary>
     private HashSet<string> LoadedMaterials(CustomizationPathEndpoint source, IReadOnlyList<(string GamePath, string Local)> files,
-        References references)
+        PlanReads reads)
     {
         var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (source.Kind != AssetKind.Hair) return loaded;
         var models = files.Where(f => f.GamePath.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) &&
                                       CustomizationPaths.Owns(f.GamePath, source) && File.Exists(f.Local))
-            .Select(f => references.Of(f.Local)).ToList();
+            .Select(f => reads.Of(f.Local)).ToList();
         if (models.Count == 0 && gameData?.ReadFile(CustomizationKinds.Get(source.Kind).ModelPath(source.GenderRace, source.ModelId)) is { } vanilla)
             models.Add(StructuredPathRewriter.Read(".mdl", vanilla));
         foreach (var material in models.SelectMany(m => m))
@@ -221,7 +219,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         var planned = task.PlannedJsonChanges.FirstOrDefault(j => string.Equals(j.FilePath, file, StringComparison.OrdinalIgnoreCase));
         var raw = File.ReadAllText(file);
         if (CustomizationExecutor.ApplyJsonChanges(raw, planned?.Changes ?? [], out _) is not JsonObject after ||
-            Parse(file) is not JsonObject before)
+            CustomizationExecutor.ParseJson(raw) is not JsonObject before)
             return ConvertedOptionOutcome.Nothing;
 
         var outcome = ConvertedOption.Move(PenumbraMod.FromJson(before), PenumbraMod.FromJson(after),
@@ -239,7 +237,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         planned.Changes.Add(new JsonFieldChange
         {
             JsonPath   = "<root>.Groups",
-            ChangeType = CustomizationExecutor.ConvertedOptionChange,
+            ChangeType = JsonChangeTypes.ConvertedOption,
             OldValue   = (count == 1 ? "1 new file" : $"{count} new files") +
                          (outcome.Manipulations switch { 0 => string.Empty, 1 => ", 1 metadata entry", var n => $", {n} metadata entries" }),
             NewValue   = ConvertedOptionSummary(outcome),
@@ -334,7 +332,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// written file is the converted item's alone, whatever loads the source's: other items keep
     /// the original (see <see cref="KeepSourceFiles"/>) or are not in the new mod.
     /// </summary>
-    private static List<GearOutputModel> CollectOutputModels(ConversionTask task, string root, PenumbraMod mod, KeyRules keys)
+    private static List<GearOutputModel> CollectOutputModels(ConversionTask task, ModFolder folder, PenumbraMod mod, KeyRules keys)
     {
         var models = task.AllAssetFiles.Where(f => f.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -344,7 +342,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         foreach (var (key, local) in container.FileEntries())
         {
             string full;
-            try { full = PathSafety.ResolveRelative(root, GamePath.ToLocal(local)); }
+            try { full = folder.Resolve(GamePath.ToLocal(local)); }
             catch (InvalidDataException) { continue; }
             if (!models.Contains(full) || keys.Target(key) is not { } moved) continue;
             if (!targets.TryGetValue(full, out var entry)) targets[full] = entry = ([], [], []);
@@ -377,7 +375,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             {
                 error = $"The model cannot be read: {ex.Message}";
             }
-            var local = Path.GetRelativePath(root, renames.GetValueOrDefault(full, full));
+            var local = Path.GetRelativePath(folder.Root, renames.GetValueOrDefault(full, full));
             result.Add(new GearOutputModel(local, [.. gamePaths.Distinct(StringComparer.Ordinal)], [.. options], null, groups,
                 error, full, [.. sourcePaths.Distinct(StringComparer.Ordinal)]));
         }
@@ -586,7 +584,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// <param name="moves">Whether the conversion moves a path (see <see cref="CustomizationPaths.Moves"/>).</param>
     private static HashSet<string> DiscoverAssets(string root,
         IReadOnlyDictionary<string, string> mappings, IReadOnlyList<(string GamePath, string Local)> optionFiles,
-        Func<string, bool> moves, References references, ICollection<string> missing)
+        Func<string, bool> moves, PlanReads reads, ICollection<string> missing)
     {
         var assets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var queue = new Queue<string>();
@@ -600,15 +598,15 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
         {
             if (Moves(file)) Add(file);
-            if (!StructuredExtensions.Contains(Path.GetExtension(file))) continue;
-            if (references.Of(file).Any(Moves)) Add(file);
+            if (!StructuredPathRewriter.HoldsPaths(file)) continue;
+            if (reads.Of(file).Any(Moves)) Add(file);
         }
 
         while (queue.Count > 0)
         {
             var file = queue.Dequeue();
-            if (!StructuredExtensions.Contains(Path.GetExtension(file))) continue;
-            foreach (var dependency in references.Of(file))
+            if (!StructuredPathRewriter.HoldsPaths(file)) continue;
+            foreach (var dependency in reads.Of(file))
                 foreach (var local in ResolveMappedDependencies(mappings, dependency)) Add(local);
         }
         return assets;
@@ -616,24 +614,30 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         void Add(string path)
         {
             var full = Path.GetFullPath(path);
+            if (assets.Contains(full)) return;
             PathSafety.EnsureContained(root, full);
             // A game path the mod redirects to a file it does not have is said, not a reason to refuse the plan.
             if (!File.Exists(full)) { missing.Add(full); return; }
-            if (assets.Add(full)) queue.Enqueue(full);
+            assets.Add(full);
+            queue.Enqueue(full);
         }
 
         bool Moves(string path) => moves(path);
     }
 
     /// <summary>
-    /// The resource paths inside each structured file, read from disk once per plan: discovery
-    /// scans the whole folder, and the assets it finds are asked again for their dependencies and
-    /// again for the paths to rewrite.
+    /// What planning reads of a mod folder over and over, looked at once: where its redirects lead, and the
+    /// resource paths inside each structured file. Discovery scans the whole folder for those, and the assets
+    /// it finds are asked again for their dependencies and again for the paths to rewrite. One instance
+    /// serves one plan, or the plans of one run: nothing is written before they are all made.
     /// </summary>
-    private sealed class References
+    internal sealed class PlanReads(string modDirectory)
     {
         private readonly Dictionary<string, IReadOnlyList<string>> _paths = new(StringComparer.OrdinalIgnoreCase);
 
+        public ModFolder Folder { get; } = new(Path.GetFullPath(modDirectory));
+
+        /// <summary>The resource paths inside a structured file.</summary>
         public IReadOnlyList<string> Of(string file)
         {
             if (!_paths.TryGetValue(file, out var paths))
@@ -659,16 +663,16 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 yield return local;
     }
 
-    private static ModResourceIndex ReadResources(string root)
+    private static ModResourceIndex ReadResources(ModFolder folder)
     {
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var swaps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var estOverrides = new Dictionary<EstOverrideKey, ushort>();
         // Every container lives in meta.json; other JSON files inside option folders are not data.
-        foreach (var jsonFile in PenumbraMod.DefinitionFiles(root).Where(File.Exists))
+        foreach (var jsonFile in PenumbraMod.DefinitionFiles(folder.Root).Where(File.Exists))
         {
             JsonNode? node;
-            try { node = Parse(jsonFile); } catch { continue; }
+            try { node = CustomizationExecutor.ParseJson(File.ReadAllText(jsonFile)); } catch { continue; }
             Walk(node);
         }
         return new ModResourceIndex(files, swaps, estOverrides);
@@ -680,8 +684,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 if (obj["Files"] is JsonObject filesObject)
                     foreach (var (gamePath, value) in filesObject)
                         if (value is JsonValue v && v.TryGetValue<string>(out var local) && !Path.IsPathRooted(local))
-                            files[Normalize(gamePath)] = PathSafety.ResolveRelative(root,
-                                local.Replace('/', Path.DirectorySeparatorChar));
+                            files[Normalize(gamePath)] = folder.Resolve(local.Replace('/', Path.DirectorySeparatorChar));
                 if (obj["FileSwaps"] is JsonObject fileSwaps)
                     foreach (var (gamePath, value) in fileSwaps)
                         if (value is JsonValue v && v.TryGetValue<string>(out var target))
@@ -706,67 +709,79 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         }
     }
 
+    /// <summary>
+    /// The changes a conversion makes to the mod's definition, in the order they are found in it, and the
+    /// target's paths that more than one file would take.
+    /// </summary>
     /// <param name="keepSource">
     /// Add the target's paths beside the source's instead of moving them, and add the target's
     /// own metadata beside the source's instead of editing it.
     /// </param>
     /// <param name="skeletonFor">The skeleton the target's EST entry names in place of the one the source's names, or null to keep it.</param>
-    private static void PlanJson(ConversionTask task, string root,
+    private sealed class JsonPlan(ConversionTask task, ModFolder folder,
         CustomizationKindDescriptor descriptor, CustomizationPathEndpoint source,
         CustomizationPathEndpoint target, ModResourceIndex resources,
         IReadOnlyDictionary<string, Dictionary<string, string>> materialDependencies, Fallbacks fallbacks,
         IReadOnlyDictionary<(string Key, string Swap), string> swapCopies, KeyRules keys, bool keepSource,
         Func<ushort, ushort?> skeletonFor)
     {
-        var renameMap = task.PlannedRenames.ToDictionary(
-            rename => Normalize(Path.GetRelativePath(root, rename.OldPath)),
-            rename => Normalize(Path.GetRelativePath(root, rename.NewPath)),
+        private readonly Dictionary<string, string> _renameMap = task.PlannedRenames.ToDictionary(
+            rename => Normalize(Path.GetRelativePath(folder.Root, rename.OldPath)),
+            rename => Normalize(Path.GetRelativePath(folder.Root, rename.NewPath)),
             StringComparer.OrdinalIgnoreCase);
-        var copied = task.PlannedRenames.Where(rename => rename.KeepsOriginal)
-            .Select(rename => Normalize(Path.GetRelativePath(root, rename.OldPath)))
+        private readonly HashSet<string> _copied = task.PlannedRenames.Where(rename => rename.KeepsOriginal)
+            .Select(rename => Normalize(Path.GetRelativePath(folder.Root, rename.OldPath)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var sourceNames = GenderRaces.Names(source.GenderRace);
-        var targetNames = GenderRaces.Names(target.GenderRace);
-        var occupied = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        var clashing = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Skeleton entries name the model, which both clans of a race share.
-        var modelSource = CustomizationPaths.Owner(source);
-        var modelTarget = CustomizationPaths.Owner(target);
+        private readonly (string Race, string Gender) _sourceNames = GenderRaces.Names(source.GenderRace);
+        private readonly (string Race, string Gender) _targetNames = GenderRaces.Names(target.GenderRace);
 
-        foreach (var jsonFile in PenumbraMod.DefinitionFiles(root).Where(File.Exists))
+        /// <summary>Paths of the target's that the mod redirects itself.</summary>
+        private readonly SortedSet<string> _occupied = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Paths of the target's that different files of the source's would take.</summary>
+        private readonly SortedSet<string> _clashing = new(StringComparer.OrdinalIgnoreCase);
+
+        // Skeleton entries name the model, which both clans of a race share.
+        private readonly CustomizationPathEndpoint _modelSource = CustomizationPaths.Owner(source);
+        private readonly CustomizationPathEndpoint _modelTarget = CustomizationPaths.Owner(target);
+
+        public void Run()
         {
-            var node = Parse(jsonFile);
-            if (node == null) continue;
-            var changes = new List<JsonFieldChange>();
-            Walk(node, "<root>", changes);
-            AddFallbacks(fallbacks.Files, "dependency_files", changes);
-            AddFallbacks(fallbacks.Swaps, "dependency_swaps", changes);
-            if (changes.Count == 0) continue;
-            var file = new PlannedJsonChange { FilePath = jsonFile };
-            file.Changes.AddRange(changes);
-            task.PlannedJsonChanges.Add(file);
+            foreach (var jsonFile in PenumbraMod.DefinitionFiles(folder.Root).Where(File.Exists))
+            {
+                var node = CustomizationExecutor.ParseJson(File.ReadAllText(jsonFile));
+                if (node == null) continue;
+                var changes = new List<JsonFieldChange>();
+                Walk(node, "<root>", changes);
+                AddFallbacks(fallbacks.Files, JsonChangeTypes.DependencyFiles, changes);
+                AddFallbacks(fallbacks.Swaps, JsonChangeTypes.DependencySwaps, changes);
+                if (changes.Count == 0) continue;
+                var file = new PlannedJsonChange { FilePath = jsonFile };
+                file.Changes.AddRange(changes);
+                task.PlannedJsonChanges.Add(file);
+            }
+
+            // Renaming onto a path the mod already redirects replaces the mod's own file (another
+            // hair of a pack at the target ID, say), which the gear planner refuses as well.
+            if (_occupied.Count > 0)
+                task.Diagnostics.Add(new PlanDiagnostic("target_conflict",
+                    $"The mod already redirects {_occupied.Count} of the target's path(s) itself, such as {_occupied.First()}; " +
+                    "converting would replace them. Choose another target, or remove those from the mod first.", true));
+            if (_clashing.Count > 0)
+                task.Diagnostics.Add(new PlanDiagnostic("target_conflict",
+                    $"Different files of the source would take the same path of the target, such as {_clashing.First()}; " +
+                    "only one of them would be left. Remove one from the mod, or give each its own option.", true));
         }
 
-        // Renaming onto a path the mod already redirects replaces the mod's own file (another
-        // hair of a pack at the target ID, say), which the gear planner refuses as well.
-        if (occupied.Count > 0)
-            task.Diagnostics.Add(new PlanDiagnostic("target_conflict",
-                $"The mod already redirects {occupied.Count} of the target's path(s) itself, such as {occupied.First()}; " +
-                "converting would replace them. Choose another target, or remove those from the mod first.", true));
-        if (clashing.Count > 0)
-            task.Diagnostics.Add(new PlanDiagnostic("target_conflict",
-                $"Different files of the source would take the same path of the target, such as {clashing.First()}; " +
-                "only one of them would be left. Remove one from the mod, or give each its own option.", true));
-
-        bool SameContent(bool files, string? a, string? b)
+        private bool SameContent(bool files, string? a, string? b)
         {
             if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
             if (!files || a == null || b == null) return false;
-            var (first, second) = (Path.Combine(root, GamePath.ToLocal(a)), Path.Combine(root, GamePath.ToLocal(b)));
+            var (first, second) = (Path.Combine(folder.Root, GamePath.ToLocal(a)), Path.Combine(folder.Root, GamePath.ToLocal(b)));
             return File.Exists(first) && File.Exists(second) && File.ReadAllBytes(first).AsSpan().SequenceEqual(File.ReadAllBytes(second));
         }
 
-        void AddFallbacks(Dictionary<string, string> added, string changeType, List<JsonFieldChange> changes)
+        private void AddFallbacks(Dictionary<string, string> added, string changeType, List<JsonFieldChange> changes)
         {
             if (added.Count == 0) return;
             task.CustomizationOutputKeys.UnionWith(added.Keys.Select(Normalize));
@@ -774,7 +789,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 NewValue = JsonSerializer.Serialize(added) });
         }
 
-        void Walk(JsonNode? node, string path, List<JsonFieldChange> changes)
+        private void Walk(JsonNode? node, string path, List<JsonFieldChange> changes)
         {
             if (node is JsonObject obj)
             {
@@ -782,7 +797,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 if (additions.Count > 0)
                 {
                     task.CustomizationOutputKeys.UnionWith(additions.Keys.Select(Normalize));
-                    changes.Add(new JsonFieldChange { JsonPath = path, ChangeType = "dependency_files",
+                    changes.Add(new JsonFieldChange { JsonPath = path, ChangeType = JsonChangeTypes.DependencyFiles,
                         NewValue = JsonSerializer.Serialize(additions) });
                 }
                 if (descriptor.SupportsEst &&
@@ -813,15 +828,15 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                             var newKey = keys.Target(dictKey);
                             if (newKey != null && !taken.TryAdd(Normalize(newKey), Json.GetString(dictValue)) &&
                                 !SameContent(key == "Files", taken[Normalize(newKey)], Json.GetString(dictValue)))
-                                clashing.Add(Normalize(newKey));
+                                _clashing.Add(Normalize(newKey));
                             // A copy is the target's alone: a path that stays keeps loading the original.
                             var isCopied = key == "Files" && dictValue is JsonValue original && original.TryGetValue<string>(out var originalLocal) &&
-                                           copied.Contains(Normalize(originalLocal));
+                                           _copied.Contains(Normalize(originalLocal));
                             var isAdded = keepSource || isCopied && keys.IsShared(dictKey);
                             // A hair skeleton rebuilt for the target race: its key loads the new file, beside the source's.
                             if (newKey != null && key == "Files" && dictValue is JsonValue sourceValue &&
                                 sourceValue.TryGetValue<string>(out var sourceLocal) && !Path.IsPathRooted(sourceLocal) &&
-                                keys.BuiltFor(dictKey, PathSafety.ResolveRelative(root, GamePath.ToLocal(sourceLocal))) is { } built)
+                                keys.BuiltFor(dictKey, folder.Resolve(GamePath.ToLocal(sourceLocal))) is { } built)
                             {
                                 produced.Add(Normalize(newKey));
                                 task.CustomizationOutputKeys.Add(Normalize(newKey));
@@ -830,7 +845,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                             }
                             if (newKey != null)
                             {
-                                if (staying.Contains(Normalize(newKey))) occupied.Add(Normalize(newKey));
+                                if (staying.Contains(Normalize(newKey))) _occupied.Add(Normalize(newKey));
                                 produced.Add(Normalize(newKey));
                                 task.CustomizationOutputKeys.Add(Normalize(newKey));
                                 if (key == "FileSwaps" && SwapCopy(dictKey, dictValue) != null)
@@ -838,19 +853,19 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                                     // The target loads the copy of the swapped material instead (see Additions).
                                     if (!keepSource && !keys.IsShared(dictKey))
                                         changes.Add(new JsonFieldChange { JsonPath = $"{path}.{key}[key]", OldValue = dictKey,
-                                            ChangeType = "path_key_remove" });
+                                            ChangeType = JsonChangeTypes.PathKeyRemove });
                                     continue;
                                 }
                                 if (!isAdded)
                                     changes.Add(new JsonFieldChange { JsonPath = $"{path}.{key}[key]", OldValue = dictKey, NewValue = newKey,
-                                        ChangeType = keys.IsShared(dictKey) ? "path_key_copy" : "path_key" });
+                                        ChangeType = keys.IsShared(dictKey) ? JsonChangeTypes.PathKeyCopy : JsonChangeTypes.PathKey });
                             }
 
                             if (dictValue is not JsonValue dv || !dv.TryGetValue<string>(out var valueText)) continue;
                             var normalized = Normalize(valueText);
                             string replacement;
                             if (key == "Files")
-                                replacement = renameMap.TryGetValue(normalized, out var mapped) && (newKey != null || !isCopied) ? mapped : valueText;
+                                replacement = _renameMap.TryGetValue(normalized, out var mapped) && (newKey != null || !isCopied) ? mapped : valueText;
                             else
                                 // Penumbra looks a swap up once and loads what it names from the game, whatever the mod
                                 // has at that path, so it stays however the mod's own file moves.
@@ -860,7 +875,8 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                                 if (newKey != null) added[newKey] = replacement;
                             }
                             else if (replacement != valueText)
-                                changes.Add(new JsonFieldChange { JsonPath = $"{path}.{key}[{dictKey}]", OldValue = valueText, NewValue = replacement, ChangeType = "path_value" });
+                                changes.Add(new JsonFieldChange { JsonPath = $"{path}.{key}[{dictKey}]", OldValue = valueText, NewValue = replacement,
+                                    ChangeType = JsonChangeTypes.PathValue });
                             if (newKey != null)
                                 foreach (var extra in keys.ExtraTargetVariants(newKey))
                                     variantAdditions[extra] = replacement;
@@ -875,7 +891,8 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                             }
                         if (added.Count > 0)
                             changes.Add(new JsonFieldChange { JsonPath = path,
-                                ChangeType = key == "Files" ? "dependency_files" : "dependency_swaps", NewValue = added.ToJsonString() });
+                                ChangeType = key == "Files" ? JsonChangeTypes.DependencyFiles : JsonChangeTypes.DependencySwaps,
+                                NewValue = added.ToJsonString() });
                         continue;
                     }
                     Walk(value, path + "." + key, changes);
@@ -888,20 +905,21 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             {
                 var replacement = CustomizationPaths.Rewrite(text, source, target);
                 if (replacement != text)
-                    changes.Add(new JsonFieldChange { JsonPath = path, OldValue = text, NewValue = replacement, ChangeType = "path_string" });
+                    changes.Add(new JsonFieldChange { JsonPath = path, OldValue = text, NewValue = replacement,
+                        ChangeType = JsonChangeTypes.PathString });
             }
         }
 
         // The files a container gets for the target beside those it has: the game's materials its models
         // load, and the copies of those it swaps in.
-        Dictionary<string, string> Additions(JsonObject container)
+        private Dictionary<string, string> Additions(JsonObject container)
         {
             var additions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var own = container["Files"] as JsonObject ?? [];
             foreach (var (modelKey, value) in own)
             {
                 if (!keys.LoadsTarget(modelKey) || value is not JsonValue v || !v.TryGetValue<string>(out var local)) continue;
-                var full = PathSafety.ResolveRelative(root, local.Replace('/', Path.DirectorySeparatorChar));
+                var full = folder.Resolve(local.Replace('/', Path.DirectorySeparatorChar));
                 if (!materialDependencies.TryGetValue(full, out var dependencies)) continue;
                 foreach (var (gamePath, destination) in dependencies) additions[gamePath] = destination;
             }
@@ -923,19 +941,19 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 var moved = keys.Target(ownKey);
                 if (moved != null)
                     foreach (var gamePath in keys.ExtraTargetVariants(moved).Prepend(moved)) additions.Remove(Normalize(gamePath));
-                if ((keepSource || moved == null) && additions.Remove(Normalize(ownKey))) occupied.Add(Normalize(ownKey));
+                if ((keepSource || moved == null) && additions.Remove(Normalize(ownKey))) _occupied.Add(Normalize(ownKey));
             }
             return additions;
         }
 
-        string? SwapCopy(string key, JsonNode? swapped)
+        private string? SwapCopy(string key, JsonNode? swapped)
             => swapped is JsonValue value && value.TryGetValue<string>(out var path)
                 ? swapCopies.GetValueOrDefault((Normalize(key), Normalize(path)))
                 : null;
 
         // A manipulation of the source's becomes the target's: edited where it is when converting in
         // place, or copied and the copy added to the same option when the source keeps its own.
-        void Retarget(JsonObject manipulation, string path, List<JsonFieldChange> edits, List<JsonFieldChange> changes)
+        private void Retarget(JsonObject manipulation, string path, List<JsonFieldChange> edits, List<JsonFieldChange> changes)
         {
             if (edits.Count == 0) return;
             if (!keepSource)
@@ -951,13 +969,13 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             var copy = (JsonObject)manipulation.DeepClone();
             var fields = (JsonObject)copy["Manipulation"]!;
             foreach (var edit in edits)
-                fields[edit.JsonPath] = edit.ChangeType == "numeric_id"
+                fields[edit.JsonPath] = edit.ChangeType == JsonChangeTypes.NumericId
                     ? JsonValue.Create(int.Parse(edit.NewValue))
                     : JsonValue.Create(edit.NewValue);
             changes.Add(new JsonFieldChange
             {
                 JsonPath   = ManipulationsEntry().Replace(path, string.Empty),
-                ChangeType = "manipulation_insert",
+                ChangeType = JsonChangeTypes.ManipulationInsert,
                 OldValue   = GearManipulations.Describe(manipulation),
                 NewValue   = copy.ToJsonString(),
             });
@@ -968,7 +986,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         // one without an ID applies to every hair or face of its race, which this conversion is not about.
         // Penumbra compares the ID with the character's own (101 for a Xaela face), not with the model's.
         // Each edit's JsonPath is the field it changes.
-        List<JsonFieldChange> ShapeEdits(JsonObject shape)
+        private List<JsonFieldChange> ShapeEdits(JsonObject shape)
         {
             var edits = new List<JsonFieldChange>();
             var slot = source.Kind switch { AssetKind.Hair => "Hair", AssetKind.Face => "Face", _ => null };
@@ -978,35 +996,42 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             if (hasRace && race != source.GenderRace) return edits;
 
             if (source.ModelId != target.ModelId)
-                edits.Add(new JsonFieldChange { JsonPath = "Id", OldValue = source.ModelId.ToString(), NewValue = target.ModelId.ToString(),
-                    ChangeType = shape["Id"]?.GetValueKind() == JsonValueKind.String ? "numeric_id_string" : "numeric_id" });
+                edits.Add(IdChange(shape, "Id", source.ModelId.ToString(), target.ModelId.ToString()));
             if (hasRace && source.GenderRace != target.GenderRace)
-                edits.Add(new JsonFieldChange { JsonPath = "GenderRaceCondition", OldValue = source.GenderRace.ToString(), NewValue = target.GenderRace.ToString(),
-                    ChangeType = shape["GenderRaceCondition"]?.GetValueKind() == JsonValueKind.String ? "numeric_id_string" : "numeric_id" });
+                edits.Add(IdChange(shape, "GenderRaceCondition", source.GenderRace.ToString(), target.GenderRace.ToString()));
             return edits;
         }
 
-        List<JsonFieldChange> EstEdits(JsonObject est)
+        private List<JsonFieldChange> EstEdits(JsonObject est)
         {
             var edits = new List<JsonFieldChange>();
-            if (!Json.TryGetInt(est["SetId"], out var setId) || setId != modelSource.ModelId) return edits;
+            if (!Json.TryGetInt(est["SetId"], out var setId) || setId != _modelSource.ModelId) return edits;
             // Hair and face share the same identifier space; the slot tells them apart.
             if (!string.Equals(Json.GetString(est["Slot"]), source.Kind.ToString(), StringComparison.OrdinalIgnoreCase)) return edits;
-            if (Json.GetString(est["Race"]) is { } race && !race.Equals(sourceNames.Race, StringComparison.OrdinalIgnoreCase)) return edits;
-            if (Json.GetString(est["Gender"]) is { } gender && !gender.Equals(sourceNames.Gender, StringComparison.OrdinalIgnoreCase)) return edits;
-            if (modelSource.ModelId != modelTarget.ModelId)
-                edits.Add(new JsonFieldChange { JsonPath = "SetId", OldValue = modelSource.ModelId.ToString("D4"), NewValue = modelTarget.ModelId.ToString("D4"),
-                    ChangeType = est["SetId"]?.GetValueKind() == JsonValueKind.String ? "numeric_id_string" : "numeric_id" });
+            if (Json.GetString(est["Race"]) is { } race && !race.Equals(_sourceNames.Race, StringComparison.OrdinalIgnoreCase)) return edits;
+            if (Json.GetString(est["Gender"]) is { } gender && !gender.Equals(_sourceNames.Gender, StringComparison.OrdinalIgnoreCase)) return edits;
+            if (_modelSource.ModelId != _modelTarget.ModelId)
+                edits.Add(IdChange(est, "SetId", _modelSource.ModelId.ToString("D4"), _modelTarget.ModelId.ToString("D4")));
             if (Json.TryGetInt(est["Entry"], out var entry) && skeletonFor((ushort)entry) is { } replacement && replacement != entry)
-                edits.Add(new JsonFieldChange { JsonPath = "Entry", OldValue = entry.ToString(), NewValue = replacement.ToString(),
-                    ChangeType = est["Entry"]?.GetValueKind() == JsonValueKind.String ? "numeric_id_string" : "numeric_id" });
+                edits.Add(IdChange(est, "Entry", entry.ToString(), replacement.ToString()));
             // Only real edits: an unchanged value would count as a failed change at apply time.
-            if (est["Race"] is not null && sourceNames.Race != targetNames.Race)
-                edits.Add(new JsonFieldChange { JsonPath = "Race", OldValue = sourceNames.Race, NewValue = targetNames.Race, ChangeType = "path_string" });
-            if (est["Gender"] is not null && sourceNames.Gender != targetNames.Gender)
-                edits.Add(new JsonFieldChange { JsonPath = "Gender", OldValue = sourceNames.Gender, NewValue = targetNames.Gender, ChangeType = "path_string" });
+            if (est["Race"] is not null && _sourceNames.Race != _targetNames.Race)
+                edits.Add(new JsonFieldChange { JsonPath = "Race", OldValue = _sourceNames.Race, NewValue = _targetNames.Race,
+                    ChangeType = JsonChangeTypes.PathString });
+            if (est["Gender"] is not null && _sourceNames.Gender != _targetNames.Gender)
+                edits.Add(new JsonFieldChange { JsonPath = "Gender", OldValue = _sourceNames.Gender, NewValue = _targetNames.Gender,
+                    ChangeType = JsonChangeTypes.PathString });
             return edits;
         }
+
+        /// <summary>Another ID in a manipulation's field, written as a number or as text like the one there.</summary>
+        private static JsonFieldChange IdChange(JsonObject fields, string field, string oldId, string newId) => new()
+        {
+            JsonPath   = field,
+            ChangeType = fields[field]?.GetValueKind() == JsonValueKind.String ? JsonChangeTypes.NumericIdString : JsonChangeTypes.NumericId,
+            OldValue   = oldId,
+            NewValue   = newId,
+        };
     }
 
     /// <summary>The end of a manipulation's JSON path that names it within its option.</summary>
@@ -1017,14 +1042,14 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// Local files that must keep their name because a key that is copied or skipped
     /// (shared material root, unused Hrothgar variant) still points at them.
     /// </summary>
-    private static HashSet<string> KeepInPlace(string root, PenumbraMod mod, KeyRules keys)
+    private static HashSet<string> KeepInPlace(ModFolder folder, PenumbraMod mod, KeyRules keys)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var container in mod.Containers)
         foreach (var (key, local) in container.FileEntries())
         {
             if (!keys.IsShared(key) && !keys.IsSkipped(key)) continue;
-            try { result.Add(PathSafety.ResolveRelative(root, GamePath.ToLocal(local))); }
+            try { result.Add(folder.Resolve(GamePath.ToLocal(local))); }
             catch (InvalidDataException) { /* reported by path validation */ }
         }
         return result;
@@ -1044,9 +1069,8 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources, IReadOnlySet<ushort> copied)
     {
         if (!descriptor.SupportsEst || source.Kind != target.Kind) return;
-        var estPath = source.Kind == AssetKind.Hair
-            ? "chara/xls/charadb/hairskeletontemplate.est"
-            : "chara/xls/charadb/faceskeletontemplate.est";
+        var extra = ExtraSkeletons.Of(source.Kind)!;
+        var estPath = extra.Table;
 
         // The skeletons the converted target loads: what options set for the source (retargeted
         // with the rest of the metadata), what the mod already sets for the target, and its default.
@@ -1055,11 +1079,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                         o.Key == new EstOverrideKey(target.Kind, target.GenderRace, target.ModelId))
             .Select(o => o.Value)
             .ToList();
-        var prefix = source.Kind == AssetKind.Hair ? 'h' : 'f';
-        var directory = source.Kind == AssetKind.Hair ? "hair" : "face";
-        string SkeletonPath(ushort skeleton, ushort race) => $"chara/human/c{race:D4}/skeleton/{directory}/{prefix}{skeleton:D4}/" +
-                                                             $"skl_c{race:D4}{prefix}{skeleton:D4}.sklb";
-        bool ExistsFor(ushort skeleton, ushort race) => SkeletonPath(skeleton, race) is var path &&
+        bool ExistsFor(ushort skeleton, ushort race) => extra.Skeleton(race, skeleton) is var path &&
                                                         (resources.Files.ContainsKey(path) || resources.FileSwaps.ContainsKey(path) ||
                                                          gameData is not { } files || files.FileExists(path));
         bool Exists(ushort skeleton) => copied.Contains(skeleton) || ExistsFor(skeleton, target.GenderRace);
@@ -1113,12 +1133,12 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         foreach (var skeleton in used)
         {
             if (Exists(skeleton)) continue;
-            var skeletonPath = SkeletonPath(skeleton, target.GenderRace);
+            var skeletonPath = extra.Skeleton(target.GenderRace, skeleton);
             if (skeleton == defaultSkeleton) defaultAvailable = false;
             // A face's option entries name the target's own skeleton instead (see FaceSkeletons).
             if (source.Kind == AssetKind.Face && skeleton != defaultSkeleton) continue;
             task.Diagnostics.Add(new PlanDiagnostic("extra_skeleton_missing",
-                $"The source uses extra skeleton {prefix}{skeleton:D4}, which does not exist for {RaceNames.Describe(target.GenderRace)} " +
+                $"The source uses extra skeleton {extra.Letter}{skeleton:D4}, which does not exist for {RaceNames.Describe(target.GenderRace)} " +
                 $"({skeletonPath}); " + (source.Kind == AssetKind.Face
                     ? "the converted face keeps the race's own face skeleton."
                     : $"physics bones of the converted {descriptor.DisplayName.ToLowerInvariant()} may not move."), false));
@@ -1152,9 +1172,9 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         planned.Changes.Add(new JsonFieldChange
         {
             JsonPath = jsonPath,
-            ChangeType = "manipulation_insert",
+            ChangeType = JsonChangeTypes.ManipulationInsert,
             OldValue = $"Est {source.Kind} c{target.GenderRace:D4} #{target.ModelId} " +
-                       $"(target vanilla {prefix}{targetVanilla:D4}, source default {prefix}{defaultSkeleton:D4})",
+                       $"(target vanilla {extra.Letter}{targetVanilla:D4}, source default {extra.Letter}{defaultSkeleton:D4})",
             NewValue = manipulation.ToJsonString(),
         });
     }
@@ -1168,12 +1188,6 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// <summary>A file made for the target from the mod's file <paramref name="Source"/>, at <paramref name="Local"/> in the mod folder.</summary>
     private sealed record BuiltFile(string Source, string Local);
 
-    private static string HairSkeletonFile(ushort race, ushort skeleton)
-        => $"chara/human/c{race:D4}/skeleton/hair/h{skeleton:D4}/skl_c{race:D4}h{skeleton:D4}.sklb";
-
-    private static string HairPhysicsFile(ushort race, ushort skeleton)
-        => $"chara/human/c{race:D4}/skeleton/hair/h{skeleton:D4}/phy_c{race:D4}h{skeleton:D4}.phyb";
-
     /// <summary>
     /// A hair skeleton the mod ships for the source race and names in an EST entry (Instant Edit's
     /// custom hair skeletons, h1000-h9999), which the target race has none of: the target race gets
@@ -1182,7 +1196,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// where that cannot be done, and for the folder's other files, the source's files are loaded as they are.
     /// </summary>
     private SkeletonCopies HairSkeletonCopies(ConversionTask task, PenumbraMod mod, CustomizationPathEndpoint source,
-        CustomizationPathEndpoint target, ModResourceIndex resources, RaceRoute? route)
+        CustomizationPathEndpoint target, ModResourceIndex resources, RaceRoute? route, ModFolder folder)
     {
         var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var built = new Dictionary<string, List<BuiltFile>>(StringComparer.OrdinalIgnoreCase);
@@ -1194,7 +1208,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         var shipped = resources.Files.Keys.Concat(resources.FileSwaps.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var skeleton in mod.Containers.Select(c => FindEst(c, source)).OfType<ushort>().Where(id => id != 0).Distinct())
         {
-            var targetFile = HairSkeletonFile(target.GenderRace, skeleton);
+            var targetFile = ExtraSkeletons.Hair.Skeleton(target.GenderRace, skeleton);
             if (resources.Files.ContainsKey(targetFile) || resources.FileSwaps.ContainsKey(targetFile) || files.FileExists(targetFile)) continue;
             var moved = shipped
                 .Select(key => (Key: key, Target: CustomizationPaths.HairSkeletonPathFor(key, skeleton, source.GenderRace, target.GenderRace)))
@@ -1204,7 +1218,9 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             if (!moved.Any(m => string.Equals(m.Target, targetFile, StringComparison.Ordinal))) continue;
             foreach (var (key, copy) in moved) keys[Normalize(key)] = copy!;
             skeletons.Add(skeleton);
-            var problem = route == null ? "the racial deformation is unavailable" : RebuildHairSkeleton(task, mod, skeleton, source, target, resources, route, built);
+            var problem = route == null
+                ? "the racial deformation is unavailable"
+                : RebuildHairSkeleton(task, folder, mod, skeleton, source, target, resources, route, built);
             task.Diagnostics.Add(problem == null
                 ? new PlanDiagnostic("race_skeleton_rebuilt",
                     $"{RaceNames.Describe(target.GenderRace)} has no hair skeleton h{skeleton:D4}, so the mod's " +
@@ -1232,11 +1248,12 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// </summary>
     /// <param name="built">Receives the rebuilt files, by the source key they are for.</param>
     /// <returns>Why the skeleton, or one an option has, cannot be rebuilt, or null when all were.</returns>
-    private string? RebuildHairSkeleton(ConversionTask task, PenumbraMod mod, ushort skeleton, CustomizationPathEndpoint source,
-        CustomizationPathEndpoint target, ModResourceIndex resources, RaceRoute route, Dictionary<string, List<BuiltFile>> built)
+    private string? RebuildHairSkeleton(ConversionTask task, ModFolder folder, PenumbraMod mod, ushort skeleton,
+        CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources, RaceRoute route,
+        Dictionary<string, List<BuiltFile>> built)
     {
         if (hairSkeletons == null || gameData == null) return "the game's skeleton reader is unavailable";
-        var sourceKey = HairSkeletonFile(source.GenderRace, skeleton);
+        var sourceKey = ExtraSkeletons.Hair.Skeleton(source.GenderRace, skeleton);
         var skeletonFiles = FilesAt(sourceKey);
         if (skeletonFiles.Count == 0) return "the mod loads it through a file swap";
 
@@ -1263,7 +1280,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 var described = hairSkeletons.Describe(bytes);
                 var deform = HairDeformation(route, described);
                 var bones = HairSkeletonRace.Convert(described, head.Reference, deform);
-                Build(sourceKey, file, HairSkeletonFile(target.GenderRace, skeleton), hairSkeletons.Write(bytes, template, bones));
+                Build(sourceKey, file, ExtraSkeletons.Hair.Skeleton(target.GenderRace, skeleton), hairSkeletons.Write(bytes, template, bones));
                 rebuilt[file] = (described, bones, deform);
             }
             catch (Exception ex) when (CannotRebuild(ex))
@@ -1271,7 +1288,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
                 problems.Add(files.Count == 1 ? ex.Message : $"{Path.GetFileName(file)}: {ex.Message}");
             }
 
-        var physicsKey = HairPhysicsFile(source.GenderRace, skeleton);
+        var physicsKey = ExtraSkeletons.Hair.Physics(source.GenderRace, skeleton);
         foreach (var physics in FilesAt(physicsKey).GroupBy(f => f.File, StringComparer.OrdinalIgnoreCase))
         {
             // Measured on the skeleton it is loaded with: its own option's, or else Default's.
@@ -1283,7 +1300,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             {
                 var sourceRests = Rests(source.GenderRace, bones.Source);
                 var targetRests = Rests(target.GenderRace, bones.Source with { Bones = bones.Bones });
-                Build(physicsKey, physics.Key, HairPhysicsFile(target.GenderRace, skeleton),
+                Build(physicsKey, physics.Key, ExtraSkeletons.Hair.Physics(target.GenderRace, skeleton),
                     HairPhysicsRace.Convert(File.ReadAllBytes(physics.Key), sourceRests, targetRests, bones.Deform, out _));
             }
             catch (Exception ex) when (CannotRebuild(ex))
@@ -1307,7 +1324,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             foreach (var (path, local) in container.FileEntries())
             {
                 if (!string.Equals(Normalize(path), key, StringComparison.OrdinalIgnoreCase)) continue;
-                try { found.Add((container, PathSafety.ResolveRelative(task.ModDirectory, GamePath.ToLocal(local)))); }
+                try { found.Add((container, folder.Resolve(GamePath.ToLocal(local)))); }
                 catch (InvalidDataException) { /* reported by path validation */ }
             }
             return found;
@@ -1328,7 +1345,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         Dictionary<string, BoneFrame> Rests(ushort race, SkeletonDescription hair)
         {
             var rests = new Dictionary<string, BoneFrame>(StringComparer.Ordinal);
-            var path = $"chara/human/c{race:D4}/skeleton/base/b0001/skl_c{race:D4}b0001.sklb";
+            var path = PapPath.BaseSkeletonPath(race);
             var body = resources.Files.TryGetValue(path, out var local) ? File.ReadAllBytes(local) : gameData.ReadFile(path);
             foreach (var skeletonOf in body == null ? [hair] : new[] { hairSkeletons.Describe(body), hair })
             {
@@ -1342,11 +1359,11 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// <summary>A hair skeleton the game has for <paramref name="race"/>, the lowest one: its header and head bone are the race's.</summary>
     private byte[]? HairSkeletonTemplate(ushort race)
     {
-        var est = gameData?.ReadFile("chara/xls/charadb/hairskeletontemplate.est");
+        var est = gameData?.ReadFile(ExtraSkeletons.Hair.Table);
         if (est == null) return null;
         // The table also names skeletons the game has no file of.
         return ExtraSkeletonTable.Skeletons(est, race)
-            .Select(id => gameData!.ReadFile(HairSkeletonFile(race, id)))
+            .Select(id => gameData!.ReadFile(ExtraSkeletons.Hair.Skeleton(race, id)))
             .FirstOrDefault(bytes => bytes != null);
     }
 
@@ -1378,7 +1395,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         if (source.Kind != AssetKind.Face || target.Kind != AssetKind.Face || source.GenderRace == target.GenderRace ||
             gameData is not { } files)
             return _ => null;
-        const string estPath = "chara/xls/charadb/faceskeletontemplate.est";
+        var estPath = ExtraSkeletons.Face.Table;
         ushort own = 0;
         try
         {
@@ -1391,7 +1408,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
         return skeleton =>
         {
             if (skeleton == 0) return null;
-            var path = $"chara/human/c{target.GenderRace:D4}/skeleton/face/f{skeleton:D4}/skl_c{target.GenderRace:D4}f{skeleton:D4}.sklb";
+            var path = ExtraSkeletons.Face.Skeleton(target.GenderRace, skeleton);
             if (resources.Files.ContainsKey(path) || resources.FileSwaps.ContainsKey(path) || files.FileExists(path)) return null;
             if (reported.Add(skeleton))
                 task.Diagnostics.Add(new PlanDiagnostic("face_skeleton_replaced",
@@ -1456,17 +1473,17 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     /// <see cref="CustomizationPaths.MaterialPaths"/>), and either the converted mod or the game
     /// must have a file there. A model that loads no material is not drawn at all.
     /// </summary>
-    private void WarnAboutUnloadedMaterials(ConversionTask task, string root, CustomizationKindDescriptor descriptor,
+    private void WarnAboutUnloadedMaterials(ConversionTask task, ModFolder folder, CustomizationKindDescriptor descriptor,
         CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources, IReadOnlyList<GearOutputModel> models)
     {
         // Verified against the game's resolver for hair only; without the game's files a vanilla
         // material cannot be told from a missing one.
         if (target.Kind != AssetKind.Hair || gameData is not { } files) return;
         // The definition as the planned changes leave it says which options load what.
-        var definition = Path.Combine(root, PenumbraMod.MetaFileName);
+        var definition = Path.Combine(folder.Root, PenumbraMod.MetaFileName);
         var changes = task.PlannedJsonChanges.FirstOrDefault(j => string.Equals(j.FilePath, definition, StringComparison.OrdinalIgnoreCase))?.Changes;
         if (CustomizationExecutor.ApplyJsonChanges(File.ReadAllText(definition), changes ?? [], out _) is not JsonObject after) return;
-        var uses = new ModFileUses(PenumbraMod.FromJson(after), new ModFolder(root));
+        var uses = new ModFileUses(PenumbraMod.FromJson(after), folder);
 
         foreach (var model in models)
         {
@@ -1477,7 +1494,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             {
                 continue;
             }
-            var file = Path.GetFullPath(Path.Combine(root, model.Local));
+            var file = Path.GetFullPath(Path.Combine(folder.Root, model.Local));
             var replacements = MaterialReplacements(task, sourceFile, file);
             // The options with this very model: another may have its own at the same path, and materials to go with it.
             // Some mods list files at paths the game never asks for ("Races/Miqote/chara/…"); those load nowhere.
@@ -1521,11 +1538,10 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     private static ushort? FindEst(ModContainer container, CustomizationPathEndpoint endpoint)
     {
         var (race, gender) = GenderRaces.Names(endpoint.GenderRace);
-        foreach (var node in container.Manipulations ?? [])
+        foreach (var manipulation in container.ManipulationEntries())
         {
-            if (node is not JsonObject obj ||
-                !string.Equals(Json.GetString(obj["Type"]), "Est", StringComparison.OrdinalIgnoreCase) ||
-                obj["Manipulation"] is not JsonObject est) continue;
+            if (!string.Equals(Json.GetString(manipulation["Type"]), "Est", StringComparison.OrdinalIgnoreCase) ||
+                manipulation["Manipulation"] is not JsonObject est) continue;
             if (!Json.TryGetInt(est["SetId"], out var setId) || setId != endpoint.ModelId ||
                 !Json.TryGetInt(est["Entry"], out var entry) || entry is < 0 or > ushort.MaxValue ||
                 !string.Equals(Json.GetString(est["Slot"]), endpoint.Kind.ToString(), StringComparison.OrdinalIgnoreCase) ||
@@ -1848,8 +1864,6 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             "it will not follow the ears.", false));
     }
 
-    private static JsonNode? Parse(string path) => JsonNode.Parse(File.ReadAllText(path), new JsonNodeOptions(),
-        new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
     private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');
     private static ushort ParseId(string value) => ushort.TryParse(value, out var id)
         ? id

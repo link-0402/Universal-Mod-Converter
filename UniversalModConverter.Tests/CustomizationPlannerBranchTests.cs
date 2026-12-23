@@ -26,6 +26,7 @@ internal static partial class CustomizationPlannerTests
         ("Planner: a file only its folder ties to the source is renamed, the definition left alone", FileNothingRedirects),
         ("Planner: other items' entries that name no file of the mod's are left alone", EntriesWithoutFile),
         ("Planner: a description that names the source follows it, except beside the source", DescriptionFollows),
+        ("Planner: the conversions of a run are planned as each would be alone", RunPlannedAsAlone),
 
         ("Planner: the converted item's own option takes the new files and leaves the rest", OwnOptionTakesNewFiles),
         ("Planner: the converted item's own option takes its metadata", OwnOptionTakesMetadata),
@@ -1228,6 +1229,36 @@ internal static partial class CustomizationPlannerTests
         }, CustomizationExecutor.VerifyConverted(task, task, []).Select(h => $"{h.HitType} {h.Detail}").Order(StringComparer.Ordinal).ToArray());
         Apply(mod, new FakeGame(), task);
         Assert.Equal(0, CustomizationExecutor.VerifyConverted(task, task, []).Count);
+    }
+
+    /// <summary>What a run's conversions share is what they read, and none of what an earlier one planned.</summary>
+    private static void RunPlannedAsAlone()
+    {
+        using var mod = new TempMod();
+        mod.Meta(Files((Model(Tail(801, 2)), "tail.mdl"), (TailMtrl(2), "a.mtrl"), (TailTex(2), "n.tex")));
+        mod.File("tail.mdl", TestAssets.CreateMdl(material: "/mt_c0801t0002_a.mtrl"));
+        mod.File("a.mtrl", TestAssets.BuildMtrl(TailTex(2)));
+        mod.File("n.tex", [1]);
+        var planner = new CustomizationPlanner(new FakeGame());
+        string[] Planned(ushort id, CustomizationPlanner.PlanReads? reads)
+        {
+            var task = Input(mod, Tail(801, 2), Tail(801, id), ConversionOutputMode.AddToMod);
+            planner.Plan(task, reads);
+            return
+            [
+                .. task.PlannedRenames.Select(r => $"{r.OldPath} > {r.NewPath}"),
+                .. task.PlannedJsonChanges.SelectMany(j => j.Changes).Select(c => $"{c.ChangeType} {c.JsonPath} {c.NewValue}"),
+                .. task.PlannedBinaryPatches.SelectMany(b => b.Patches.Select(p => $"{b.FilePath} {p.OldString} > {p.NewString}")),
+            ];
+        }
+
+        var shared = new CustomizationPlanner.PlanReads(mod.Path);
+        foreach (ushort id in new[] { 3, 4 })
+        {
+            var alone = Planned(id, null);
+            Assert.True(alone.Length > 0, "nothing is planned");
+            Assert.Equal(alone, Planned(id, shared));
+        }
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

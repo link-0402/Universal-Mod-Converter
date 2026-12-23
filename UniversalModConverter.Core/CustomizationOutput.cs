@@ -60,9 +60,6 @@ public static class CustomizationOutput
         if (deleted > 0) log?.Invoke($"Left out {deleted} file(s) nothing in the new mod loads.");
     }
 
-    private static readonly HashSet<string> StructuredExtensions =
-        new([".mdl", ".mtrl", ".avfx", ".atex", ".sklb", ".pap", ".tmb"], StringComparer.OrdinalIgnoreCase);
-
     /// <summary>
     /// What the files of a mod folder load, each found and read once: for asking about several mods
     /// made of the same files, as every option of a big mod is. A swap loads what
@@ -91,7 +88,7 @@ public static class CustomizationOutput
         private IReadOnlyList<string> Read(string file, Func<byte[]?> bytes)
         {
             if (_references.TryGetValue(file, out var references)) return references;
-            return _references[file] = StructuredExtensions.Contains(Path.GetExtension(file)) && bytes() is { } content
+            return _references[file] = StructuredPathRewriter.HoldsPaths(file) && bytes() is { } content
                 ? StructuredPathRewriter.Read(file, content).Select(GamePath.Normalize).Distinct(StringComparer.Ordinal).ToList()
                 : [];
         }
@@ -168,7 +165,7 @@ public static class CustomizationOutput
             _ => (null, ' '),
         };
         if (folder == null) return [];
-        var skeletons = mod.Containers.SelectMany(c => c.Manipulations?.OfType<JsonObject>() ?? [])
+        var skeletons = mod.Containers.SelectMany(c => c.ManipulationEntries())
             .Where(m => Json.StringEquals(m["Type"], "Est") && IsAbout(m, target))
             .Select(m => Json.TryGetInt(m["Manipulation"]?["Entry"], out var id) ? id : 0)
             .Where(id => id != 0)

@@ -571,9 +571,9 @@ public static partial class CustomizationPaths
     public static string? HairSkeletonPathFor(string gamePath, ushort skeleton, ushort from, ushort to)
     {
         var path = GamePath.Normalize(gamePath);
-        var folder = $"chara/human/c{from:D4}/skeleton/hair/h{skeleton:D4}/";
+        var folder = ExtraSkeletons.Hair.Directory(from, skeleton);
         if (!path.StartsWith(folder, StringComparison.Ordinal)) return null;
-        return $"chara/human/c{to:D4}/skeleton/hair/h{skeleton:D4}/" +
+        return ExtraSkeletons.Hair.Directory(to, skeleton) +
                path[folder.Length..].Replace($"_c{from:D4}h{skeleton:D4}", $"_c{to:D4}h{skeleton:D4}", StringComparison.Ordinal);
     }
 

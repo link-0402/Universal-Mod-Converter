@@ -3,6 +3,12 @@ namespace UniversalModConverter.Core;
 /// <summary>Dispatches path edits through a parser for formats whose string tables can move.</summary>
 public static class StructuredPathRewriter
 {
+    private static readonly HashSet<string> Extensions =
+        new([".mdl", ".mtrl", ".avfx", ".atex", ".sklb", ".pap", ".tmb"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether files of this one's type can name other files, which is worth reading them for.</summary>
+    public static bool HoldsPaths(string filePath) => Extensions.Contains(Path.GetExtension(filePath));
+
     /// <summary>
     /// The paths in a file, as <see cref="Rewrite"/> takes them. A model gives what its material
     /// list names (not every string it holds, bone and attribute names among them) and a material

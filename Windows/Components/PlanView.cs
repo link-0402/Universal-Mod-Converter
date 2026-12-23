@@ -400,17 +400,17 @@ internal sealed class PlanView(ConverterSession session)
 
     private static string ChangeTypeLabel(string changeType) => changeType switch
     {
-        "path_key"            => "Key",
-        "path_value"          => "Path",
-        "path_string"         => "String",
-        "numeric_id"          => "ID",
-        "numeric_id_string"   => "ID",
-        "path_key_copy"       => "Copy",
-        "path_key_remove"     => "Remove",
-        "dependency_files"    => "Add",
-        "dependency_swaps"    => "Add swap",
-        "manipulation_insert" => "Meta",
-        "converted_option"    => "Option",
-        _                     => changeType,
+        JsonChangeTypes.PathKey            => "Key",
+        JsonChangeTypes.PathValue          => "Path",
+        JsonChangeTypes.PathString         => "String",
+        JsonChangeTypes.NumericId          => "ID",
+        JsonChangeTypes.NumericIdString    => "ID",
+        JsonChangeTypes.PathKeyCopy        => "Copy",
+        JsonChangeTypes.PathKeyRemove      => "Remove",
+        JsonChangeTypes.DependencyFiles    => "Add",
+        JsonChangeTypes.DependencySwaps    => "Add swap",
+        JsonChangeTypes.ManipulationInsert => "Meta",
+        JsonChangeTypes.ConvertedOption    => "Option",
+        _                                  => changeType,
     };
 }
