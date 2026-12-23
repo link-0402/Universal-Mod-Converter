@@ -10,8 +10,7 @@
     <!-- The plugin's own sources that need no Dalamud: the customization planner, what writes its plan, and the plan's model. -->
     <Compile Include="..\Models\*.cs" LinkBase="Plugin" />
     <Compile Include="..\Services\ConversionPlanValidator.cs" LinkBase="Plugin" />
-    <Compile Include="..\Services\CustomizationExecutor.cs" LinkBase="Plugin" />
-    <Compile Include="..\Services\CustomizationPlanner.cs" LinkBase="Plugin" />
+    <Compile Include="..\Services\Customization*.cs" LinkBase="Plugin" />
     <Compile Include="..\Services\SkeletonHierarchyService.cs" LinkBase="Plugin" />
   </ItemGroup>
   <ItemGroup>

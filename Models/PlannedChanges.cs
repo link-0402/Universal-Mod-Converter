@@ -88,3 +88,37 @@ public class LeftoverHit
     /// <summary>Human-readable description of what was found.</summary>
     public string Detail    { get; set; } = string.Empty;
 }
+
+/// <summary>What a <see cref="JsonFieldChange"/> does at its JSON path, by its <see cref="JsonFieldChange.ChangeType"/>.</summary>
+internal static class JsonChangeTypes
+{
+    /// <summary>Moves a redirect to another game path.</summary>
+    public const string PathKey = "path_key";
+
+    /// <summary>Adds a redirect at another game path, and leaves it at its own.</summary>
+    public const string PathKeyCopy = "path_key_copy";
+
+    public const string PathKeyRemove = "path_key_remove";
+
+    /// <summary>Names another file for a redirect to load.</summary>
+    public const string PathValue = "path_value";
+
+    /// <summary>Replaces the old text wherever it stands in any other value.</summary>
+    public const string PathString = "path_string";
+
+    public const string NumericId = "numeric_id";
+
+    /// <summary>An ID the mod writes as text, which it stays.</summary>
+    public const string NumericIdString = "numeric_id_string";
+
+    /// <summary>Adds redirects to files.</summary>
+    public const string DependencyFiles = "dependency_files";
+
+    /// <summary>Adds redirects to other game paths.</summary>
+    public const string DependencySwaps = "dependency_swaps";
+
+    public const string ManipulationInsert = "manipulation_insert";
+
+    /// <summary>Gives the converted item's new files an option of their own.</summary>
+    public const string ConvertedOption = "converted_option";
+}
