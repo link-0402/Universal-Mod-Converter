@@ -93,6 +93,9 @@ public class Configuration : IPluginConfiguration
     /// </summary>
     public bool PruneBackupsAutomatically { get; set; } = true;
 
+    /// <summary>The version that last ran, whose changelog has been shown; another one opens the changelog at load.</summary>
+    public string LastSeenChangelogVersion { get; set; } = string.Empty;
+
     /// <summary>Most recent conversions first; used to revert them.</summary>
     public List<ConversionRecord> History { get; set; } = new();
 

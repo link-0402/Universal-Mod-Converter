@@ -10,10 +10,16 @@ repository. A release has two halves, and players only see it once both are done
 
 Pushing to `main` alone publishes nothing.
 
-## 1. Set the version
+## 1. Set the version and write the changelog
 
 The version lives in one place: `<Version>` in `UniversalModConverter.csproj`, four parts (`1.5.2.0`).
 Bump it in its own commit ("Bump to 1.5.2.0"), or check that an earlier bump already did.
+
+The same commit adds the release on top of `Windows/Changelog.cs`, which players see in the plugin after the
+update; the tests fail while the newest release there isn't the csproj's version. The changelog is written for
+players: what they can now do or what no longer goes wrong, one entry each, no commit hashes or internal
+names. Use `Highlight` for the release's main changes and `Entry` for the rest. Draft it from
+`git log v<previous>..HEAD`.
 
 ## 2. Test and push `main`
 
@@ -58,11 +64,8 @@ In `repo.json`, change only the `UniversalModConverter` entry:
 |---|---|
 | `AssemblyVersion` | the csproj version, `1.5.2.0` |
 | `LastUpdate` | the current Unix time in seconds |
-| `Changelog` | a new `### 1.5.2` section at the top, above the previous one |
+| `Changelog` | a new `### 1.5.2` section at the top, above the previous one, with the entries of `Windows/Changelog.cs` as bullets |
 | `Description`, `Punchline` | only when `UniversalModConverter.json` changed them; keep the two in step |
-
-The changelog is written for players: what they can now do or what no longer goes wrong, one bullet
-each, no commit hashes or internal names. Draft it from `git log v<previous>..v<new>`.
 
 `repo.json` uses LF line endings and two-space indentation. Clone it with
 `git -c core.autocrlf=false clone`, since a checkout with `autocrlf` on turns it CRLF. Edit the fields

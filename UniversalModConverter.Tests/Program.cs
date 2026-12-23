@@ -26,6 +26,7 @@ if (args is ["--inspect-mdl", ..])
 [
     .. AnimationTests.All,
     .. ChangedItemKeyTests.All,
+    .. ChangelogTests.All,
     .. ConvertedOptionRunTests.All,
     .. CustomizationPlannerTests.All,
     .. CustomizationRuleTests.All,

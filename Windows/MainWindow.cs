@@ -65,6 +65,7 @@ public sealed class MainWindow : LinkUi.ToolWindow
 
         HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Heart, "♥ Support me on Ko-fi", () => OpenPage(KofiUrl, "Ko-fi")));
         HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Comments, "Join the Discord", () => OpenPage(DiscordUrl, "Discord")));
+        HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.BookBookmark, "Changelog", plugin.ToggleChangelogUi));
         HeaderActions.Add(new LinkUi.HeaderAction(FontAwesomeIcon.Cog, "Settings", plugin.ToggleConfigUi));
     }
 

@@ -7,11 +7,12 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The plugin's own sources that need no Dalamud: the customization planner, what writes its plan, and the plan's model. -->
+    <!-- The plugin's own sources that need no Dalamud: the customization planner, what writes its plan, the plan's model, and the changelog. -->
     <Compile Include="..\Models\*.cs" LinkBase="Plugin" />
     <Compile Include="..\Services\ConversionPlanValidator.cs" LinkBase="Plugin" />
     <Compile Include="..\Services\Customization*.cs" LinkBase="Plugin" />
     <Compile Include="..\Services\SkeletonHierarchyService.cs" LinkBase="Plugin" />
+    <Compile Include="..\Windows\Changelog.cs" LinkBase="Plugin" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\UniversalModConverter.Core\UniversalModConverter.Core.csproj" />

@@ -54,6 +54,7 @@ public sealed class Plugin : IDalamudPlugin
     private  MergeWindow           MergeWindow   { get; }
     private  HistoryWindow         HistoryWindow { get; }
     internal PartsWindow           PartsWindow   { get; }
+    private  ChangelogWindow       ChangelogWindow { get; }
 
     private const string CommandName    = "/umc";
     private const string CommandConfig  = "/umcconfig";
@@ -64,7 +65,8 @@ public sealed class Plugin : IDalamudPlugin
         Host = new LinkUi.LinkUiHost(PluginInterface, Log,
             new LinkUi.LinkUiOptions(Windows.Ui.Theme.AccentColour, Dalamud.Interface.FontAwesomeIcon.ExchangeAlt));
 
-        Configuration =PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        var saved     = PluginInterface.GetPluginConfig() as Configuration;
+        Configuration = saved ?? new Configuration();
         Configuration.Migrate();
 
         PenumbraIpc = new PenumbraIpcService(PluginInterface, Log);
@@ -86,12 +88,14 @@ public sealed class Plugin : IDalamudPlugin
         MainWindow   = new MainWindow(this);
         MergeWindow  = new MergeWindow(this);
         HistoryWindow = new HistoryWindow(this);
+        ChangelogWindow = new ChangelogWindow(Configuration, freshInstall: saved == null);
 
         WindowSystem.AddWindow(ConfigWindow);
         WindowSystem.AddWindow(MainWindow);
         WindowSystem.AddWindow(MergeWindow);
         WindowSystem.AddWindow(HistoryWindow);
         WindowSystem.AddWindow(PartsWindow);
+        WindowSystem.AddWindow(ChangelogWindow);
 
         // ── Commands ──────────────────────────────────────────────────────────
         CommandManager.AddHandler(CommandName, new CommandInfo(OnMainCommand)
@@ -253,6 +257,7 @@ public sealed class Plugin : IDalamudPlugin
     public void ToggleConfigUi() => ConfigWindow.Toggle();
     public void ToggleMergeUi()  => MergeWindow.Toggle();
     public void ToggleHistoryUi() => HistoryWindow.Toggle();
+    public void ToggleChangelogUi() => ChangelogWindow.Toggle();
 
     private void OnFrameworkUpdate(IFramework framework)
     {
