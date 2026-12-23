@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UniversalModConverter.Core;
 
 namespace UniversalModConverter.Models;

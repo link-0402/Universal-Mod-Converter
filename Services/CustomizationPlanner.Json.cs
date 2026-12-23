@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using UniversalModConverter.Core;
 using UniversalModConverter.Models;
 

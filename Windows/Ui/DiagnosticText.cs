@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace UniversalModConverter.Windows.Ui;
 
 /// <summary>

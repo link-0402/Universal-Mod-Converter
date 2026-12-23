@@ -1,10 +1,6 @@
 // Havok load/save and animation construction adapted from XIV Instant Edit's animation editor,
 // which adapted them from VFXEditor (GPL-3.0). See THIRD_PARTY_NOTICES.md.
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.IO;
-using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;

@@ -1,5 +1,3 @@
-using System;
-using System.IO;
 using UniversalModConverter.Core;
 using UniversalModConverter.Services;
 using UniversalModConverter.Session;
@@ -7,7 +5,6 @@ using UniversalModConverter.Windows.Ui;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
-using Dalamud.Interface.Windowing;
 
 namespace UniversalModConverter.Windows;
 

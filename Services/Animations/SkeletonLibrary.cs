@@ -1,10 +1,6 @@
 // Discovery of installed skeletons adapted from XIV Instant Edit's skeleton library.
 // See THIRD_PARTY_NOTICES.md.
-using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using UniversalModConverter.Core;
 using Dalamud.Plugin.Services;

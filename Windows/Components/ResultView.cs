@@ -1,4 +1,3 @@
-using System.IO;
 using UniversalModConverter.Core;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Ui;

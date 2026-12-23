@@ -1,4 +1,3 @@
-using System;
 using System.Numerics;
 using UniversalModConverter.Session;
 using UniversalModConverter.Windows.Components;

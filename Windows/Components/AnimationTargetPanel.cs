@@ -1,4 +1,3 @@
-using System.Linq;
 using UniversalModConverter.Core;
 using UniversalModConverter.Services;
 using UniversalModConverter.Session;

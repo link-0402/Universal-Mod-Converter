@@ -1,5 +1,3 @@
-using System;
-
 namespace UniversalModConverter.Session;
 
 public sealed record ModEntry(string Name, string Directory, string Folder);

@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using UniversalModConverter.Core;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;

@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 namespace UniversalModConverter.Core;
 
 /// <summary>Wearable gear slots, including the Glasses bonus slot used by facewear.</summary>

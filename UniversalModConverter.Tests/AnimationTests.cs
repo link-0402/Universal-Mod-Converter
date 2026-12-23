@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Numerics;
 using System.Text;
-using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
 
 /// <summary>PAP editing, idle slots, retarget math and the animation planner on synthetic files.</summary>

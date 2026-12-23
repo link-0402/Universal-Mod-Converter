@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Core;
 using UniversalModConverter.Models;

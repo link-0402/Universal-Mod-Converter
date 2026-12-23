@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Numerics;
 using UniversalModConverter.Models;
 using UniversalModConverter.Session;

@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using UniversalModConverter.Core;
 
 /// <summary>The sentences a preview shows about a retargeted animation, word for word.</summary>

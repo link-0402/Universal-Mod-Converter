@@ -1,5 +1,3 @@
-using System;
-
 namespace UniversalModConverter.Models;
 
 /// <summary>What a plan converts, which decides what each output mode does with it.</summary>
