@@ -1982,47 +1982,45 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
         private void ProvideRaceSkeleton(ushort skeleton)
         {
             var (from, to) = _race!.Value;
-            var target = SkeletonFile(to, skeleton);
+            var kind = ExtraSkeletons.Of(_src.Slot)!;
+            var name = $"{kind.Letter}{skeleton:D4}";
+            var target = kind.Skeleton(to, skeleton);
             if (_files.ContainsKey(target) || _swaps.ContainsKey(target) || Game(target) != null)
             {
                 EnqueueSkeleton(to, skeleton);
                 return;
             }
 
-            var sourceFolder = GearSlots.ExtraSkeletonFolder(_src.Slot, from, skeleton)!;
+            var sourceFolder = kind.Directory(from, skeleton);
             var shipped = _files.Keys.Concat(_swaps.Keys).Where(p => p.StartsWith(sourceFolder, StringComparison.Ordinal)).ToList();
             foreach (var path in shipped) _map[path] = RaceSkeletonPath(path, from, to);
-            foreach (var path in new[] { SkeletonFile(from, skeleton), PhysicsFile(from, skeleton) })
+            foreach (var path in new[] { kind.Skeleton(from, skeleton), kind.Physics(from, skeleton) })
                 if (!shipped.Contains(path) && Game(path) is { } bytes)
                 {
                     _generated[path] = bytes;
                     _map[path] = RaceSkeletonPath(path, from, to);
                 }
 
-            if (!_map.ContainsKey(SkeletonFile(from, skeleton)))
+            if (!_map.ContainsKey(kind.Skeleton(from, skeleton)))
             {
                 Warn("extra_skeleton_missing",
-                    $"The item loads extra skeleton m{skeleton:D4}, which neither the mod nor the game has for " +
+                    $"The item loads extra skeleton {name}, which neither the mod nor the game has for " +
                     $"{RaceNames.Name(from)} or {RaceNames.Name(to)}; the model may not show for {RaceNames.Name(to)}.");
                 return;
             }
-            _plan.Changes.Add(new GearPlanChange("Extra skeleton", "Default", $"{RaceNames.Name(from)} m{skeleton:D4}",
+            _plan.Changes.Add(new GearPlanChange("Extra skeleton", "Default", $"{RaceNames.Name(from)} {name}",
                 $"copied for {RaceNames.Name(to)}, who has none"));
             Warn("race_skeleton_copied",
-                $"{RaceNames.Name(to)} has no extra skeleton m{skeleton:D4} of its own, so the {RaceNames.Name(from)} one is copied " +
+                $"{RaceNames.Name(to)} has no extra skeleton {name} of its own, so the {RaceNames.Name(from)} one is copied " +
                 "for it: the model shows, but the bones it moves keep their " + RaceNames.Name(from) + " positions.");
         }
 
-        private string SkeletonFile(ushort race, ushort skeleton)
-            => $"{GearSlots.ExtraSkeletonFolder(_src.Slot, race, skeleton)}skl_c{race:D4}m{skeleton:D4}.sklb";
-
-        private string PhysicsFile(ushort race, ushort skeleton)
-            => $"{GearSlots.ExtraSkeletonFolder(_src.Slot, race, skeleton)}phy_c{race:D4}m{skeleton:D4}.phyb";
-
         /// <summary>A path in one race's extra skeleton folder, moved to another race's.</summary>
-        private static string RaceSkeletonPath(string path, ushort from, ushort to)
-            => path.Replace($"c{from:D4}/skeleton/", $"c{to:D4}/skeleton/", StringComparison.OrdinalIgnoreCase)
-                .Replace($"_c{from:D4}m", $"_c{to:D4}m", StringComparison.OrdinalIgnoreCase);
+        private string RaceSkeletonPath(string path, ushort from, ushort to)
+            => ExtraSkeletons.Of(_src.Slot) is { } kind
+                ? path.Replace($"c{from:D4}/skeleton/", $"c{to:D4}/skeleton/", StringComparison.OrdinalIgnoreCase)
+                    .Replace($"_c{from:D4}{kind.Letter}", $"_c{to:D4}{kind.Letter}", StringComparison.OrdinalIgnoreCase)
+                : path;
 
         /// <summary>Whether a manipulation is the item's EQDP or EST entry for one race, and for which.</summary>
         private bool IsRaceEntry(JsonObject manipulation, out ushort race)
