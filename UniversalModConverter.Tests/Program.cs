@@ -83,6 +83,7 @@ var tests = new (string Name, Action Run)[]
     .Concat(GearConversionTests.All)
     .Concat(CustomizationRuleTests.All)
     .Concat(CustomizationPlannerTests.All)
+    .Concat(SkeletonHierarchyServiceTests.All)
     .Concat(AnimationTests.All)
     .Concat(SkeletonMatchingTests.All)
     .Concat(ModMergerTests.All)

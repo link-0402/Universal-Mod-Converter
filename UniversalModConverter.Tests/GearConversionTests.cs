@@ -75,6 +75,7 @@ internal static partial class GearConversionTests
         ("VFX options of an item that only an option gives a VFX come along, renamed for an accessory", OptionVfxComesAlong),
         ("Extra skeletons and decals the item's metadata loads come along into a new mod", MetadataLoadedFilesComeAlong),
         .. RaceTests,
+        .. MetadataTests,
     ];
 
     /// <summary>

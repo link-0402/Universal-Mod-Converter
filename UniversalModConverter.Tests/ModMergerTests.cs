@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
 
 /// <summary>Merging two modpacks that were split from one mod.</summary>
-internal static class ModMergerTests
+internal static partial class ModMergerTests
 {
     public static (string Name, Action Run)[] All =>
     [
@@ -28,6 +28,7 @@ internal static class ModMergerTests
         ("Merging modpacks: an IMC group that decides the top pack's default entry is mentioned", HiddenImcEntryIsNoted),
         ("Merging IMC groups: one for every variant is not replaced by one for a single variant", AllVariantsGroupIsKept),
         ("Merging modpacks: a plan is not written once a modpack has changed", ChangedPackIsNoticed),
+        .. BranchTests,
     ];
 
     private const string ImcIdentifier = """{"PrimaryId":100,"SecondaryId":0,"Variant":1,"ObjectType":"Equipment","EquipSlot":"Body","BodySlot":"Unknown"}""";

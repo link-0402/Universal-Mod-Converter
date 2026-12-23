@@ -11,7 +11,7 @@ using UniversalModConverter.Services;
 /// Hair, face, tail and ear conversions planned on small made-up mods and written to their folder,
 /// with the plugin's own planner and executor.
 /// </summary>
-internal static class CustomizationPlannerTests
+internal static partial class CustomizationPlannerTests
 {
     public static (string Name, Action Run)[] All =>
     [
@@ -40,6 +40,7 @@ internal static class CustomizationPlannerTests
         ("Planner: each option's hair skeleton is rebuilt for the target race", SkeletonPerOption),
         ("Executor: a file path with $ signs is written as it is", DollarPaths),
         ("Executor: a converted path whose file is missing is reported", MissingFileReported),
+        .. Branches,
     ];
 
     private const ConversionOutputMode NewMod = ConversionOutputMode.NewMod, InPlace = ConversionOutputMode.InPlace,

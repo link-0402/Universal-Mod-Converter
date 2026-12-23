@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
 
 /// <summary>PAP editing, idle slots, retarget math and the animation planner on synthetic files.</summary>
-internal static class AnimationTests
+internal static partial class AnimationTests
 {
     public static (string Name, Action Run)[] All =>
     [
@@ -115,6 +115,7 @@ internal static class AnimationTests
         ("A new mod numbers a group only while another keeps its name", NewModNumbersOnlyTakenNames),
         ("A race's slot group holds a borrowed file the lender's group does not", SlotGroupsHoldWhatTheLenderLacks),
         ("A file that cannot be saved while it is rebuilt fails alone", RetargetSaveFailureStaysWithItsFile),
+        .. Branches,
     ];
 
     private const string Loop3 = "chara/human/c0101/animation/a0001/bt_common/emote/pose03_loop.pap";
