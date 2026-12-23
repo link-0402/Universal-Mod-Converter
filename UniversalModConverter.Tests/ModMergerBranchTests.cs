@@ -13,6 +13,7 @@ internal static partial class ModMergerTests
         ("Merging combining groups: different options or combinations keep the top pack's group apart", CombiningGroupsStayApart),
         ("Merging metadata: an entry both packs set by default is the top pack's", DefaultEntriesOverlap),
         ("Merging metadata: the top pack's default entry is taken out of the lower pack's options", DefaultEntryLeavesOptions),
+        ("Merging modpacks: what a lower option sets as the top pack's default does stays, and is no conflict", SameAsTheTopDefault),
         ("Merging metadata: an entry both packs set in a merged option is the top pack's", OptionEntriesOverlap),
         ("Merging groups: more than 32 multi-select options stay two groups", TooManyOptions),
         ("Merging groups: a lower group without options takes the top pack's", GroupWithoutOptions),
@@ -123,6 +124,24 @@ internal static partial class ModMergerTests
         {
             new MergeConflict(GearManipulations.Describe((JsonObject)JsonNode.Parse(Imc(1))!), "Colour / Red (Base)", "Top"),
             new MergeConflict("Eqp[Slot=Body, SetId=100] 1", "Colour / Red (Base)", "Top"),
+        }, plan.Conflicts.ToArray());
+    }
+
+    private static void SameAsTheTopDefault()
+    {
+        static string Swaps(string material) => $$""" "FileSwaps":{"{{Texture}}":"chara/same.tex","{{Material}}":"{{material}}"},""";
+        var plan = MergeDefinitions($$"""
+            "Groups":[{"Type":"Single","Name":"Colour","Options":[{"Name":"Red",{{Swaps("chara/lower.mtrl")}}{{Entries(Eqp(100, 5), Eqp(200, 2))[1..]}}]}]
+            """, $$"""
+            "DefaultData":{{{Swaps("chara/top.mtrl")}}{{Entries(Eqp(100, 5), Eqp(200, 3))[1..]}}
+            """);
+        var red = plan.Result.Groups.Single().Containers.Single();
+        Assert.Equal(new[] { $"{Texture} > chara/same.tex" }, red.SwapEntries().Select(e => $"{e.Key} > {e.Target}").ToArray());
+        Assert.Equal(new[] { Eqp(100, 5) }, EntriesOf(red));
+        Assert.Equal(new[]
+        {
+            new MergeConflict(Material, "Colour / Red (Base)", "Top"),
+            new MergeConflict("Eqp[Slot=Body, SetId=200] 2", "Colour / Red (Base)", "Top"),
         }, plan.Conflicts.ToArray());
     }
 

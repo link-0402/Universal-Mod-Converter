@@ -37,6 +37,7 @@ internal static partial class GearConversionTests
         ("A run keeps every conversion's metadata, IMC group and shared files", RunKeepsEveryConversion),
         ("Slots of one set converted together share a texture named for no item", RunSharesUntaggedTexture),
         ("Slots of one set converted together share a material named for no item", RunSharesUntaggedMaterial),
+        ("Slots of one set converted together share a material only the game has", RunSharesGameMaterial),
         ("Accessory to equipment conversion", AccessoryToEquipment),
         ("A body that becomes a necklace renames its part tags to the necklace's", BodyToNeckPartTags),
         ("An earring that becomes a top renames its part tags to the top's", AccessoryToGearPartTags),
@@ -1804,6 +1805,28 @@ internal static partial class GearConversionTests
         var options = context.Result.Groups.Single(g => g.Name == ConvertedOption.GroupName).Containers;
         Assert.True(options.Count == 2 && options.All(o => o.FileEntries().Any(e => GamePath.Normalize(e.Key) == converted)),
             "each converted item's option loads the converted material");
+    }
+
+    /// <summary>The same with a material the mod leaves to the game: the first conversion brings the converted copy.</summary>
+    private static void RunSharesGameMaterial()
+    {
+        const string root = "chara/equipment/e0100";
+        using var mod = new TempDir();
+        mod.Json("meta.json", $$$"""
+            {"FileVersion":4,"Name":"Shared game material","DefaultData":{"Files":{
+              "{{{root}}}/model/c0201e0100_top.mdl":"top.mdl",
+              "{{{root}}}/model/c0201e0100_dwn.mdl":"dwn.mdl"} } }
+            """);
+        mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_doggo_a.mtrl"));
+        mod.File("dwn.mdl", TestAssets.CreateMdl(material: "/mt_doggo_a.mtrl"));
+        var game = StandardGame();
+        game.Files[$"{root}/material/v0001/mt_doggo_a.mtrl"] = Mtrl("chara/common/texture/doggo_n.tex");
+        game.Files["chara/common/texture/doggo_n.tex"] = [1];
+
+        var files = RunTwoSlots(mod, game);
+        var material = File.ReadAllBytes(Path.Combine(mod.Path,
+            GamePath.ToLocal(files["chara/equipment/e0300/material/v0001/mt_doggo_a.mtrl"])));
+        Assert.Equal(new[] { "chara/common/texture/doggo_n.tex" }, MtrlFile.ReadTexturePaths(material).ToArray());
     }
 
     /// <summary>

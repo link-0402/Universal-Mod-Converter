@@ -367,27 +367,31 @@ public static partial class ModMerger
             var incoming = Remapped(overlay.Default.Node);
             MergeContainer(_result.Default, incoming);
 
-            // Every group outranks the default, so a lower-pack option that sets what the top
-            // pack sets by default would still win in game. The top pack is meant to win.
-            var paths = Redirections(incoming).Select(r => r.Normalized).ToHashSet(StringComparer.Ordinal);
-            var metadata = (incoming["Manipulations"] as JsonArray)?.OfType<JsonObject>()
-                .Select(GearManipulations.Identity).ToHashSet(StringComparer.Ordinal) ?? [];
+            // Every group outranks the default, so a lower-pack option that sets what the top pack sets by
+            // default, and to something else, would still win in game. The top pack is meant to win.
+            var paths = new Dictionary<string, Redirection>(StringComparer.Ordinal);
+            foreach (var redirection in Redirections(incoming)) paths[redirection.Path] = redirection;
+            var metadata = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            foreach (var entry in (incoming["Manipulations"] as JsonArray)?.OfType<JsonObject>() ?? [])
+                metadata[GearManipulations.Identity(entry)] = entry;
             if (paths.Count == 0 && metadata.Count == 0) return;
 
             foreach (var container in _result.Groups.SelectMany(g => g.Containers))
             {
-                foreach (var (key, normalized) in Redirections(container.Node).ToList())
+                foreach (var redirection in Redirections(container.Node).ToList())
                 {
-                    if (!paths.Contains(normalized)) continue;
-                    RemoveRedirection(container.Node, normalized);
-                    _conflicts.Add(new MergeConflict(key, $"{container.Label} ({BaseName})", OverlayName));
+                    if (!paths.TryGetValue(redirection.Path, out var kept) ||
+                        kept.Property == redirection.Property && JsonNode.DeepEquals(kept.Value, redirection.Value)) continue;
+                    RemoveRedirection(container.Node, redirection.Path);
+                    _conflicts.Add(new MergeConflict(redirection.Key, $"{container.Label} ({BaseName})", OverlayName));
                 }
 
                 if (container.Manipulations is not { } manipulations) continue;
                 for (var i = manipulations.Count - 1; i >= 0; i--)
                 {
                     if (manipulations[i] is not JsonObject manipulation ||
-                        !metadata.Contains(GearManipulations.Identity(manipulation))) continue;
+                        !metadata.TryGetValue(GearManipulations.Identity(manipulation), out var kept) ||
+                        JsonNode.DeepEquals(kept, manipulation)) continue;
                     manipulations.RemoveAt(i);
                     _conflicts.Add(new MergeConflict(GearManipulations.Describe(manipulation),
                         $"{container.Label} ({BaseName})", OverlayName));
@@ -445,13 +449,16 @@ public static partial class ModMerger
                 => existingEntries.TryGetValue(identity, out var entries) ? entries : existingEntries[identity] = new Queue<JsonObject>();
         }
 
+        /// <summary>What a container loads at a game path (<paramref name="Path"/>, normalized): a file, or by <paramref name="Property"/> a swap.</summary>
+        private readonly record struct Redirection(string Property, string Key, string Path, JsonNode? Value);
+
         /// <summary>Files and file swaps share one namespace: each game path resolves to one thing.</summary>
-        private static IEnumerable<(string Key, string Normalized)> Redirections(JsonObject container)
+        private static IEnumerable<Redirection> Redirections(JsonObject container)
         {
             foreach (var property in new[] { "Files", "FileSwaps" })
                 if (container[property] is JsonObject entries)
-                    foreach (var (key, _) in entries)
-                        yield return (key, GamePath.Normalize(key));
+                    foreach (var (key, value) in entries)
+                        yield return new Redirection(property, key, GamePath.Normalize(key), value);
         }
 
         private static (string Property, JsonNode? Value)? Find(JsonObject container, string normalized)

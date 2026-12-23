@@ -1450,18 +1450,27 @@ public sealed partial class GearConversionPlanner(IGameFileProvider game)
             foreach (var (source, bytes) in _generated)
             {
                 var target = _map[source];
+                var content = rewritten.GetValueOrDefault(source, bytes);
                 var files = defaults.GetOrCreateFiles();
-                if (GamePath.FindKey(files, target) != null)
+                // Another slot of the set, converted earlier in the run, may have brought this very file.
+                var local = SharesAcrossRun(source) ? _context.CopyOf(source, content) : null;
+                if (GamePath.FindKey(files, target) is { } existing)
                 {
-                    if (!EditsSourceMod) continue;
-                    Block("target_conflict", $"The default option already redirects {target}.");
+                    if (local != null && GamePath.NormalizeLocal(Json.GetString(files[existing]) ?? string.Empty) == GamePath.NormalizeLocal(local))
+                        _reusedCopies.Add(local);
+                    else if (EditsSourceMod)
+                        Block("target_conflict", $"The default option already redirects {target}.");
                     continue;
                 }
 
-                var destination = locals.Reserve(GamePath.ToLocal(target), null);
-                _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Write, null, destination,
-                    rewritten.GetValueOrDefault(source, bytes), $"game file {source}"));
-                files[target] = destination;
+                if (local != null) _reusedCopies.Add(local);
+                else
+                {
+                    local = locals.Reserve(GamePath.ToLocal(target), null);
+                    _plan.Files.Add(new PlannedFileOperation(LocalFileOperation.Write, null, local, content, $"game file {source}"));
+                    _context.NoteCopy(source, content, local);
+                }
+                files[target] = local;
             }
         }
 

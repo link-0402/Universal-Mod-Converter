@@ -307,9 +307,8 @@ internal static partial class GearConversionTests
         }
 
         Assert.Equal("Retargeted " + global.Replace("Earrings", "RingL").Replace("100", "300"), Retargeted(global, GearSlot.Ears, GearSlot.LFinger));
-        var refused = Retargeted(global, GearSlot.Ears, GearSlot.Head);
-        Assert.True(refused.StartsWith("NotTransferable GlobalEqp[Type=DoNotHideEarrings, Condition=100]", StringComparison.Ordinal) &&
-                    refused.EndsWith(": 'DoNotHideEarrings' has no equivalent for Head.", StringComparison.Ordinal), refused);
+        Assert.Equal("NotTransferable GlobalEqp[Type=DoNotHideEarrings, Condition=100]: 'DoNotHideEarrings' has no equivalent for Head.",
+            Retargeted(global, GearSlot.Ears, GearSlot.Head));
         Assert.Equal("Unrelated ", Retargeted(global, GearSlot.Neck, GearSlot.Neck));
         Assert.Equal("Unrelated ", Retargeted(global, GearSlot.Head, GearSlot.Head));
         Assert.Equal("Unrelated ", Retargeted(global.Replace("100", "101"), GearSlot.Ears, GearSlot.Ears));

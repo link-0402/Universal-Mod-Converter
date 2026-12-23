@@ -274,7 +274,8 @@ public static class GearManipulations
         var fields = new[] { "Type", "Slot", "EquipSlot", "SetId", "PrimaryId", "Id", "Variant", "Race", "Gender", "Condition" }
             .Where(m.ContainsKey)
             .Select(k => $"{k}={(Json.GetString(m[k]) ?? m[k]?.ToJsonString())}");
-        var entry = m["Entry"]?.ToJsonString() ?? string.Empty;
-        return $"{type}[{string.Join(", ", fields)}] {(entry.Length > 60 ? entry[..60] + "..." : entry)}";
+        var named = $"{type}[{string.Join(", ", fields)}]";
+        if (m["Entry"]?.ToJsonString() is not { } entry) return named;
+        return $"{named} {(entry.Length > 60 ? entry[..60] + "..." : entry)}";
     }
 }
