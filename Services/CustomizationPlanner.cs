@@ -101,7 +101,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             var planned = new PlannedBinaryPatch { FilePath = file };
             foreach (var path in reads.Of(file))
             {
-                var replacement = CustomizationPaths.RewriteOwnedReference(path, source, target);
+                var replacement = keys.Reference(path);
                 // An embedded texture is a dependency, not a destination declaration.
                 // Only move it when a corresponding Files/FileSwaps mapping moves too.
                 if (string.Equals(Path.GetExtension(file), ".mtrl", StringComparison.OrdinalIgnoreCase) &&
@@ -159,15 +159,19 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
     }
 
     /// <summary>
-    /// A file whose new name another file has, one that does not move itself, gets a free name. Which
-    /// game paths they load at is what can clash, and is checked on its own (target_conflict).
+    /// A file whose new name another file has, one that does not move itself or one that moves there
+    /// too, gets a free name. Which game paths they load at is what can clash, and is checked on its
+    /// own (target_conflict).
     /// </summary>
     private static void FreeNames(ConversionTask task)
     {
         var moving = task.PlannedRenames.Select(r => Path.GetFullPath(r.OldPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var taken = task.PlannedRenames.Select(r => Path.GetFullPath(r.NewPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var rename in task.PlannedRenames.Where(r => File.Exists(r.NewPath) && !moving.Contains(Path.GetFullPath(r.NewPath))))
+        var given = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rename in task.PlannedRenames)
         {
+            var first = given.Add(Path.GetFullPath(rename.NewPath));
+            if (first && (!File.Exists(rename.NewPath) || moving.Contains(Path.GetFullPath(rename.NewPath)))) continue;
             var name = Path.ChangeExtension(rename.NewPath, null);
             for (var number = 2; File.Exists(rename.NewPath) || !taken.Add(Path.GetFullPath(rename.NewPath)); number++)
                 rename.NewPath = $"{name}_{number}{Path.GetExtension(rename.OldPath)}";

@@ -119,7 +119,7 @@ internal sealed partial class CustomizationPlanner
             }
             foreach (var material in materials)
             {
-                var renamed = CustomizationPaths.RewriteOwnedReference(material, source, target);
+                var renamed = keys.Reference(material);
                 if (renamed == material) continue;
                 // Each clan of the target (Au Ra tails: Raen and Xaela) loads the material from
                 // its own root. The target gets what the source loads; the other clan loading the

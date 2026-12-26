@@ -25,7 +25,7 @@ internal static partial class CustomizationPlannerTests
         ("Planner: a second clan's shape switches go by its own face ID", ClanFaceSwitches),
         ("Planner: of two materials taking one name, the hair's own gets it", SharedRootNames),
         ("Planner: options with a material name each keep their own", SharedRootNamesPerOption),
-        ("Planner: two loaded materials taking one name are a conflict", SharedRootNamesClash),
+        ("Planner: two loaded materials taking one name get a name each", SharedRootNamesApart),
         ("Planner: a model is only checked for materials where it loads", MaterialsOfEachOption),
         ("Planner: a mod folder named after the source is not renamed", FolderNamedAfterSource),
         ("Planner: a file name that is taken is no conflict", FileNameTaken),
@@ -244,12 +244,13 @@ internal static partial class CustomizationPlannerTests
         var result = Apply(mod, game, Plan(mod, game, Hair(801, 120), Hair(801, 130)));
         var converted = $"{HairFolder(201, 130)}/material/v0001/mt_c0201h0130_c0801_hir_a.mtrl";
         Assert.Equal("long.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[0], converted))[0]);
-        Assert.Equal("short.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[1], converted))[0]);
+        Assert.Equal("short.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[1],
+            converted.Replace("_hir_a", "_hir_ab")))[0]);
     }
 
-    private static void SharedRootNamesClash()
+    private static void SharedRootNamesApart()
     {
-        // Default holds both options' materials, and both would get the target's one name.
+        // Default holds both options' materials, and both would get the target's one name, alike or not.
         var own = $"{HairFolder(201, 120)}/material/v0001/mt_c0201h0120_c0801_hir_a.mtrl";
         var plain = $"{HairFolder(201, 120)}/material/v0001/mt_c0201h0120_hir_a.mtrl";
         foreach (var mode in EveryMode)
@@ -262,8 +263,14 @@ internal static partial class CustomizationPlannerTests
             mod.File("short.mdl", TestAssets.CreateMdl(material: "/mt_c0201h0120_hir_a.mtrl"));
             mod.File("long.mtrl", TestAssets.BuildMtrl("long.tex"));
             mod.File("short.mtrl", TestAssets.BuildMtrl(same ? "long.tex" : "short.tex"));
-            var task = Plan(mod, new FakeGame(), Hair(801, 120), Hair(801, 130), mode);
-            Assert.Equal(!same, task.Diagnostics.Any(d => d.Code == "target_conflict" && d.IsBlocker));
+            var game = new FakeGame();
+            var task = Plan(mod, game, Hair(801, 120), Hair(801, 130), mode);
+            Assert.True(task.Diagnostics.All(d => !d.IsBlocker));
+            var result = Apply(mod, game, task);
+            var converted = $"{HairFolder(201, 130)}/material/v0001/mt_c0201h0130_c0801_hir_a.mtrl";
+            Assert.Equal("long.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Default, converted))[0]);
+            Assert.Equal(same ? "long.tex" : "short.tex",
+                MtrlFile.ReadTexturePaths(mod.Read(result.Default, converted.Replace("_hir_a", "_hir_ab")))[0]);
         }
     }
 

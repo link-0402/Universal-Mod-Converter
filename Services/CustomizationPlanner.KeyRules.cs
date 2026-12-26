@@ -18,6 +18,9 @@ internal sealed partial class CustomizationPlanner
         private readonly CustomizationPathEndpoint _target;
         private readonly HashSet<string> _skipped = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>Hair materials whose name for the target another one gets too: the file name each has instead, by its source path.</summary>
+        private readonly Dictionary<string, string> _ownNames = new(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>The other clan's root loading the target's model (Raen tail 3 for Xaela tail 103), or null.</summary>
         private readonly CustomizationPathEndpoint? _otherClan;
 
@@ -55,6 +58,7 @@ internal sealed partial class CustomizationPlanner
                              .Where(k => k.Target != null)
                              .GroupBy(k => Normalize(k.Target!), k => k.Key, StringComparer.OrdinalIgnoreCase))
                     if (group.Any(loaded.Contains)) _skipped.UnionWith(group.Where(k => !loaded.Contains(k)));
+            if (source.Kind == AssetKind.Hair) NameApart(loaded);
             // Hrothgar tails and skins keep the same material in up to five variant folders. A
             // target with a single folder receives one of them: the tail's own number when present.
             if (!CustomizationPaths.HasFurFolders(source) || CustomizationPaths.HasFurFolders(target)) return;
@@ -73,12 +77,50 @@ internal sealed partial class CustomizationPlanner
             }
         }
 
+        /// <summary>
+        /// A hair's models may load both mt_c0201h0120_c0801_hir_a and mt_c0201h0120_hir_a, which convert to
+        /// one name. The one naming the source's race gets it, and the others a free one of their own.
+        /// </summary>
+        private void NameApart(IReadOnlySet<string> loaded)
+        {
+            var groups = loaded.Where(path => path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase))
+                .Select(path => (Path: path, Target: Target(path)))
+                .Where(m => m.Target != null)
+                .GroupBy(m => Normalize(m.Target!), m => m.Path, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var taken = groups.Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var group in groups)
+                foreach (var path in group.OrderBy(p => p.Contains($"_c{_source.GenderRace:D4}_", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                             .ThenBy(p => p, StringComparer.OrdinalIgnoreCase).Skip(1))
+                {
+                    // Letters only, like the game's own names: _hir_a, _hir_ab, _hir_abb.
+                    var name = group.Key[..^".mtrl".Length];
+                    do name += "b";
+                    while (_inGame($"{name}.mtrl") || _inMod.Contains($"{name}.mtrl") || !taken.Add($"{name}.mtrl"));
+                    _ownNames[path] = $"{name[(name.LastIndexOf('/') + 1)..]}.mtrl";
+                }
+        }
+
+        /// <summary>What a path inside one of the source's files becomes, in step with <see cref="Target"/>.</summary>
+        public string Reference(string path)
+        {
+            var rewritten = CustomizationPaths.RewriteOwnedReference(path, _source, _target);
+            return _ownNames.Count > 0 && path.EndsWith(".mtrl", StringComparison.OrdinalIgnoreCase) &&
+                   CustomizationPaths.MaterialPaths(_source, path).Select(p => _ownNames.GetValueOrDefault(Normalize(p)))
+                       .FirstOrDefault(n => n != null) is { } name
+                ? WithFileName(rewritten, name)
+                : rewritten;
+        }
+
+        private static string WithFileName(string path, string name) => path[..(path.LastIndexOfAny(['/', '\\']) + 1)] + name;
+
         /// <summary>The retargeted key, or null when this key stays unchanged.</summary>
         public string? Target(string key)
         {
             if (IsSkipped(key)) return null;
             if (_skeletonKeys.TryGetValue(Normalize(key), out var copy)) return copy;
             var rewritten = CustomizationPaths.Rewrite(key, _source, _target);
+            if (_ownNames.TryGetValue(Normalize(key), out var name)) return WithFileName(rewritten, name);
             return string.Equals(rewritten, key, StringComparison.Ordinal) ? null : rewritten;
         }
 

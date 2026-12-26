@@ -38,11 +38,12 @@ internal static partial class CustomizationPlannerTests
         ("Planner: a hair without a model in the mod keeps the material the game's model loads", VanillaModelPicksMaterial),
         ("Planner: two source paths with one file take the target's one path", SameFileTwice),
         ("Planner: two source paths swapped to different files are a conflict", DifferentSwapsClash),
+        ("Planner: two hair materials the models load keep a name each", HairMaterialsNamedApart),
         ("Planner: a target path the mod has already is a conflict", TargetPathTaken),
         ("Planner: a material only the other clan has is taken for this one, and said", MaterialOfOtherClan),
         ("Planner: a material nobody has stops the plan", MaterialOfNobody),
         ("Planner: a material named after another hair that nobody has is only a warning", MaterialOfAnotherHair),
-        ("Planner: two game materials taking one name are refused", GameMaterialsClash),
+        ("Planner: two game materials taking one name get a name each", GameMaterialsNamedApart),
         ("Planner: Default gets the game's texture where only an option has the mod's", TextureFallback),
         ("Planner: a swapped material's copy reaches the other clan", SwapCopyForOtherClan),
         ("Planner: a skin material on a hair is not looked for in the hair's folder", SkinMaterialOnHair),
@@ -441,13 +442,46 @@ internal static partial class CustomizationPlannerTests
     {
         using var mod = new TempMod();
         string x = $"{HairFolder(201, 121)}/material/v0001/mt_c0201h0121_hir_a.mtrl", y = $"{HairFolder(201, 122)}/material/v0001/mt_c0201h0122_hir_a.mtrl";
-        SharedHairMod(mod, Files() + Swaps((SharedHair("c0801_hir_a"), x), (SharedHair("hir_a"), y)));
+        mod.Meta(Files((Model(Hair(801, 120)), "hair.mdl")) + Swaps((SharedHair("c0801_hir_a"), x), (SharedHair("hir_a"), y)));
+        mod.File("hair.mdl", TestAssets.CreateMdl(material: Skin));
         // Alike in content, which only the game could tell.
         var game = new FakeGame { [HairTable] = TestAssets.CreateEst(), [x] = TestAssets.BuildMtrl("one.tex"), [y] = TestAssets.BuildMtrl("one.tex") };
         Assert.Equal(new[] { new PlanDiagnostic("target_conflict",
             $"Different files of the source would take the same path of the target, such as {SharedHairTarget}; " +
             "only one of them would be left. Remove one from the mod, or give each its own option.", true) },
             Plan(mod, game, Hair(801, 120), Hair(801, 130)).Diagnostics.ToArray());
+    }
+
+    private static void HairMaterialsNamedApart()
+    {
+        // From the shared root, and from a hair's own, whose files are renamed as well.
+        foreach (var (id, race) in new (ushort, ushort)[] { (120, 201), (5, 801) })
+        foreach (var mode in new[] { InPlace, AddToMod })
+        {
+            using var mod = new TempMod();
+            var to = (ushort)(id + 1);
+            string Name(ushort hair, string end) => $"mt_c{race:D4}h{hair:D4}_{end}.mtrl";
+            string Key(ushort hair, string end) => $"{HairFolder(race, hair)}/material/v0001/{Name(hair, end)}";
+            string tagged = Key(id, "c0801_hir_a"), plain = Key(id, "hir_a");
+            mod.Meta(Files((tagged, tagged), (plain, plain)), Group("Style",
+                ("Long", Files((Model(Hair(801, id)), "long.mdl"))), ("Short", Files((Model(Hair(801, id)), "short.mdl")))));
+            mod.File("long.mdl", TestAssets.CreateMdl(material: "/" + Name(id, "c0801_hir_a")));
+            mod.File("short.mdl", TestAssets.CreateMdl(material: "/" + Name(id, "hir_a")));
+            mod.File(tagged, TestAssets.BuildMtrl("tagged.tex"));
+            mod.File(plain, TestAssets.BuildMtrl("plain.tex"));
+            // The first free name is the game's.
+            var game = HairTables();
+            game[Key(to, "c0801_hir_ab")] = TestAssets.BuildMtrl("vanilla.tex");
+            var task = Plan(mod, game, Hair(801, id), Hair(801, to), mode);
+            Assert.Equal(0, task.Diagnostics.Count);
+            var result = Apply(mod, game, task);
+            foreach (var (option, end, texture) in new[] { (0, "c0801_hir_a", "tagged.tex"), (1, "c0801_hir_abb", "plain.tex") })
+            {
+                Assert.Equal("/" + Name(to, end), ResourceReferences.ReadMdlMaterials(
+                    mod.Read(result.Groups[0].Containers[option], Model(Hair(801, to))))[0]);
+                Assert.Equal(texture, MtrlFile.ReadTexturePaths(mod.Read(result.Default, Key(to, end)))[0]);
+            }
+        }
     }
 
     private static void TargetPathTaken()
@@ -510,7 +544,7 @@ internal static partial class CustomizationPlannerTests
             Plan(mod, HairTables(), Hair(801, 120), Hair(801, 5)).Diagnostics.ToArray());
     }
 
-    private static void GameMaterialsClash()
+    private static void GameMaterialsNamedApart()
     {
         using var mod = new TempMod();
         SharedHairMod(mod, Files());
@@ -518,14 +552,11 @@ internal static partial class CustomizationPlannerTests
         {
             [SharedHair("c0801_hir_a")] = TestAssets.BuildMtrl("one.tex"), [SharedHair("hir_a")] = TestAssets.BuildMtrl(second),
         };
-        Assert.Equal($"Conflicting material dependencies for '{SharedHairTarget}'.",
-            Assert.Throws<InvalidDataException>(() => Plan(mod, Game("two.tex"), Hair(801, 120), Hair(801, 130))).Message);
-        // One and the same is written once, for both options.
-        var game = Game("one.tex");
-        var task = Plan(mod, game, Hair(801, 120), Hair(801, 130));
-        Assert.Equal(SharedHairTarget, task.PlannedGeneratedFiles.Single().GamePath);
-        var result = Apply(mod, game, task);
-        foreach (var option in result.Groups[0].Containers) _ = mod.Read(option, SharedHairTarget);
+        var game = Game("two.tex");
+        var result = Apply(mod, game, Plan(mod, game, Hair(801, 120), Hair(801, 130)));
+        Assert.Equal("one.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[0], SharedHairTarget))[0]);
+        Assert.Equal("two.tex", MtrlFile.ReadTexturePaths(mod.Read(result.Groups[0].Containers[1],
+            SharedHairTarget.Replace("_hir_a", "_hir_ab")))[0]);
     }
 
     private static void TextureFallback()
