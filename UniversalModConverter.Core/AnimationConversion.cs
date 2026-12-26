@@ -240,6 +240,7 @@ public sealed partial class AnimationConversionPlanner(
                 foreach (var (name, wanted) in _numberedNames)
                     if (Result.Groups.FirstOrDefault(g => g.Name == name) is { } added && Json.GetString(added.Node["Id"]) is { } id)
                         _context.AddFinalizer(mod => TakeFreedName(mod, id, name, wanted));
+                NoteOptionNames(providers);
             }
             return _plan;
         }

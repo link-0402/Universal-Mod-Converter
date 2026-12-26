@@ -105,6 +105,9 @@ public sealed class ModPlanContext
     /// <summary>The gear conversions of the run that move their source's paths away, rolled back ones included.</summary>
     internal List<MovedGear> MovedGear { get; } = [];
 
+    /// <summary>The options of a new mod to rename once every conversion of the run has planned, by the swaps that name them.</summary>
+    internal List<OptionRename> OptionRenames { get; } = [];
+
     /// <summary>
     /// Registers work that finishes the whole mod rather than one entry — pruning empty groups,
     /// stamping a new identifier, deleting orphaned files. Running these per entry would undo

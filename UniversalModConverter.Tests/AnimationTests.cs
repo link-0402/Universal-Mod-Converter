@@ -10,6 +10,7 @@ internal static partial class AnimationTests
         ("A new mod of an animation leaves the mod's IMC groups behind", AnimationNewModDropsImcGroups),
         ("A new mod leaves out the options nothing converted is in", NewModDropsEmptyOptions),
         ("A new mod that is left with one option has no groups", LoneOptionNeedsNoGroup),
+        ("A new mod renames the options named after the slot they were in", OptionsNamedAfterTheirSlot),
         ("A key written in any case moves", SwapKeyCase),
         ("Every animation conversion of a run removes its own unused files", RunRemovesEveryOrphan),
         .. PerMode("A group per emote brings each version's effects along", VersionGroupsBringCompanions),
@@ -173,6 +174,47 @@ internal static partial class AnimationTests
             Assert.Equal(0, result.Groups.Count);
             Assert.Equal(new[] { Loop5, Start5 }, result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
         }
+    }
+
+    /// <summary>
+    /// An option of a new mod called exactly what its idle slot is takes the name of the new slot,
+    /// also where two slots of a run trade places. Other names stay, and so does one whose new
+    /// name another option has, or which holds another idle as well.
+    /// </summary>
+    private static void OptionsNamedAfterTheirSlot()
+    {
+        static string Location(string path) => PapPath.TryParse(path, out var p) ? p.Location : throw new Exception(path);
+        string three = $"\"{Loop3}\":\"anim\\\\three.pap\"", five = $"\"{Loop5}\":\"anim\\\\five.pap\"";
+        using var mod = new TempDir();
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Multi","Name":"Traded","Options":[
+               {"Name":"Idle 3","Files":{{{{three}}}}},{"Name":"idle 5","Files":{{{{five}}}}},
+               {"Name":"Standing idle 3","Files":{{{{three}}}}},{"Name":"Idle 3 (VFX)","Files":{{{{three}}}}},{"Name":"Idle 30","Files":{{{{three}}}}}]},
+             {"Type":"Multi","Name":"Taken","Options":[
+               {"Name":"Idle 3","Files":{{{{three}}}}},{"Name":"Idle 5","Files":{{{{three}}}}}]},
+             {"Type":"Multi","Name":"Both","Options":[
+               {"Name":"Idle 3","Files":{{{{three}}},{{{five}}}}},{"Name":"Other","Files":{{{{three}}}}}]}]
+            """);
+        mod.File("anim/three.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+        mod.File("anim/five.pap", BuildPap([("cbem_pose05_1lp", 0)]));
+
+        var context = new ModPlanContext(mod.Path, ConversionOutputMode.NewMod, shared: true);
+        var merger = new ModPlanMerger(context);
+        foreach (var (from, to, label) in new[] { (Loop3, Loop5, "Standing idle 5"), (Loop5, Loop3, "Standing idle 3") })
+        {
+            var added = merger.Add(label, [Location(from)], ctx => Planner(Game()).Plan(ctx,
+                new AnimationConversionRequest([Location(from)], AnimationOperation.Swap, ConversionOutputMode.NewMod, label)
+                {
+                    Variants = [new AnimationSwapVariant(label, ImmutableDictionary<string, string>.Empty.Add(Location(from), Location(to)))],
+                }));
+            Assert.True(!added.Rejected, string.Join(" ", added.Diagnostics.Select(d => d.Message)));
+        }
+        context.RunFinalizers();
+
+        Assert.Equal(new[]
+        {
+            "Traded: Idle 5, idle 3, Standing idle 5, Idle 3 (VFX), Idle 30", "Taken: Idle 3, Idle 5", "Both: Idle 3, Other",
+        }, context.Result.Groups.Select(g => $"{g.Name}: {string.Join(", ", g.Options.Select(o => Json.GetString(o["Name"])))}").ToArray());
     }
 
     private const string BoxLoop = "chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_loop.pap";
