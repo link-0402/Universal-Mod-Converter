@@ -261,7 +261,7 @@ public sealed class MergeSession(Plugin plugin)
             }
 
             var folder = Path.GetFileName(output);
-            var loaded = plugin.PenumbraIpc.AddMod(folder) && Main.ReloadInPenumbra(folder);
+            var loaded = Main.ReloadInPenumbra(folder);
             Main.RefreshMods();
             Main.Log.Add(loaded ? LogLevel.Success : LogLevel.Warning,
                 loaded ? $"'{name}' is now available in Penumbra." : $"'{name}' was created but Penumbra did not load it.");

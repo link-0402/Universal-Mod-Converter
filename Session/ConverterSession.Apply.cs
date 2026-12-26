@@ -94,8 +94,7 @@ public sealed partial class ConverterSession
 
     private void ActivateNewMod(string folder, string name, string outputDir, Guid recordId, int problems)
     {
-        var added    = _plugin.PenumbraIpc.AddMod(folder);
-        var reloaded = added && ReloadInPenumbra(folder);
+        var reloaded = ReloadInPenumbra(folder);
         RefreshMods();
         if (reloaded)
         {
@@ -106,7 +105,7 @@ public sealed partial class ConverterSession
         }
         else
         {
-            Log.Add(LogLevel.Warning, $"'{name}' was created but Penumbra did not load it{(added ? " (reload failed)" : string.Empty)}.");
+            Log.Add(LogLevel.Warning, $"'{name}' was created but Penumbra did not load it.");
             Result = new ResultBanner(BannerKind.Warning, "Created, but not loaded by Penumbra",
                 $"'{name}' was written but Penumbra did not pick it up. Retry, or use 'Rediscover Mods' in Penumbra." + ProblemSuffix(problems),
                 outputDir, recordId, folder, name, problems);

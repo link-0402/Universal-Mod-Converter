@@ -10,6 +10,7 @@ internal static class StorageTests
         ("Case-folded collision rejection", TestCaseCollision),
         ("Source fingerprint detects changes", TestSourceFingerprint),
         ("A folder move waits for files still open in it", TestFolderMoveWaitsForOpenFiles),
+        ("A file still open elsewhere is waited for", TestWaitUntilReadable),
         ("Read-only files are copied writable and deleted with their folder", TestReadOnlyFiles),
         ("Backup retention protects a backup by its folder name", TestBackupProtectedByName),
         ("Plan fingerprint is deterministic", TestFingerprint),
@@ -89,6 +90,19 @@ internal static class StorageTests
         var taken = false;
         try { FolderMove.Move(from, to, null, TimeSpan.FromSeconds(10)); } catch (IOException) { taken = true; }
         Assert.True(taken, "a taken destination fails at once");
+    }
+
+    private static void TestWaitUntilReadable()
+    {
+        using var temp = new TempDir();
+        var file = Path.Combine(temp.Path, "meta.json");
+        Assert.True(FileAccessWait.UntilReadable(file, TimeSpan.FromSeconds(10)), "nothing to wait for");
+        File.WriteAllBytes(file, [1]);
+        var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        Assert.True(!FileAccessWait.UntilReadable(file, TimeSpan.FromMilliseconds(50)), "still open for writing");
+        var release = Task.Run(() => { Thread.Sleep(150); held.Dispose(); });
+        Assert.True(FileAccessWait.UntilReadable(file, TimeSpan.FromSeconds(10)), "readable once let go");
+        release.Wait();
     }
 
     // Mods unpacked from an archive can hold read-only files, which neither a folder delete nor a write

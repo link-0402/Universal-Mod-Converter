@@ -275,10 +275,14 @@ internal sealed partial class CustomizationPlanner
     /// Every material the converted hair's models name has to load from somewhere: the game
     /// finds it in the folder of the target's material root (see
     /// <see cref="CustomizationPaths.MaterialPaths"/>), and either the converted mod or the game
-    /// must have a file there. A model that loads no material is not drawn at all.
+    /// must have a file there. A model that loads no material is not drawn at all; one that loads
+    /// some of them is drawn without the parts of the others (seen in game 2026-12-26), which mods
+    /// use to switch a part off: an option with the material, and one without.
     /// </summary>
+    /// <param name="before">What loads what in the mod as it is, before the planned changes.</param>
     private void WarnAboutUnloadedMaterials(ConversionTask task, ModFolder folder, CustomizationKindDescriptor descriptor,
-        CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources, IReadOnlyList<GearOutputModel> models)
+        CustomizationPathEndpoint source, CustomizationPathEndpoint target, ModResourceIndex resources, IReadOnlyList<GearOutputModel> models,
+        ModFileUses before)
     {
         // Verified against the game's resolver for hair only; without the game's files a vanilla
         // material cannot be told from a missing one.
@@ -306,13 +310,17 @@ internal sealed partial class CustomizationPlanner
             if (asked.Count == 0) continue;
             var needing = uses.Loading(file, key => asked.Contains(GamePath.Normalize(key)));
             if (needing.Count == 0) needing = asked.SelectMany(uses.Supplying).Distinct().ToList();
+            bool Loads(ModFileUses all, IReadOnlyList<ModContainer> loading, IEnumerable<string> paths)
+                => paths.Any(p => files.FileExists(Normalize(p)) || all.InEveryChoice(p) || loading.All(c => all.Covers(p, c)));
+            // Skin materials load from the character's body, not from the hair's folder.
+            bool IsLoaded(string material) => replacements.GetValueOrDefault(material, material) is var name &&
+                (ResourceReferences.IsSkinMaterial(name) || Loads(uses, needing, CustomizationPaths.MaterialPaths(target, name)));
+            var isDrawn = materials.Any(IsLoaded);
             foreach (var material in materials)
             {
+                if (IsLoaded(material)) continue;
                 var name = replacements.GetValueOrDefault(material, material);
-                // Skin materials load from the character's body, not from the hair's folder.
-                if (ResourceReferences.IsSkinMaterial(name)) continue;
                 var paths = CustomizationPaths.MaterialPaths(target, name);
-                if (paths.Any(p => files.FileExists(Normalize(p)) || uses.InEveryChoice(p) || needing.All(c => uses.Covers(p, c)))) continue;
                 var names = $"{Path.GetFileName(model.Local)} names material '{name}', which {RaceNames.Describe(target.GenderRace)} " +
                             $"{descriptor.DisplayName.ToLowerInvariant()} #{target.ModelId} loads from {paths[0]}. ";
                 var options = paths.SelectMany(uses.Supplying).Select(c => $"'{c.Label}'").Distinct().ToList();
@@ -327,12 +335,16 @@ internal sealed partial class CustomizationPlanner
                             "builds on, for example), combine the two with Merge modpacks first.", false));
                     continue;
                 }
+                // The mod's own switch for a part, which the converted hair has as well.
+                if (isDrawn && options.Count > 0 && !Loads(before, before.Loading(sourceFile, _ => true), CustomizationPaths.MaterialPaths(source, material)))
+                    continue;
+                var hidden = isDrawn
+                    ? "the part with it will not show up in game."
+                    : $"the converted {descriptor.DisplayName.ToLowerInvariant()} will not show up in game (it looks bald).";
                 task.Diagnostics.Add(new PlanDiagnostic("material_not_loaded", options.Count > 0
                     ? $"{names}The game has no file there, and in the converted mod only {string.Join(", ", options)} " +
-                      $"{(options.Count == 1 ? "has" : "have")} one: without it, the converted {descriptor.DisplayName.ToLowerInvariant()} " +
-                      "will not show up in game (it looks bald)."
-                    : $"{names}Neither the converted mod nor the game has a file there, so the converted " +
-                      $"{descriptor.DisplayName.ToLowerInvariant()} will not show up in game (it looks bald). Pick another target, " +
+                      $"{(options.Count == 1 ? "has" : "have")} one: without it, {hidden}"
+                    : $"{names}Neither the converted mod nor the game has a file there, so {hidden} Pick another target, " +
                       "or tell the plugin's author which conversion this was.", false));
             }
         }

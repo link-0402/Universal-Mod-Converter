@@ -63,12 +63,22 @@ public sealed partial class ConverterSession
     /// <summary>
     /// Reloads a mod and says whether Penumbra has it afterwards. A mod it cannot read it drops
     /// from its list, and still calls the reload a success; one it dropped before is added again.
+    /// A definition written just now may still be open elsewhere (a virus scanner, most likely),
+    /// which makes Penumbra drop the mod too: it is waited for, and a dropped mod tried again.
     /// </summary>
     internal bool ReloadInPenumbra(string folder)
     {
-        if (!IsListed(folder)) _plugin.PenumbraIpc.AddMod(folder);
-        if (!_plugin.PenumbraIpc.ReloadMod(folder)) return false;
-        if (IsListed(folder)) return true;
+        var definition = _plugin.PenumbraIpc.GetModDirectory() is { Length: > 0 } root
+            ? Path.Combine(root, folder, PenumbraMod.MetaFileName)
+            : null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(100);
+            if (definition != null) FileAccessWait.UntilReadable(definition, TimeSpan.FromSeconds(1));
+            if (!IsListed(folder)) _plugin.PenumbraIpc.AddMod(folder);
+            if (!_plugin.PenumbraIpc.ReloadMod(folder)) return false;
+            if (IsListed(folder)) return true;
+        }
         Log.Add(LogLevel.Warning, $"Penumbra could not read '{folder}' and dropped it from its list.");
         return false;
     }

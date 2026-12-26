@@ -154,7 +154,7 @@ internal sealed partial class CustomizationPlanner(IGameFileProvider? gameData, 
             var paths = moved.MovedFiles.Select(f => f.GamePath).ToHashSet(StringComparer.Ordinal);
             models = [.. models.Select(m => m.GamePaths.Any(paths.Contains) ? m with { Options = [moved.Label!] } : m)];
         }
-        WarnAboutUnloadedMaterials(task, folder, targetDescriptor, source, target, resources, models);
+        WarnAboutUnloadedMaterials(task, folder, targetDescriptor, source, target, resources, models, uses);
         task.OutputModels.AddRange(models);
     }
 

@@ -25,6 +25,7 @@ internal static partial class CustomizationPlannerTests
         ("Planner: a second clan's shape switches go by its own face ID", ClanFaceSwitches),
         ("Planner: of two materials taking one name, the hair's own gets it", SharedRootNames),
         ("Planner: options with a material name each keep their own", SharedRootNamesPerOption),
+        ("Planner: a part a mod switches off by its material is no problem", PartSwitchedByMaterial),
         ("Planner: two loaded materials taking one name get a name each", SharedRootNamesApart),
         ("Planner: a model is only checked for materials where it loads", MaterialsOfEachOption),
         ("Planner: a mod folder named after the source is not renamed", FolderNamedAfterSource),
@@ -332,6 +333,28 @@ internal static partial class CustomizationPlannerTests
             var result = Apply(mod, game, Plan(mod, game, Tail(801, 2), Tail(801, 3), mode));
             Assert.Equal(new byte[] { 1 }, mod.Read(result.Default, TailTex(3)));
             if (loaded && mode != NewMod) Assert.Equal(new byte[] { 2 }, mod.Read(result.Default, other));
+        }
+    }
+
+    private static void PartSwitchedByMaterial()
+    {
+        // The hair loads one material whatever is chosen, and the ears theirs only with the ears on.
+        var hair = $"{HairFolder(801, 5)}/material/v0001/mt_c0801h0005_hir_a.mtrl";
+        var ears = $"{HairFolder(801, 5)}/material/v0001/mt_c0801h0005_hir_b.mtrl";
+        foreach (var mode in EveryMode)
+        foreach (var shown in new[] { true, false })
+        {
+            using var mod = new TempMod();
+            mod.Meta(Files([(Model(Hair(801, 5)), "hair.mdl"), .. shown ? [(hair, "a.mtrl")] : Array.Empty<(string, string)>()]),
+                Group("Ears", ("On", Files((ears, "b.mtrl"))), ("Off", Files())),
+                Group("Colour", ("Red", Files((hair, "a.mtrl"))), ("None", Files())));
+            mod.File("hair.mdl", TestAssets.CreateMultiMeshMdl(["/mt_c0801h0005_hir_a.mtrl", "/mt_c0801h0005_hir_b.mtrl"]));
+            mod.File("a.mtrl", TestAssets.BuildMtrl(Common));
+            mod.File("b.mtrl", TestAssets.BuildMtrl(Common));
+            var warned = Plan(mod, new FakeGame(), Hair(801, 5), Hair(801, 7), mode).Diagnostics.Where(d => d.Code == "material_not_loaded").ToList();
+            // With no material sure to load, nothing of the hair may show.
+            Assert.Equal(shown ? 0 : 2, warned.Count);
+            Assert.True(warned.All(d => d.Message.Contains("looks bald")), "the whole hair is gone");
         }
     }
 
