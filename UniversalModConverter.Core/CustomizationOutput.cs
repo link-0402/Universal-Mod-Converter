@@ -45,8 +45,7 @@ public static class CustomizationOutput
             if ((container.FileSwaps?.Count ?? 1) == 0) container.Node.Remove("FileSwaps");
             if ((container.Manipulations?.Count ?? 1) == 0) container.Node.Remove("Manipulations");
         }
-        ModGroupPruning.Prune(mod, before, group => log?.Invoke($"Left out group '{group.Name}': nothing of the conversion is in it."),
-            droppedOption: option => log?.Invoke($"Left out option '{option.Label}': nothing of the conversion is in it."));
+        ModGroupPruning.Prune(mod, before, change => log?.Invoke($"{change.Scope} ({change.From}): {change.To}."));
         mod.Save(directory);
         log?.Invoke($"Left out {removed} redirect(s) and manipulation(s) that are not part of the conversion.");
 

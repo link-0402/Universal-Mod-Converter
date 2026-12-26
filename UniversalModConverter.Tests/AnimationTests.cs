@@ -9,6 +9,7 @@ internal static partial class AnimationTests
     [
         ("A new mod of an animation leaves the mod's IMC groups behind", AnimationNewModDropsImcGroups),
         ("A new mod leaves out the options nothing converted is in", NewModDropsEmptyOptions),
+        ("A new mod that is left with one option has no groups", LoneOptionNeedsNoGroup),
         ("A key written in any case moves", SwapKeyCase),
         ("Every animation conversion of a run removes its own unused files", RunRemovesEveryOrphan),
         .. PerMode("A group per emote brings each version's effects along", VersionGroupsBringCompanions),
@@ -145,7 +146,36 @@ internal static partial class AnimationTests
         Assert.True(plan.Changes.Any(c => c.Category == "Group" && c.Scope == "Idles / Placeholder"), "the preview names what is left out");
     }
 
-    private const string BoxLoop ="chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_loop.pap";
+    /// <summary>
+    /// Where all a new mod holds comes from one option, it has no groups, whether that option was
+    /// in a multi-select or a single-select group and however it was set by default.
+    /// </summary>
+    private static void LoneOptionNeedsNoGroup()
+    {
+        foreach (var type in new[] { "Multi", "Single" })
+        {
+            using var mod = new TempDir();
+            using var output = new TempDir(create: false);
+            Definition(mod, "{}", $$$"""
+                [{"Type":"{{{type}}}","Name":"Idles","DefaultSettings":0,"Options":[
+                   {"Name":"Idle 0","Files":{"{{{Idle0}}}":"anim\\idle.pap"}},
+                   {"Name":"Idle 3","Files":{"{{{Loop3}}}":"anim\\loop.pap","{{{Start3}}}":"anim\\start.pap"}}]}]
+                """);
+            mod.File("anim/idle.pap", BuildPap([("cbnm_id0", 0)]));
+            mod.File("anim/loop.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+            mod.File("anim/start.pap", BuildPap([("cbem_pose03_1st", 0)]));
+
+            var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
+            Assert.Unblocked(plan);
+            ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
+
+            var result = PenumbraMod.Load(output.Path);
+            Assert.Equal(0, result.Groups.Count);
+            Assert.Equal(new[] { Loop5, Start5 }, result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
+        }
+    }
+
+    private const string BoxLoop = "chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_loop.pap";
     private const string BoxStart = "chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_start.pap";
 
     private static string BodyLocation(string path) => PapPath.TryParse(path, out var p) ? p.Location : throw new Exception(path);

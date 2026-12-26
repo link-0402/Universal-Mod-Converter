@@ -232,10 +232,7 @@ public sealed partial class AnimationConversionPlanner(
                 AddCompanions();
                 _context.AddFinalizerOnce("new-mod", mod =>
                 {
-                    ModGroupPruning.Prune(mod, _mod, group => _plan.Changes.Add(
-                        new PlanChange("Group", group.Name, "option group", "not included (no converted animation)")),
-                        _context.KeptGroups(), option => _plan.Changes.Add(
-                        new PlanChange("Group", option.Label, "option", "not included (no converted animation)")));
+                    ModGroupPruning.Prune(mod, _mod, _plan.Changes.Add, _context.KeptGroups());
                     mod.Meta.Remove("DefaultPreferredItems");
                     mod.Meta["Identifier"] = Guid.NewGuid().ToString();
                 });

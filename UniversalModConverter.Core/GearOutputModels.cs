@@ -108,6 +108,10 @@ public static partial class GearOutputModels
             entry.Keys.Add(path);
             if (!entry.Options.Contains(container.Label)) entry.Options.Add(container.Label);
             if (plan.ModelSources.TryGetValue((container.Address, path), out var source)) sources.TryAdd(normalized, source);
+            // The only option of a new mod became its Default (see ModGroupPruning), noted under the option.
+            else if (plan.Result.Groups.Count == 0 &&
+                     plan.ModelSources.Where(s => s.Key.TargetPath == path).Select(s => s.Value).FirstOrDefault() is { } moved)
+                sources.TryAdd(normalized, moved);
         }
 
         // The last operation for a destination decides its content.

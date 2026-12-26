@@ -18,8 +18,8 @@ public static class ModGroupPruning
     /// IMC groups (serialized) that stay although unchanged: a race conversion keeps the item they
     /// are about (see <see cref="ModPlanContext.KeepGroup"/>).
     /// </param>
-    public static void Prune(PenumbraMod result, PenumbraMod source, Action<ModGroup>? dropped = null,
-        IReadOnlySet<string>? kept = null, Action<ModContainer>? droppedOption = null)
+    public static void Prune(PenumbraMod result, PenumbraMod source, Action<PlanChange>? report = null,
+        IReadOnlySet<string>? kept = null)
     {
         var untouched = source.Groups.Where(g => g.IsImc).Select(g => PenumbraMod.Serialize(g.Node))
             .Where(g => kept?.Contains(g) != true)
@@ -44,9 +44,33 @@ public static class ModGroupPruning
         }
 
         foreach (var group in result.Groups.Where(g => !keep.Contains(g)))
-            dropped?.Invoke(group);
+            report?.Invoke(new PlanChange("Group", group.Name, "option group", LeftOut));
         result.Groups.RemoveAll(g => !keep.Contains(g));
-        RemoveEmptyOptions(result, source, droppedOption);
+        RemoveEmptyOptions(result, source, report);
+        UnwrapLoneOption(result, source, report);
+    }
+
+    private const string LeftOut = "not included (nothing converted is in it)";
+
+    /// <summary>
+    /// Moves an option that is all the mod holds into Default and removes its group: switching it
+    /// does what enabling the mod does, and its name is about what the option was in the source.
+    /// A group the conversion made itself stays, as the choice it was asked for.
+    /// </summary>
+    private static void UnwrapLoneOption(PenumbraMod result, PenumbraMod source, Action<PlanChange>? report)
+    {
+        if (!result.Default.IsEmpty || result.Groups is not [var group] || !group.IsSingle && !group.IsMulti ||
+            group.Containers.Where(o => !o.IsEmpty).ToList() is not [var lone] ||
+            !source.Groups.Any(g => g.Index == group.Index && g.Name == group.Name))
+            return;
+        foreach (var property in new[] { "Files", "FileSwaps", "Manipulations" })
+            if (lone.Node[property] is { } data)
+            {
+                lone.Node.Remove(property);
+                result.Default.Node[property] = data;
+            }
+        result.Groups.Clear();
+        report?.Invoke(new PlanChange("Group", group.Name, "option group", $"no group: all the mod holds is from '{lone.Label}', now in Default"));
     }
 
     /// <summary>
@@ -56,7 +80,7 @@ public static class ModGroupPruning
     /// condition or parent link names stay (Penumbra refuses dangling GUIDs), and so do a combining
     /// group's, whose containers are combinations of all of them.
     /// </summary>
-    private static void RemoveEmptyOptions(PenumbraMod result, PenumbraMod source, Action<ModContainer>? dropped)
+    private static void RemoveEmptyOptions(PenumbraMod result, PenumbraMod source, Action<PlanChange>? report)
     {
         var referenced = new HashSet<Guid>();
         foreach (var group in result.Groups) CollectReferences(group.Node, referenced, topLevel: true);
@@ -85,7 +109,7 @@ public static class ModGroupPruning
             group.Node["DefaultSettings"] = defaults;
             foreach (var option in options.Except(stay))
             {
-                dropped?.Invoke(option);
+                report?.Invoke(new PlanChange("Group", option.Label, "option", LeftOut));
                 group.RemoveOption(option);
             }
         }
