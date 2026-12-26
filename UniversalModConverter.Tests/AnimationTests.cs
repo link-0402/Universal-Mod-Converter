@@ -8,6 +8,7 @@ internal static partial class AnimationTests
     public static (string Name, Action Run)[] All =>
     [
         ("A new mod of an animation leaves the mod's IMC groups behind", AnimationNewModDropsImcGroups),
+        ("A new mod leaves out the options nothing converted is in", NewModDropsEmptyOptions),
         ("A key written in any case moves", SwapKeyCase),
         ("Every animation conversion of a run removes its own unused files", RunRemovesEveryOrphan),
         .. PerMode("A group per emote brings each version's effects along", VersionGroupsBringCompanions),
@@ -104,7 +105,47 @@ internal static partial class AnimationTests
         Assert.Equal(new[] { Loop5, Start5 }, result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).Order().ToArray());
     }
 
-    private const string BoxLoop = "chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_loop.pap";
+    /// <summary>
+    /// A new mod leaves out the options nothing converted is in: every one of a multi-select group
+    /// that no condition names, and all but one, the way to switch it off, of a single-select
+    /// group. What is on by default stays on.
+    /// </summary>
+    private static void NewModDropsEmptyOptions()
+    {
+        using var mod = new TempDir();
+        using var output = new TempDir(create: false);
+        const string named = "a1111111-1111-1111-1111-111111111111";
+        Definition(mod, "{}", $$$"""
+            [{"Type":"Multi","Name":"Idles","DefaultSettings":13,"Options":[
+               {"Name":"Zero","Files":{"{{{Idle0}}}":"anim\\idle.pap"}},
+               {"Name":"Placeholder"},
+               {"Name":"Three","Files":{"{{{Loop3}}}":"anim\\loop.pap","{{{Start3}}}":"anim\\start.pap"}},
+               {"Name":"Named","Id":"{{{named}}}","Files":{"{{{Idle0}}}":"anim\\idle.pap"}}]},
+             {"Type":"Single","Name":"Style","DefaultSettings":3,"Condition":{"Setting":"{{{named}}}"},"Options":[
+               {"Name":"A","Files":{"{{{Idle0}}}":"anim\\idle.pap"}},
+               {"Name":"Off"},
+               {"Name":"B","Files":{"{{{Idle0}}}":"anim\\idle.pap"}},
+               {"Name":"Three","Files":{"{{{Loop3}}}":"anim\\loop.pap"}}]},
+             {"Type":"Single","Name":"Default off","DefaultSettings":1,"Options":[
+               {"Name":"A","Files":{"{{{Idle0}}}":"anim\\idle.pap"}},
+               {"Name":"Off"},
+               {"Name":"Three","Files":{"{{{Loop3}}}":"anim\\loop.pap"}}]}]
+            """);
+        mod.File("anim/idle.pap", BuildPap([("cbnm_id0", 0)]));
+        mod.File("anim/loop.pap", BuildPap([("cbem_pose03_1lp", 0)]));
+        mod.File("anim/start.pap", BuildPap([("cbem_pose03_1st", 0)]));
+
+        var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
+        Assert.Unblocked(plan);
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Idle 5");
+
+        Assert.Equal(new[] { "Idles: Three, Named = 3", "Style: Off, Three = 1", "Default off: Off, Three = 0" },
+            PenumbraMod.Load(output.Path).Groups.Select(g =>
+                $"{g.Name}: {string.Join(", ", g.Options.Select(o => Json.GetString(o["Name"])))} = {Json.GetInt(g.Node["DefaultSettings"], -1)}").ToArray());
+        Assert.True(plan.Changes.Any(c => c.Category == "Group" && c.Scope == "Idles / Placeholder"), "the preview names what is left out");
+    }
+
+    private const string BoxLoop ="chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_loop.pap";
     private const string BoxStart = "chara/human/c0101/animation/a0001/bt_common/emote/loop_emot14_start.pap";
 
     private static string BodyLocation(string path) => PapPath.TryParse(path, out var p) ? p.Location : throw new Exception(path);

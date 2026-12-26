@@ -676,7 +676,7 @@ internal static partial class AnimationTests
         var plan = Planner(Game()).Plan(mod.Path, SlotRequest(ConversionOutputMode.NewMod, ("Standing idle 5", Loop5, Start5)));
         Assert.Equal(Array.Empty<string>(), Said(plan));
         Assert.Equal(new[] { $"{Loop5} > pose05_loop.pap", $"{Start5} > pose05_start.pap", $"{Tone} > tone.scd" }, Redirects(plan.Result.Default));
-        Assert.Equal(new[] { "", "", $"{Tone} > loud.scd" }, plan.Result.Groups.Single().Containers.Select(c => string.Join(" ", Redirects(c))));
+        Assert.Equal(new[] { $"{Tone} > loud.scd" }, plan.Result.Groups.Single().Containers.Select(c => string.Join(" ", Redirects(c))));
         Assert.Equal(new[] { "Write pose05_loop.pap", "Write pose05_start.pap", "Copy tone.scd", "Copy loud.scd" }, Operations(plan));
     }
 

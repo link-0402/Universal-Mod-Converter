@@ -321,6 +321,16 @@ public sealed class ModGroup
 
     public IEnumerable<JsonObject> Options
         => (Node["Options"] as JsonArray)?.OfType<JsonObject>() ?? [];
+
+    /// <summary>
+    /// Takes an option out of a Single or Multi group. The others keep the <see cref="ModContainer.Address"/>
+    /// they were planned under, by which a plan still finds what it noted about them.
+    /// </summary>
+    internal void RemoveOption(ModContainer option)
+    {
+        (Node["Options"] as JsonArray)?.Remove(option.Node);
+        ((List<ModContainer>)Containers).Remove(option);
+    }
 }
 
 public sealed class ModContainer

@@ -1325,7 +1325,7 @@ internal static partial class CustomizationPlannerTests
             {
                 var options = Apply(mod, game, task).Groups.Single().Containers;
                 Assert.Equal(new[] { $"{TailTex(3)} = in.tex" }, Entries(options[0]));
-                Assert.Equal(0, Entries(options[1]).Length);
+                Assert.Equal(1, options.Count);
                 continue;
             }
             Assert.True(!task.HasBlockers, task.ErrorMessage ?? "blocked");

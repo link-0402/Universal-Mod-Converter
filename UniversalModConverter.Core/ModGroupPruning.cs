@@ -5,7 +5,8 @@ namespace UniversalModConverter.Core;
 public static class ModGroupPruning
 {
     /// <summary>
-    /// Removes groups that ended up without data. An IMC group holds no files but changes an
+    /// Removes groups, and options of the other groups (see <see cref="RemoveEmptyOptions"/>), that
+    /// ended up without data. An IMC group holds no files but changes an
     /// item's metadata, so it stays only when a conversion retargeted it: one still exactly as
     /// it is in <paramref name="source"/> is about an item the new mod does not carry. Deciding
     /// that here, once every conversion of a run has planned, leaves the groups untouched while
@@ -18,7 +19,7 @@ public static class ModGroupPruning
     /// are about (see <see cref="ModPlanContext.KeepGroup"/>).
     /// </param>
     public static void Prune(PenumbraMod result, PenumbraMod source, Action<ModGroup>? dropped = null,
-        IReadOnlySet<string>? kept = null)
+        IReadOnlySet<string>? kept = null, Action<ModContainer>? droppedOption = null)
     {
         var untouched = source.Groups.Where(g => g.IsImc).Select(g => PenumbraMod.Serialize(g.Node))
             .Where(g => kept?.Contains(g) != true)
@@ -45,6 +46,53 @@ public static class ModGroupPruning
         foreach (var group in result.Groups.Where(g => !keep.Contains(g)))
             dropped?.Invoke(group);
         result.Groups.RemoveAll(g => !keep.Contains(g));
+        RemoveEmptyOptions(result, source, droppedOption);
+    }
+
+    /// <summary>
+    /// Removes the options that hold nothing from the groups that hold something. A single-select
+    /// group keeps one of them, because choosing it switches the group off: one that was empty in
+    /// <paramref name="source"/> already if there is one, and rather its default. Options that a
+    /// condition or parent link names stay (Penumbra refuses dangling GUIDs), and so do a combining
+    /// group's, whose containers are combinations of all of them.
+    /// </summary>
+    private static void RemoveEmptyOptions(PenumbraMod result, PenumbraMod source, Action<ModContainer>? dropped)
+    {
+        var referenced = new HashSet<Guid>();
+        foreach (var group in result.Groups) CollectReferences(group.Node, referenced, topLevel: true);
+        foreach (var group in result.Groups.Where(g => g.IsSingle || g.IsMulti))
+        {
+            var options = group.Containers.ToList();
+            if (options.All(o => o.IsEmpty)) continue;
+            Json.TryGetULong(group.Node["DefaultSettings"], out var defaults);
+            var chosen = group.IsSingle ? options.ElementAtOrDefault((int)Math.Min(defaults, int.MaxValue)) : null;
+            var off = group.IsSingle
+                ? options.Where(o => o.IsEmpty).OrderByDescending(WasEmpty).ThenByDescending(o => o == chosen).FirstOrDefault()
+                : null;
+            var stay = options.Where(o => !o.IsEmpty || o == off ||
+                Guid.TryParse(Json.GetString(o.Node["Id"]), out var id) && referenced.Contains(id)).ToList();
+            if (stay.Count == options.Count) continue;
+
+            if (chosen != null) defaults = (ulong)stay.IndexOf(stay.Contains(chosen) ? chosen : off!);
+            else if (group.IsMulti)
+            {
+                var moved = 0UL;
+                for (var i = 0; i < Math.Min(stay.Count, 64); i++)
+                    if (options.IndexOf(stay[i]) is var old and < 64 && (defaults >> old & 1) != 0) moved |= 1UL << i;
+                defaults = moved;
+            }
+            else defaults = 0;
+            group.Node["DefaultSettings"] = defaults;
+            foreach (var option in options.Except(stay))
+            {
+                dropped?.Invoke(option);
+                group.RemoveOption(option);
+            }
+        }
+
+        // An option new in the result has no counterpart and is as empty as it was made.
+        bool WasEmpty(ModContainer option)
+            => source.Containers.FirstOrDefault(c => c.Address == option.Address && c.Label == option.Label)?.IsEmpty ?? true;
     }
 
     /// <summary>

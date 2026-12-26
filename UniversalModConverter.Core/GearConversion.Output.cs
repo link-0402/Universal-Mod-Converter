@@ -536,6 +536,7 @@ public sealed partial class GearConversionPlanner
 
         private void PruneGroups(PenumbraMod result)
             => ModGroupPruning.Prune(result, _mod, group => _plan.Changes.Add(
-                new PlanChange("Group", group.Name, "option group", "not included (no converted content)")), _context.KeptGroups());
+                new PlanChange("Group", group.Name, "option group", "not included (no converted content)")), _context.KeptGroups(),
+                option => _plan.Changes.Add(new PlanChange("Group", option.Label, "option", "not included (no converted content)")));
     }
 }
