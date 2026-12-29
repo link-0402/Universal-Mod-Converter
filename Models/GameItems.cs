@@ -5,7 +5,7 @@ namespace UniversalModConverter.Models;
 /// <param name="Clans">The clans that have it, when not all clans of the race do; otherwise null.</param>
 public sealed record CustomizationOption(ushort Id, string Label, string? Clans);
 
-/// <summary>A searchable game item from the Item excel sheet.</summary>
+/// <summary>A searchable equipment model, including smallclothes which have no Item row.</summary>
 public sealed class GameItem
 {
     public uint      RowId        { get; init; }
@@ -31,4 +31,27 @@ public sealed class GameItem
 
     /// <summary>Game icon ID, 0 when the item has none.</summary>
     public uint      Icon         { get; init; }
+
+    internal static string? SmallclothesName(ushort modelId) => modelId switch
+    {
+        0    => "Smallclothes",
+        9903 => "NPC Smallclothes",
+        _    => null,
+    };
+
+    // Neither set has a head model. Keep these out of the sheet cache used to equip items.
+    internal static IEnumerable<GameItem> SmallclothesTargets(EquipSlot slot)
+    {
+        if (slot is not (EquipSlot.Body or EquipSlot.Hands or EquipSlot.Legs or EquipSlot.Feet)) yield break;
+
+        foreach (ushort id in new ushort[] { 0, 9903 })
+            yield return new GameItem
+            {
+                Slot            = slot,
+                ModelId         = id,
+                Variant         = 1,
+                Name            = SmallclothesName(id)!,
+                ChangedItemName = id == 0 ? "Smallclothes" : $"Smallclothes (NPC, 9903-1, {slot})",
+            };
+    }
 }

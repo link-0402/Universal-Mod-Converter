@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json.Nodes;
 using UniversalModConverter.Core;
+using UniversalModConverter.Models;
 using static TestAssets;
 
 /// <summary>End-to-end tests of the game-path based gear conversion on synthetic mods.</summary>
@@ -17,6 +18,8 @@ internal static partial class GearConversionTests
         ("Add to mod: the original keeps working beside the converted item", AddToModKeepsSource),
         ("A new mod keeps what a swapped game file loads, not the mod's file there", KeepsWhatASwapLoads),
         ("Accessory to equipment conversion", AccessoryToEquipment),
+        ("Smallclothes targets use the player and NPC equipment sets", SmallclothesTargets),
+        ("A top converts to the unequipped body model and material", ConvertToSmallclothes),
         ("A body that becomes a necklace renames its part tags to the necklace's", BodyToNeckPartTags),
         ("An earring that becomes a top renames its part tags to the top's", AccessoryToGearPartTags),
         ("A part tag the model already has under its new name is merged, not doubled", PartTagMerge),
@@ -467,6 +470,52 @@ internal static partial class GearConversionTests
         Assert.True(!keys.Contains(unrelated), "another item's skeleton is left out");
         var est = plan.Result.Default.Manipulations!.OfType<JsonObject>().Single(m => Json.StringEquals(m["Type"], "Est"))["Manipulation"]!;
         Assert.Equal("300|9141", $"{est["SetId"]}|{est["Entry"]}");
+    }
+
+    private static void SmallclothesTargets()
+    {
+        foreach (var slot in Enum.GetValues<EquipSlot>())
+        {
+            var items = GameItem.SmallclothesTargets(slot).ToArray();
+            if (slot is not (EquipSlot.Body or EquipSlot.Hands or EquipSlot.Legs or EquipSlot.Feet))
+            {
+                Assert.Equal(0, items.Length);
+                continue;
+            }
+
+            Assert.Equal(new[] { "Smallclothes 0000-1", "NPC Smallclothes 9903-1" },
+                items.Select(i => $"{i.Name} {i.ModelIdDisplay}").ToArray());
+            Assert.True(items.All(i => i.Slot == slot && !i.IsAccessory && i.RowId == 0));
+            Assert.Equal($"Smallclothes (NPC, 9903-1, {slot})", items[1].ChangedItemName);
+        }
+        Assert.True(GameItem.SmallclothesName(100) == null);
+    }
+
+    private static void ConvertToSmallclothes()
+    {
+        using var mod = new TempDir();
+        mod.Json("meta.json", """
+            {"FileVersion":4,"Name":"Top","DefaultData":{"Files":{
+              "chara/equipment/e0100/model/c0201e0100_top.mdl":"top.mdl",
+              "chara/equipment/e0100/material/v0001/mt_c0201e0100_top_a.mtrl":"top.mtrl"} } }
+            """);
+        mod.File("top.mdl", TestAssets.CreateMdl(material: "/mt_c0201e0100_top_a.mtrl"));
+        mod.File("top.mtrl", Mtrl("chara/common/texture/white.tex"));
+        var game = StandardGame();
+        game.Files["chara/common/texture/white.tex"] = [1];
+        game.Files["chara/equipment/e0000/e0000.imc"] = game.Files["chara/equipment/e0100/e0100.imc"];
+        var item = GameItem.SmallclothesTargets(EquipSlot.Body).Single(i => i.ModelId == 0);
+        var request = new GearConversionRequest(new GearItem(GearSlot.Body, 100, 1),
+            new GearItem(SlotInfo.ToGearSlot(item.Slot), item.ModelId, item.Variant), ConversionOutputMode.NewMod);
+        var plan = new GearConversionPlanner(game).Plan(mod.Path, request);
+        Assert.Unblocked(plan);
+        var paths = plan.Result.Default.FileEntries().Select(e => GamePath.Normalize(e.Key)).ToHashSet();
+        Assert.True(paths.Contains("chara/equipment/e0000/model/c0201e0000_top.mdl"));
+        Assert.True(paths.Contains("chara/equipment/e0000/material/v0001/mt_c0201e0000_top_a.mtrl"));
+        using var output = new TempDir(create: false);
+        ModPlanWriter.WriteNewMod(plan, mod.Path, output.Path, "Smallclothes");
+        var issues = GearConversionVerifier.Verify(output.Path, request.Target, request.Source, game);
+        Assert.True(issues.Count == 0, string.Join("; ", issues.Select(i => i.Message)));
     }
 
     private static void CrossSlotMeshRemoval()

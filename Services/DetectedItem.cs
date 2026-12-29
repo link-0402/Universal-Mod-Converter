@@ -38,8 +38,8 @@ public sealed class DetectedItem
     public AnimationSource? Animation { get; init; }
 
     /// <summary>
-    /// Game item name resolved from the Item sheet; "Smallclothes" for equipment model 0, which the
-    /// game shows when nothing is equipped; otherwise "Unknown (ID {n})" if not found.
+    /// Game item name from the Item sheet or the player and NPC smallclothes sets.
+    /// Other models without an item show "Unknown (ID {n})".
     /// </summary>
     public string ItemName        { get; init; } = string.Empty;
 

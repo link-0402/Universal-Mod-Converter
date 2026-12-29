@@ -66,6 +66,7 @@ public sealed partial class GameDataService : IGameFileProvider
     public IReadOnlyList<GameItem> GetAllItemsForSlot(EquipSlot slot)
         => _slotItems.GetOrAdd(slot, s => GetItemCache()
             .Where(i => FitsSlot(i, s))
+            .Concat(GameItem.SmallclothesTargets(s))
             .OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList());
 

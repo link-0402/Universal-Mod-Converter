@@ -338,11 +338,14 @@ public sealed partial class ConverterSession
         }
 
         bool Matches(GameItem i, Func<string, bool> test)
-            => test(i.Name) || test(i.ModelIdPadded) || test(i.ModelIdDisplay);
+            => test(i.Name) || test(i.ModelIdPadded) || test(i.ModelIdDisplay) || i.ModelId == 0 && test("Nothing");
         bool Starts(GameItem i) => Matches(i, s => s.StartsWith(q, StringComparison.OrdinalIgnoreCase));
         bool Contains(GameItem i) => Matches(i, s => s.Contains(q, StringComparison.OrdinalIgnoreCase));
 
-        TargetCandidates = _slotItems.Where(Starts)
+        // A single zero also matches every padded ID below 1000.
+        var prefix = _slotItems.Where(Starts);
+        if (q == "0") prefix = prefix.OrderByDescending(i => i.ModelId == 0);
+        TargetCandidates = prefix
             .Concat(_slotItems.Where(i => !Starts(i) && Contains(i)))
             .ToList();
     }

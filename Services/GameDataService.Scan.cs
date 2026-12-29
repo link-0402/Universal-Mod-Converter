@@ -121,6 +121,7 @@ public sealed partial class GameDataService
                 if (logicalSlot == EquipSlot.Facewear && matches.Count == 0) continue;
                 if (matches.Count == 0)
                 {
+                    var smallclothes = isAcc ? null : GameItem.SmallclothesName(modelId);
                     result.Add(new DetectedItem
                     {
                         Kind          = AssetKind.Gear,
@@ -129,8 +130,8 @@ public sealed partial class GameDataService
                         IsAccessory   = isAcc,
                         Contents      = contents.GetValueOrDefault((slot, id)),
                         ModelRaces    = modelRaces,
-                        // Equipment model 0 is what a slot shows with nothing equipped; no item uses it.
-                        ItemName      = modelId == 0 && !isAcc ? "Smallclothes" : $"Unknown (ID {modelId})",
+                        ItemName      = smallclothes ?? $"Unknown (ID {modelId})",
+                        Variant       = (ushort)(smallclothes == null ? 0 : 1),
                     });
                     continue;
                 }
