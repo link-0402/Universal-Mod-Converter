@@ -13,6 +13,12 @@ internal static class Changelog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        Release("2.0.1",
+            Highlight("Gear can now be swapped to smallclothes, and NPC smallclothes are correctly identified in mods."),
+            Entry("New mods made from only what was converted drop unused empty options and put a lone option into Default when it needs no switch."),
+            Entry("When an idle moves to another slot in a new mod, options named after the old slot now show the new slot number."),
+            Entry("The converter retries registering a new mod if Penumbra drops it while another program has its metadata file open."),
+            Entry("Hair conversions keep both materials when their names would otherwise collide, and options that intentionally hide a hair part no longer warn that the character will look bald.")),
         Release("2.0.0",
             Highlight("Simpler main window: the tabs are gone, and only problems and notes that change the result are listed above the convert button. \"Show technical details\" in the settings brings back the full plan and the log."),
             Highlight("Mesh parts (the Parts button on a plan row) and the conversion history (in the header) open in windows of their own."),
